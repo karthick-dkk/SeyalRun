@@ -92,6 +92,11 @@ async def _alert_stalled_runs(session, now) -> None:
         if params.get("_stall_notified"):
             continue
         waiting = run.status == "pending_approval"
+        # Marked before the alert is sent: a failure while sending must cost at
+        # most this one alert, never a new copy on every tick.
+        params["_stall_notified"] = True
+        run.params = params
+        await session.commit()
         await create_notification(
             user_id=None,          # nobody specific owns a stall; tell everyone who can act
             severity="medium" if waiting else "critical",
@@ -101,10 +106,6 @@ async def _alert_stalled_runs(session, now) -> None:
             ),
             source_type="job_run", source_id=run.id,
         )
-        params["_stall_notified"] = True
-        run.params = params
-    if rows:
-        await session.commit()
 
 
 async def scheduler_loop(executors: dict) -> None:

@@ -66,7 +66,14 @@ async def create_notification(
         "source_type": source_type, "source_id": source_id,
         "created_at": notif.created_at.isoformat() if notif.created_at else None,
     })
-    await get_redis().publish(channel, payload)
+    # Live fan-out only: the row above is the notification. A Redis outage used to
+    # raise here, after the row was saved, so the stalled-run sweep never recorded
+    # that it had alerted and saved a fresh copy every minute until Redis returned.
+    try:
+        await get_redis().publish(channel, payload)
+    except Exception as exc:  # noqa: BLE001 - redis-py raises several unrelated types
+        logger.warning("notification fan-out failed (saved, not pushed live)",
+                       extra={"notification": notif.id, "error": type(exc).__name__})
 
     # Per-group email alerting (v1.2) — broadcast notifications (no specific
     # user_id) have no single user's groups to resolve against, so they're out
