@@ -20,6 +20,7 @@
               @click.stop="toggle(row.g.id)">{{ collapsed.has(row.g.id) ? '▸' : '▾' }}</button>
             <span v-else class="ht-twisty ht-leaf">·</span>
             <span class="ht-name">{{ row.g.name }}</span>
+            <span v-if="Object.keys(row.g.tags || {}).length" class="badge badge-gray" :title="tagTitle(row.g)">🏷 {{ Object.keys(row.g.tags || {}).length }}</span>
             <span class="text-muted-sm">{{ directHosts(row.g.id) }} host{{ directHosts(row.g.id) === 1 ? '' : 's' }}</span>
             <span v-if="viewersOf(row.g.id).length" class="badge badge-blue" :title="`${viewersOf(row.g.id).length} viewer(s)`">👁 {{ viewersOf(row.g.id).length }}</span>
           </div>
@@ -49,6 +50,18 @@
         <p class="text-muted-sm">
           {{ directHosts(selected.id) }} host(s) in this group · {{ subtreeHosts(selected.id) }} host(s) including groups below it.
         </p>
+
+        <div class="ht-section">Tags <span class="text-muted-sm">(apply to this group's hosts and every group below)</span></div>
+        <TagEditor v-model="tagsDraft" :disabled="busy" />
+        <p v-if="Object.keys(inheritedTags.tags).length" class="text-muted-sm ht-inherited">
+          Inherited from above:
+          <TagChips :tags="inheritedTags.tags" :sources="inheritedTags.sources" :group-names="groupNames" show-source />
+          <br />A tag set here, or on a host, overrides an inherited one with the same key.
+        </p>
+        <div class="ht-inline ht-add">
+          <button class="btn btn-primary btn-sm" type="button" :disabled="busy || !tagsDirty" @click="saveTags">Save tags</button>
+          <button v-if="tagsDirty" class="btn btn-sm" type="button" :disabled="busy" @click="tagsDraft = { ...(selected.tags || {}) }">Discard</button>
+        </div>
 
         <div class="ht-section">Viewers <span class="text-muted-sm">(see hosts only)</span></div>
         <table v-if="viewersOf(selected.id).length" class="table">
@@ -82,6 +95,46 @@
     </div>
     <div v-else-if="groups.length" class="card ht-detail empty-cell">Select a group to manage it.</div>
 
+    <div class="card ht-tagviewers">
+      <div class="card-header">Viewers by tag</div>
+      <p class="ht-help text-muted-sm">
+        See every host whose tags (its own or inherited from its groups) match a selector — pairs separated by commas
+        must all match, e.g. <code>env=prod,app=payments</code>. View only, like tree viewers.
+      </p>
+      <div class="card-body">
+        <table v-if="tagViewers.length" class="table">
+          <tbody>
+            <tr v-for="v in tagViewers" :key="v.id">
+              <td><TagChips :tags="selectorTags(v.tag_selector || '')" /></td>
+              <td>
+                <span class="badge" :class="v.user_id ? 'badge-gray' : 'badge-blue'">{{ v.user_id ? 'User' : 'Group' }}</span>
+                {{ v.user_id ? userName(v.user_id) : groupName(v.user_group_id) }}
+              </td>
+              <td class="text-muted-sm">{{ matchingHosts(v.tag_selector || '') }} host(s)</td>
+              <td class="ht-right"><button class="btn btn-sm" type="button" :disabled="busy" @click="removeViewer(v)">Remove</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="text-muted-sm ht-none">No viewers by tag.</div>
+        <div class="ht-inline ht-add">
+          <input v-model="tagSel" class="input" placeholder="env=prod,app=payments" aria-label="Tag selector" maxlength="2000" />
+          <select v-model="tagKind" class="input ht-kind" aria-label="Viewer type">
+            <option value="user">User</option>
+            <option value="group">User group</option>
+          </select>
+          <select v-model="tagWho" class="input" aria-label="Viewer">
+            <option value="">Choose…</option>
+            <option v-for="o in principalChoices(tagKind)" :key="o.id" :value="o.id">{{ o.label }}</option>
+          </select>
+          <button class="btn btn-primary btn-sm" type="button" :disabled="busy || !tagWho || !!tagSelParsed.error" @click="addTagViewer">Add</button>
+        </div>
+        <div v-if="tagSel.trim()" class="text-muted-sm ht-add">
+          <span v-if="tagSelParsed.error" class="ht-error-inline">{{ tagSelParsed.error }}</span>
+          <span v-else>Matches {{ matchingHosts(tagSelParsed.canonical) }} host(s) now.</span>
+        </div>
+      </div>
+    </div>
+
     <div v-if="createOpen" class="modal-overlay" @click.self="createOpen = false">
       <form class="modal" @submit.prevent="createGroup" @click.stop>
         <div class="modal-header">New host group</div>
@@ -97,6 +150,10 @@
               <option v-for="p in allChoices" :key="p.id" :value="p.id">{{ p.label }}</option>
             </select>
           </div>
+          <div class="form-group">
+            <label class="form-label">Tags</label>
+            <TagEditor v-model="createForm.tags" :disabled="busy" />
+          </div>
           <div v-if="createError" class="ht-error">{{ createError }}</div>
         </div>
         <div class="modal-footer">
@@ -111,9 +168,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import api from '@/api/client'
+import TagChips from '@/components/common/TagChips.vue'
+import TagEditor from '@/components/common/TagEditor.vue'
+import { matchesSelector, parseSelector, type Tags } from '@/components/common/tags'
 
-interface Group { id: string; name: string; description?: string; parent_id: string | null }
-interface Viewer { id: string; host_group_id: string; user_id: string | null; user_group_id: string | null }
+interface Group { id: string; name: string; description?: string; parent_id: string | null; tags?: Tags }
+interface Viewer {
+  id: string; host_group_id: string | null; tag_selector: string | null; user_id: string | null; user_group_id: string | null
+}
 
 const groups = ref<Group[]>([])
 const viewers = ref<Viewer[]>([])
@@ -130,7 +192,11 @@ const addKind = ref<'user' | 'group'>('user')
 const addId = ref('')
 const createOpen = ref(false)
 const createError = ref('')
-const createForm = reactive({ name: '', parent_id: '' })
+const createForm = reactive<{ name: string; parent_id: string; tags: Tags }>({ name: '', parent_id: '', tags: {} })
+const tagsDraft = ref<Tags>({})
+const tagSel = ref('')
+const tagKind = ref<'user' | 'group'>('group')
+const tagWho = ref('')
 
 const byId = computed(() => new Map(groups.value.map(g => [g.id, g])))
 const kids = computed(() => {
@@ -194,7 +260,39 @@ const parentChoices = computed(() => {
   const blocked = descendantsOf(selected.value.id)
   return allChoices.value.filter(c => !blocked.has(c.id))
 })
-watch(selected, (g) => { parentDraft.value = g?.parent_id || ''; addId.value = '' })
+watch(selected, (g) => { parentDraft.value = g?.parent_id || ''; addId.value = ''; tagsDraft.value = { ...(g?.tags || {}) } })
+
+const groupNames = computed(() => Object.fromEntries(groups.value.map(g => [g.id, g.name])))
+const tagTitle = (g: Group) => Object.entries(g.tags || {}).map(([k, v]) => `${k}=${v}`).join(', ')
+const sameTags = (a: Tags, b: Tags) => {
+  const ka = Object.keys(a), kb = Object.keys(b)
+  return ka.length === kb.length && ka.every(k => a[k] === b[k])
+}
+const tagsDirty = computed(() => !!selected.value && !sameTags(tagsDraft.value, selected.value.tags || {}))
+/** What the selected group inherits from its ancestors — nearest ancestor wins (same rule as the server). */
+const inheritedTags = computed(() => {
+  const tags: Tags = {}
+  const sources: Record<string, string> = {}
+  const seen = new Set<string>()
+  let cur = selected.value?.parent_id ? byId.value.get(selected.value.parent_id) : undefined
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id)
+    for (const [k, v] of Object.entries(cur.tags || {})) if (!(k in tags)) { tags[k] = v; sources[k] = cur.id }
+    cur = cur.parent_id ? byId.value.get(cur.parent_id) : undefined
+  }
+  return { tags, sources }
+})
+const tagViewers = computed(() => viewers.value.filter(v => !!v.tag_selector))
+const tagSelParsed = computed(() => parseSelector(tagSel.value))
+const selectorTags = (sel: string): Tags => Object.fromEntries(sel.split(',').filter(Boolean).map(p => {
+  const i = p.indexOf('=')
+  return [p.slice(0, i), p.slice(i + 1)]
+}))
+const matchingHosts = (sel: string) => (sel ? hosts.value.filter(h => matchesSelector(sel, h.effective_tags || {})).length : 0)
+const principalChoices = (kind: 'user' | 'group') => (kind === 'user'
+  ? users.value.map(u => ({ id: u.id, label: u.display_name ? `${u.username} — ${u.display_name}` : u.username }))
+  : userGroups.value.map(g => ({ id: g.id, label: g.name }))).sort((a, b) => a.label.localeCompare(b.label))
+watch(tagKind, () => { tagWho.value = '' })
 
 const directHosts = (gid: string) => hosts.value.filter(h => (h.group_ids || []).includes(gid)).length
 function subtreeHosts(gid: string): number {
@@ -278,11 +376,25 @@ const addViewer = () => selected.value && addId.value && run(() => api.post('/au
   user_group_ids: addKind.value === 'group' ? [addId.value] : [],
 }), 'Could not add the viewer.')
 
+const saveTags = () => selected.value && run(
+  () => api.put(`/host-groups/${selected.value!.id}`, { tags: tagsDraft.value }), 'Could not save the tags.')
+
+const addTagViewer = () => tagWho.value && !tagSelParsed.value.error && run(async () => {
+  await api.post('/authorizations/host-group-viewers', {
+    tag_selector: tagSelParsed.value.canonical,
+    user_ids: tagKind.value === 'user' ? [tagWho.value] : [],
+    user_group_ids: tagKind.value === 'group' ? [tagWho.value] : [],
+  })
+  tagSel.value = ''
+  tagWho.value = ''
+}, 'Could not add the viewer.')
+
 const removeViewer = (v: Viewer) => run(() => api.delete(`/authorizations/host-group-viewers/${v.id}`), 'Could not remove the viewer.')
 
 function openCreate(parentId: string | null) {
   createForm.name = ''
   createForm.parent_id = parentId || ''
+  createForm.tags = {}
   createError.value = ''
   createOpen.value = true
 }
@@ -290,7 +402,9 @@ async function createGroup() {
   busy.value = true
   createError.value = ''
   try {
-    const r = await api.post('/host-groups', { name: createForm.name.trim(), parent_id: createForm.parent_id || null })
+    const r = await api.post('/host-groups', {
+      name: createForm.name.trim(), parent_id: createForm.parent_id || null, tags: createForm.tags,
+    })
     createOpen.value = false
     if (createForm.parent_id) collapsed.delete(createForm.parent_id)
     await load()
@@ -323,4 +437,7 @@ onMounted(load)
 .ht-section { font-weight: 600; font-size: 13px; margin: 18px 0 8px; }
 .ht-none { padding: 4px 0; }
 .ht-right { text-align: right; }
+.ht-tagviewers { grid-column: 1 / -1; }
+.ht-inherited { margin-top: 8px; line-height: 1.8; }
+.ht-error-inline { color: var(--danger); }
 </style>

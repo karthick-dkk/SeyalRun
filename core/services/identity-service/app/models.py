@@ -181,6 +181,12 @@ class ZAAuthorization(Base):
     user_group_ids: Mapped[list] = mapped_column(JSON, default=list)
     host_ids: Mapped[list] = mapped_column(JSON, default=list)
     host_group_ids: Mapped[list] = mapped_column(JSON, default=list)
+    # Tag selectors (libs/hosttags), canonical strings such as
+    # "app=payments,env=prod": pairs ANDed within one selector, selectors ORed,
+    # matched on EFFECTIVE (inherited) tags. Which hosts match is asked of
+    # inventory (/internal/host-tag-members), never decided here; a tag match
+    # ranks like a group match in authz/resolve. NULL on rows from before 025.
+    host_tag_selectors: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
     credential_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     credential_ids: Mapped[list] = mapped_column(JSON, default=list)
     actions: Mapped[list] = mapped_column(JSON, default=list)
@@ -223,12 +229,17 @@ class ZAHostGroupViewer(Base):
 
     Exactly one of user_id / user_group_id is set (enforced in the API). Active
     immediately: an admin set it, and it grants no access to approve.
+
+    The scope is a host group OR a tag selector (exactly one, enforced in the
+    API): a tag viewer sees every host whose effective tags match the selector,
+    as answered by inventory's /internal/host-tag-members.
     """
 
     __tablename__ = "za_host_group_viewers"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
-    host_group_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    host_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    tag_selector: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("za_users.id", ondelete="CASCADE"), nullable=True, index=True)
     user_group_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("za_user_groups.id", ondelete="CASCADE"), nullable=True, index=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)

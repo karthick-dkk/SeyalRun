@@ -118,6 +118,52 @@ def _authz_host_groups(authz: ZAAuthorization) -> set[str]:
     return hg
 
 
+def _authz_tag_selectors(authz: ZAAuthorization) -> set[str]:
+    """The rule's tag selectors (canonical, libs/hosttags). NULL on rows from
+    before identity migration 025."""
+    return {sel for sel in (getattr(authz, "host_tag_selectors", None) or []) if sel}
+
+
+async def _hosts_by_tags(selectors: set[str], host_id: str | None = None) -> dict[str, set[str]]:
+    """{selector: host ids whose EFFECTIVE tags match it} — asked of inventory,
+    which owns tags and the tree they are inherited through.
+
+    Fails CLOSED exactly like _hosts_in_groups: inventory unreachable means every
+    selector covers nothing, so a tag grant (login or view) stops applying rather
+    than applying to everything. ``host_id`` narrows the question to one host
+    (the connect path)."""
+    if not selectors:
+        return {}
+    found = await _tag_members_or_none(selectors, host_id)
+    if found is None:
+        logger.warning("host-tag expansion failed — tag grants will not apply",
+                       extra={"selector_count": len(selectors)})
+        return {sel: set() for sel in selectors}
+    return found
+
+
+async def _tag_members_or_none(selectors: set[str], host_id: str | None = None) -> dict[str, set[str]] | None:
+    settings = get_settings()
+    token = mint("identity-service", "inventory-service", settings.service_jwt_secret)
+    params: list[tuple[str, str]] = [("selectors", sel) for sel in sorted(selectors)]
+    if host_id:
+        params.append(("host_id", host_id))
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(
+                f"{settings.inventory_service_url}/api/v1/internal/host-tag-members",
+                params=params,
+                headers={"X-Service-Token": token},
+            )
+            resp.raise_for_status()
+            by_sel = resp.json().get("selectors") or {}
+            # Only the selectors asked about, each exactly as stored on the rule: a
+            # spelling inventory did not echo back covers nothing.
+            return {sel: set(by_sel.get(sel) or []) for sel in selectors}
+    except Exception:
+        return None
+
+
 def _union_best_rank_actions(ranked_actions: list[tuple[int, list[str]]]) -> list[str]:
     """Union the actions of every rule at the LOWEST (best) rank, order-preserving.
 
@@ -305,6 +351,7 @@ async def authz_host_ids(
 
     host_ids: set[str] = set()
     host_group_ids: set[str] = set()
+    tag_selectors: set[str] = set()
     for authz in authz_result.scalars().all():
         if authz.date_start and authz.date_start > now:
             continue
@@ -314,20 +361,31 @@ async def authz_host_ids(
             continue
         host_ids.update(_authz_hosts(authz))
         host_group_ids.update(_authz_host_groups(authz))
+        tag_selectors.update(_authz_tag_selectors(authz))
 
     # A grant made through a host group has to name real hosts here, because every
     # caller gates on host_ids — terminal-service refuses a session whose host is
     # not in this list, so an unexpanded group grant authorized nothing at all.
     host_ids.update(await _hosts_in_groups(host_group_ids))
+    # Same for a grant made through a tag selector: expanded to host ids here, so
+    # every consumer of this list (terminal, gateway host filter, posture,
+    # recordings) sees tag grants without knowing tags exist.
+    for matched in (await _hosts_by_tags(tag_selectors)).values():
+        host_ids.update(matched)
 
     view_host_ids: set[str] = set()
     if include_view and not strict:
         view_groups = await _viewer_host_groups(session, user_id, group_ids)
-        view_host_ids = await _hosts_in_groups(view_groups) - host_ids
+        view_tags = await _viewer_tag_selectors(session, user_id, group_ids)
+        seen = await _hosts_in_groups(view_groups)
+        for matched in (await _hosts_by_tags(view_tags)).values():
+            seen |= matched
+        view_host_ids = seen - host_ids
 
     return {
         "host_ids": list(host_ids | view_host_ids),
         "host_group_ids": list(host_group_ids),
+        "host_tag_selectors": sorted(tag_selectors),
         "view_host_ids": list(view_host_ids),
         "is_admin": False,
     }
@@ -342,7 +400,19 @@ async def _viewer_host_groups(session: AsyncSession, user_id: str, group_ids: se
     if group_ids:
         cond = cond | ZAHostGroupViewer.user_group_id.in_(sorted(group_ids))
     rows = await session.execute(select(ZAHostGroupViewer.host_group_id).where(cond))
-    return {g for (g,) in rows.all()}
+    return {g for (g,) in rows.all() if g}
+
+
+async def _viewer_tag_selectors(session: AsyncSession, user_id: str, group_ids: set[str]) -> set[str]:
+    """Tag selectors the caller is a VIEWER by, directly or via a user group.
+    Which hosts match is asked of inventory (host-tag-members)."""
+    from ..models import ZAHostGroupViewer
+
+    cond = ZAHostGroupViewer.user_id == user_id
+    if group_ids:
+        cond = cond | ZAHostGroupViewer.user_group_id.in_(sorted(group_ids))
+    rows = await session.execute(select(ZAHostGroupViewer.tag_selector).where(cond))
+    return {t for (t,) in rows.all() if t}
 
 
 # A filter that only restricts must survive an inventory outage; one that only
@@ -542,12 +612,21 @@ async def authz_resolve(
     def _covers_by_group(authz: ZAAuthorization) -> bool:
         return host_id in _group_member_hosts.get(_gkey(authz), set())
 
+    # A tag selector is a group-like scope: it names hosts indirectly, through
+    # inventory, so a match on one ranks exactly like a group match (2 with a
+    # credential, 3 without) and a direct host rule still outranks it.
+    def _covers_by_tag(authz: ZAAuthorization) -> bool:
+        return any(host_id in _tag_member_hosts.get(sel, ()) for sel in _authz_tag_selectors(authz))
+
+    def _covers_indirectly(authz: ZAAuthorization) -> bool:
+        return _covers_by_group(authz) or _covers_by_tag(authz)
+
     def _gkey(authz: ZAAuthorization) -> str:
         return ",".join(sorted(_authz_host_groups(authz)))
 
     def _rank(authz: ZAAuthorization) -> int:
         direct = host_id in _authz_hosts(authz)
-        group = _covers_by_group(authz)
+        group = _covers_indirectly(authz)
         has_cred = bool(authz.credential_id or authz.credential_ids)
         if direct and has_cred:
             return 0
@@ -555,7 +634,7 @@ async def authz_resolve(
             return 1
         if group and has_cred:
             return 2
-        return 3  # group without a credential (only reachable when group is True)
+        return 3  # group/tag without a credential (only reachable when group is True)
 
     # Resolve membership once for every distinct group set in play, rather than
     # per authorization row — this sits in the connect path.
@@ -565,6 +644,11 @@ async def authz_resolve(
         key = _gkey(_a)
         if key and key not in _group_member_hosts:
             _group_member_hosts[key] = await _hosts_in_groups(_authz_host_groups(_a))
+    # Every selector in play, answered for this one host in ONE inventory call.
+    _all_selectors: set[str] = set()
+    for _a in _candidates:
+        _all_selectors |= _authz_tag_selectors(_a)
+    _tag_member_hosts = await _hosts_by_tags(_all_selectors, host_id)
 
     # Collect every rule that covers (user, host) in-window, with its rank. No
     # early break: we need ALL rows at the best rank to union their actions, not
@@ -578,7 +662,7 @@ async def authz_resolve(
         if not _authz_matches_principal(authz, user_id, group_ids):
             continue
         direct = host_id in _authz_hosts(authz)
-        group = _covers_by_group(authz)
+        group = _covers_indirectly(authz)
         if not direct and not group:
             continue
         qualifying.append((_rank(authz), authz))

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -186,11 +186,20 @@ class AuthorizationCreate(BaseModel):
     user_group_ids: list[str] = Field(default_factory=list)
     host_ids: list[str] = Field(default_factory=list)
     host_group_ids: list[str] = Field(default_factory=list)
+    # Tag selectors, e.g. ["env=prod,app=payments"] — ANDed within one, ORed
+    # across. Validated and canonicalised in api/authorizations.py (libs/hosttags).
+    host_tag_selectors: list[str] = Field(default_factory=list)
     credential_id: str | None = None
     credential_ids: list[str] = Field(default_factory=list)
     actions: list[str] = Field(default_factory=lambda: ["ssh"])
     date_start: datetime | None = None
     date_expired: datetime | None = None
+
+    @field_validator("host_tag_selectors", mode="before")
+    @classmethod
+    def _null_is_empty(cls, v):
+        # Rows written before identity migration 025 hold NULL.
+        return [] if v is None else v
 
 
 class AuthorizationOut(AuthorizationCreate):

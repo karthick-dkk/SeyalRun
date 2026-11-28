@@ -59,6 +59,7 @@ def effective_access_rows(authzs, user_id: str, groups: dict[str, str], now: dat
             "actions": list(getattr(a, "actions", None) or []),
             "host_ids": _ids(getattr(a, "host_ids", None), getattr(a, "host_id", None)),
             "host_group_ids": _ids(getattr(a, "host_group_ids", None), getattr(a, "host_group_id", None)),
+            "host_tag_selectors": list(getattr(a, "host_tag_selectors", None) or []),
             "date_start": start.isoformat() if start else None,
             "date_expired": expired.isoformat() if expired else None,
             "status": status,
