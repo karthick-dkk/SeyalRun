@@ -592,28 +592,42 @@ async def authz_resolve(
     best = next(a for rank, a in qualifying if rank == best_rank)
     cred_ids = list(best.credential_ids or ([best.credential_id] if best.credential_id else []))
     actions = _union_best_rank_actions([(rank, a.actions or []) for rank, a in qualifying])
-    until = _ssh_access_until([a for _, a in qualifying], credential_id) if credential_id else None
+    until = _ssh_access_until(qualifying, credential_id) if credential_id else None
     return {"credential_id": cred_ids[0] if cred_ids else None, "credential_ids": cred_ids, "actions": actions,
             "access_until": until.isoformat() if until else None}
 
 
-def _ssh_access_until(rules: list[ZAAuthorization], credential_id: str) -> datetime | None:
-    """When SSH to this host with this account stops being granted by these
-    in-window rules: the latest end among the rules naming the account and
-    allowing ssh. None when one of them never ends, or none names the account
-    (nothing time-boxed to watch — e.g. a JIT-elevated admin's session). The
-    terminal re-asks at that moment before closing, so a grant that was renewed
-    or replaced in the meantime keeps the session open."""
-    latest = None
-    for a in rules:
-        if credential_id not in (a.credential_ids or ([a.credential_id] if a.credential_id else [])):
-            continue
-        if a.actions and "ssh" not in a.actions:
-            continue
-        if a.date_expired is None:
-            return None
-        latest = a.date_expired if latest is None else max(latest, a.date_expired)
-    return latest
+def _grants_ssh_with(ranked: list[tuple[int, ZAAuthorization]], credential_id: str) -> bool:
+    """The decision session creation makes from resolve's answer: the account is
+    one the best row names, and ssh is in the best rank's action union (empty =
+    no per-action limit)."""
+    if not ranked:
+        return False
+    best_rank = min(rank for rank, _ in ranked)
+    best = next(a for rank, a in ranked if rank == best_rank)
+    creds = best.credential_ids or ([best.credential_id] if best.credential_id else [])
+    actions = _union_best_rank_actions([(rank, a.actions or []) for rank, a in ranked])
+    return credential_id in creds and (not actions or "ssh" in actions)
+
+
+def _ssh_access_until(qualifying: list[tuple[int, ZAAuthorization]], credential_id: str) -> datetime | None:
+    """The first moment SSH with this account would stop being granted, or None.
+
+    Replays resolve's own decision (_grants_ssh_with) at each upcoming rule end,
+    over the rules in force now minus those ended by then — so ranking, the
+    best row's account and the action union are honoured exactly: a permanent
+    rule that is shadowed by a narrower one does not hide the narrower one's
+    end. None when the grant outlives every end, or there is no grant now
+    (nothing to watch: the terminal reads that as gone). A rule that starts
+    later is not counted; the terminal re-asks before acting, so one that has
+    started by then still keeps the session open."""
+    if not _grants_ssh_with(qualifying, credential_id):
+        return None
+    for t in sorted({a.date_expired for _, a in qualifying if a.date_expired is not None}):
+        left = [(rank, a) for rank, a in qualifying if a.date_expired is None or a.date_expired > t]
+        if not _grants_ssh_with(left, credential_id):
+            return t
+    return None
 
 
 @router.post("/tokens/verify", response_model=TokenVerifyResponse)

@@ -1,9 +1,9 @@
 """Every SeyalRun container drops all Linux capabilities and blocks privilege gain (F-9).
 
 The service images run as an unprivileged user (appuser / nginx), so they need
-no capabilities at all. Redis is the one exception: its entrypoint starts as
-root, chowns /data and switches to the redis user, which needs CHOWN, SETUID
-and SETGID and nothing else. Database containers in docker-compose.db.yml are
+no capabilities at all. Redis runs as its image's redis user with none either:
+its entrypoint's root path needed CHOWN/SETUID/SETGID, and under cap_drop it
+could not restart once AOF data existed (root could not walk appendonlydir). Database containers in docker-compose.db.yml are
 upstream images with their own init requirements and are out of scope here.
 """
 
@@ -16,7 +16,6 @@ import yaml
 
 REPO = Path(__file__).resolve().parent.parent.parent
 COMPOSE_FILES = ["docker-compose.yml", "docker-compose.prod.yml"]
-REDIS_CAPS = {"CHOWN", "SETUID", "SETGID"}
 
 
 def _services(compose: str) -> dict:
@@ -33,13 +32,16 @@ def test_every_service_drops_all_capabilities(compose):
 
 
 @pytest.mark.parametrize("compose", COMPOSE_FILES)
-def test_only_redis_adds_capabilities_back_and_only_what_it_needs(compose):
+def test_no_service_adds_capabilities_back(compose):
     for name, svc in _services(compose).items():
-        added = set(svc.get("cap_add") or [])
-        if name == "redis":
-            assert added <= REDIS_CAPS, f"redis adds {added - REDIS_CAPS} beyond its privilege drop"
-        else:
-            assert not added, f"{compose}:{name} adds capabilities {added}"
+        assert not svc.get("cap_add"), f"{compose}:{name} adds capabilities {svc.get('cap_add')}"
+
+
+@pytest.mark.parametrize("compose", COMPOSE_FILES)
+def test_redis_runs_as_its_own_user(compose):
+    """Not root: the entrypoint's chown-then-drop path cannot restart under
+    cap_drop once appendonlydir exists."""
+    assert _services(compose)["redis"].get("user") == "redis"
 
 
 @pytest.mark.parametrize("service", ["api-gateway", "identity-service", "inventory-service", "terminal-service",

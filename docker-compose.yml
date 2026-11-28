@@ -22,10 +22,14 @@ services:
     # container on the network could read or forge them without auth (F-4).
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:-}
-    # The image entrypoint starts as root, chowns /data and drops to the redis
-    # user, so it keeps exactly the three capabilities that needs.
+    # Runs as the image's redis user from the start, with no capabilities. The
+    # entrypoint's root path (chown /data, then drop to redis) cannot work under
+    # cap_drop: once redis has written its 0700 appendonlydir, root without
+    # DAC_READ_SEARCH cannot walk it, so every restart failed with
+    # "find: ./appendonlydir: Permission denied". /data is redis-owned in the
+    # image and in every volume that entrypoint ever wrote, so nothing to chown.
+    user: redis
     cap_drop: [ALL]
-    cap_add: [CHOWN, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     networks: [seyalrun_net]
     read_only: true

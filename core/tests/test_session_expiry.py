@@ -128,30 +128,40 @@ def test_resolve_is_read_like_session_creation(ex):
 # ── identity: until when a grant lasts ───────────────────────────────────────
 
 def _until_fn():
-    """_ssh_access_until, lifted out of identity's internal.py without importing
-    the service (its imports need the app package)."""
+    """_ssh_access_until and the resolve helpers it replays, lifted out of
+    identity's internal.py without importing the service (its imports need the
+    app package)."""
     import ast
 
     src = (ROOT / "services/identity-service/app/api/internal.py").read_text()
-    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "_ssh_access_until")
+    want = {"_ssh_access_until", "_grants_ssh_with", "_union_best_rank_actions"}
+    nodes = [n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in want]
+    assert {n.name for n in nodes} == want
     ns: dict = {"datetime": datetime, "ZAAuthorization": object}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "internal.py", "exec"), ns)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "internal.py", "exec"), ns)
     return ns["_ssh_access_until"]
 
 
-def rule(creds=("c1",), actions=("ssh",), end=None):
-    return SimpleNamespace(credential_ids=list(creds), credential_id=None, actions=list(actions), date_expired=end)
+def rule(creds=("c1",), actions=("ssh",), end=None, rank=0):
+    return rank, SimpleNamespace(credential_ids=list(creds), credential_id=None, actions=list(actions), date_expired=end)
 
 
-def test_grant_end_is_the_latest_rule_for_that_account():
+def test_grant_end_replays_the_login_decision():
     until = _until_fn()
     a, b = T0 + timedelta(hours=1), T0 + timedelta(hours=8)
-    assert until([rule(end=a), rule(end=b)], "c1") == b
+    assert until([rule(end=a), rule(end=b)], "c1") == b, "the grant lasts while any peer rule lasts"
     assert until([rule(end=a), rule()], "c1") is None, "a permanent rule means no end"
-    assert until([rule(end=a), rule(creds=("c2",))], "c1") == a, "another account's permanent rule does not count"
-    assert until([rule(end=a), rule(actions=("sftp",))], "c1") == a, "a rule without ssh does not count"
-    assert until([rule(end=a), rule(actions=())], "c1") is None, "no action list = ssh allowed"
-    assert until([rule(creds=("c2",), end=a)], "c1") is None, "nothing names the account: nothing to watch"
+    assert until([rule(end=a), rule(creds=("c2",), rank=0)], "c1") == a, \
+        "a permanent rule for ANOTHER account does not keep this one"
+    assert until([rule(end=a), rule(actions=("sftp",))], "c1") == a, "a peer without ssh adds no ssh"
+    assert until([rule(creds=("c2",), end=a)], "c1") is None, "not granted now: nothing to watch"
+    # ssh coming from one peer and the account from another: ends when either goes
+    assert until([rule(actions=("sftp",)), rule(creds=("c2",), end=a)], "c1") == a
+    # a permanent group rule (rank 2) is shadowed by a narrower direct rule that
+    # names another account; the direct temporary grant's end still counts
+    assert until([rule(end=a), rule(creds=("c9",), actions=("sftp",)), rule(rank=2)], "c1") == a
+    # ...but once nothing narrower is left, the broader permanent rule does keep it
+    assert until([rule(end=a), rule(rank=2)], "c1") is None
 
 
 def test_session_loop_uses_the_deadline():
