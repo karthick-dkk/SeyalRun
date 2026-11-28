@@ -34,7 +34,9 @@ LAUNCHER = (EXEC / "host_op_launcher.sh").read_text().replace("@@WORKER@@", WORK
 
 DOCKERFILES = {
     "rocky": "FROM rockylinux:9\nRUN dnf -y install openssh-server sudo passwd shadow-utils libpwquality procps-ng "
-             "util-linux gzip diffutils findutils && dnf clean all && ssh-keygen -A\n",
+             "util-linux gzip findutils && dnf clean all && ssh-keygen -A\n"
+             # Like a minimal EL9 host: no diffutils, so no cmp(1) to lean on.
+             "RUN (rpm -q diffutils >/dev/null && rpm -e --nodeps diffutils || true) && ! command -v cmp\n",
     "debian": "FROM debian:12\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "
               "--no-install-recommends openssh-server sudo passwd libpam-pwquality procps gzip "
               "&& rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd && ssh-keygen -A\n",
@@ -166,10 +168,10 @@ def test_invalid_sudoers_is_refused_by_visudo_and_nothing_changes(host):
 
 def test_unlisted_local_accounts_are_untouched(host):
     host.x("groupadd -g 4200 devs && useradd -m -u 4300 -G devs -s /bin/sh carol && usermod -e 1 carol")
-    carol = host.out("getent passwd carol; getent shadow carol; id -Gn carol; ls -la /home/carol")
+    carol = host.out("getent passwd carol; getent shadow carol; id -Gn carol; ls -lA --time-style=+%s /home/carol")
     rc, rep, out = host.apply(BASE)
     assert rc == 0, out
-    assert host.out("getent passwd carol; getent shadow carol; id -Gn carol; ls -la /home/carol") == carol
+    assert host.out("getent passwd carol; getent shadow carol; id -Gn carol; ls -lA --time-style=+%s /home/carol") == carol
     assert {"name": "carol", "uid": 4300} in rep["unmanaged"]
     names = {u["name"] for u in rep["unmanaged"]}
     assert "alice" not in names and "root" not in names

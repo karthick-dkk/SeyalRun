@@ -57,9 +57,16 @@ case "$op" in policy_check|policy_apply) ;; *) refuse "unknown operation" ;; esa
 [[ "$login" =~ $NAME_RE ]] || refuse "invalid login name"
 case "$auth" in publickey|password) ;; *) refuse "invalid auth method" ;; esac
 [[ "$spec" =~ $B64_RE ]] || refuse "the policy spec is not base64"
-for t in awk base64 cmp getent grep gzip mktemp paste sed sort stat useradd usermod groupadd groupmod gpasswd chage readlink; do
+for t in awk base64 sha256sum getent grep gzip mktemp paste sed sort stat useradd usermod groupadd groupmod gpasswd chage readlink; do
   command -v "$t" >/dev/null 2>&1 || refuse "required tool missing on this host: $t"
 done
+
+# Byte-for-byte comparison without cmp(1): diffutils is absent from minimal EL9 images,
+# coreutils is not. Both files must exist; the hash covers every byte.
+same_file() {
+  [ -f "$1" ] && [ -f "$2" ] || return 1
+  [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]
+}
 printf '%s' "$spec" | base64 -d > "$W/spec" 2>/dev/null || refuse "the policy spec is not base64"
 
 enc() { printf '%s' "$1" | base64 -w0; }
@@ -333,7 +340,7 @@ user_one() {
       present=1; st="${st#present }"
       user_sh "$name" "$home" "$KEYS_READ" 2>/dev/null | head -c 1048576 > "$W/keys.have"
     fi
-    if { [ "$present" = 0 ] && [ -s "$W/keys.want" ]; } || { [ "$present" = 1 ] && { ! cmp -s -- "$W/keys.have" "$W/keys.want" || [ "$st" != "$name 600" ]; }; }; then
+    if { [ "$present" = 0 ] && [ -s "$W/keys.want" ]; } || { [ "$present" = 1 ] && { ! same_file "$W/keys.have" "$W/keys.want" || [ "$st" != "$name 600" ]; }; }; then
       if [ "$mode" = check ]; then itemf users "$name/ssh_authorized_keys" drift "$W/keys.want" "$W/keys.have" "$([ "$present" = 1 ] && [ "$st" != "$name 600" ] && echo "owner/mode is $st, expected $name 600")"
       else
         if [ "$present" = 1 ] && ensure_bk; then
@@ -433,7 +440,7 @@ sec_sudoers() {
     return
   fi
   st=""; [ -f "$SUDOERS" ] && st="$(stat -c '%a %U %G' -- "$SUDOERS")"
-  if [ -f "$SUDOERS" ] && cmp -s -- "$SUDOERS" "$W/sudoers.new" && [ "$st" = "440 root root" ]; then return 0; fi
+  if [ -f "$SUDOERS" ] && same_file "$SUDOERS" "$W/sudoers.new" && [ "$st" = "440 root root" ]; then return 0; fi
   if [ "$mode" = check ]; then
     itemf sudoers "$SUDOERS" drift "$W/sudoers.new" "$SUDOERS" "$([ -n "$st" ] && [ "$st" != "440 root root" ] && echo "mode/owner is $st, expected 440 root root")"
     return
@@ -540,13 +547,13 @@ sec_sshd() {
   if ssh_dropin_mode; then
     target="$DROPIN"
     if [ "$D_VAL" = '!' ]; then [ -e "$DROPIN" ] && same=0
-    elif ! { [ -f "$DROPIN" ] && cmp -s -- "$DROPIN" "$W/sshd.new"; }; then same=0; fi
+    elif ! { [ -f "$DROPIN" ] && same_file "$DROPIN" "$W/sshd.new"; }; then same=0; fi
     grep -qxF -- "$BEGIN_MARK" "$SSHD_MAIN" && same=0     # a block left from before Include was added
   else
     target="$SSHD_MAIN"
     current_block "$SSHD_MAIN" > "$W/sshd.cur"
     if [ "$D_VAL" = '!' ]; then grep -qxF -- "$BEGIN_MARK" "$SSHD_MAIN" && same=0
-    elif ! { cmp -s -- "$W/sshd.cur" "$W/sshd.new" && [ "$(head -n 1 "$SSHD_MAIN")" = "$BEGIN_MARK" ]; }; then same=0; fi
+    elif ! { same_file "$W/sshd.cur" "$W/sshd.new" && [ "$(head -n 1 "$SSHD_MAIN")" = "$BEGIN_MARK" ]; }; then same=0; fi
   fi
   if [ "$same" = 0 ]; then
     if [ "$mode" = check ]; then
