@@ -70,6 +70,24 @@ async def inventory_host(host_id: str) -> dict | None:
         raise _upstream_error("inventory-service", exc) from exc
 
 
+async def hosts_in_groups(group_ids: set[str]) -> set[str]:
+    """Hosts in these groups and every group nested under them (host tree) —
+    inventory's one membership endpoint, the same expansion access rules use.
+    Raises 502 when inventory can't answer: a rollout must not quietly target
+    fewer hosts than the operator picked."""
+    if not group_ids:
+        return set()
+    s = get_settings()
+    try:
+        r = await client().get(f"{s.inventory_service_url}/api/v1/internal/host-group-members",
+                               params={"group_ids": ",".join(sorted(group_ids))},
+                               headers=_token("inventory-service"))
+        r.raise_for_status()
+        return set(r.json().get("host_ids") or [])
+    except httpx.HTTPError as exc:
+        raise _upstream_error("inventory-service", exc) from exc
+
+
 async def visible_host_ids(caller: Caller) -> set[str] | None:
     """None = every host. Otherwise the ids this caller may see — the same
     resolution api-gateway's PAM host filter uses (identity-service authz,

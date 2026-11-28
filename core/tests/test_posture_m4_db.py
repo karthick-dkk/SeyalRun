@@ -192,7 +192,10 @@ def run_case(env, monkeypatch, body):
     w.UpstreamError = clients.UpstreamError
     w.audit: list[dict] = []
     inventory = [{"id": h, "name": f"h{i}", "ip": "10.0.0.1", "os_type": "linux", "enabled": True, "is_production": i == 0,
-                  "group_ids": ["g1", "clu"] if i < 2 else ["g1"]} for i, h in enumerate(H)]
+                  "group_ids": ["g1", "clu"] if i < 2 else (["g1-web"] if i == 4 else ["g1"])} for i, h in enumerate(H)]
+    # Host tree: g1-web is a child of g1, and H[4] is only in the child, so every
+    # rollout aimed at g1 below reaches it only through the expansion.
+    parent_of = {"g1": None, "g1-web": "g1", "clu": None}
 
     async def fake_log(**kw):
         w.audit.append(kw)
@@ -210,8 +213,18 @@ def run_case(env, monkeypatch, body):
         ids = await visible_ids(caller)
         return [h for h in inventory if ids is None or h["id"] in ids]
 
+    async def hosts_in_groups(group_ids):
+        """inventory's /internal/host-group-members: the groups and their descendants."""
+        def under(g):
+            while g is not None:
+                if g in group_ids:
+                    return True
+                g = parent_of.get(g)
+            return False
+        return {h["id"] for h in inventory if any(under(g) for g in h["group_ids"])}
+
     monkeypatch.setattr(audit, "log_action", fake_log)
-    for name, fn in (("inventory_hosts", inv_hosts), ("inventory_host", inv_host), ("visible_host_ids", visible_ids),
+    for name, fn in (("hosts_in_groups", hosts_in_groups), ("inventory_hosts", inv_hosts), ("inventory_host", inv_host), ("visible_host_ids", visible_ids),
                      ("visible_hosts", visible_hosts), ("host_op_run", w.host_op_run), ("hook_run", w.hook_run),
                      ("hook_template", w.hook_template), ("job_run", w.job_run), ("notify", w.notify), ("zabbix", w.zabbix)):
         monkeypatch.setattr(clients, name, fn)
@@ -742,6 +755,32 @@ def test_host_whose_updates_are_unknown_is_not_planned(env, monkeypatch):
         assert r["hosts"] == 1, "only the host with a known update list is planned"
         hosts = {h["host_id"]: h for h in await api("GET", "/hosts")}
         assert hosts[H[0]]["pending_updates_known"] is False and hosts[H[1]]["pending_updates_known"] is True
+    run_case(env, monkeypatch, body)
+
+
+def test_group_target_includes_child_groups(env, monkeypatch):
+    """A rollout aimed at a group covers the groups nested under it (host tree), the
+    same reach an access rule on that group has; a child-group target stays in the child."""
+    async def body(w, api, drive, engine, models, scanning):
+        r = await api("POST", "/patches", code=201, name="parent", group_ids=["g1"], ignore_window=True, config={"soak_minutes": 0})
+        assert r["hosts"] == 6, r
+        d = await api("GET", f"/patches/{r['id']}")
+        assert H[4] in {h["host_id"] for h in d["host_rows"]}, "the child group's host is in the parent's rollout"
+        await api("POST", f"/patches/{r['id']}/cancel", reason="next case")
+        r = await api("POST", "/patches", code=201, name="child", group_ids=["g1-web"], ignore_window=True, config={"soak_minutes": 0})
+        assert r["hosts"] == 1
+        assert [h["host_id"] for h in (await api("GET", f"/patches/{r['id']}"))["host_rows"]] == [H[4]]
+
+        async def down(group_ids):
+            from fastapi import HTTPException
+            raise HTTPException(502, "inventory-service unreachable")
+        clients = _pkg("clients")
+        real = clients.hosts_in_groups
+        monkeypatch.setattr(clients, "hosts_in_groups", down)
+        try:
+            await api("POST", "/patches", code=502, name="r", group_ids=["g1"], ignore_window=True, config={"soak_minutes": 0})
+        finally:
+            monkeypatch.setattr(clients, "hosts_in_groups", real)
     run_case(env, monkeypatch, body)
 
 

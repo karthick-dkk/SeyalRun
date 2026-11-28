@@ -52,6 +52,8 @@ the promoted distribution. SeyalRun does not drive Pulp.
 
 1. **Baseline**: what to patch (security updates, everything, the packages behind chosen
    findings, or named packages), waves, checks, reboot policy, Zabbix, drain hooks.
+   Hosts are picked one by one or by host group; a group includes the groups nested under it
+   (Admin → Host Tree).
 2. **Plan**: exact packages per host and the order of hosts are frozen. Editing the baseline
    later does not change an existing rollout. Hosts install exactly the approved versions, and fail
    when the mirror no longer has one. Set "Versions" to "or newer" in the baseline to accept newer

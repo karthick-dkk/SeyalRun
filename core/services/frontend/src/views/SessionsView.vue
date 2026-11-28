@@ -28,6 +28,7 @@
             <option value="active">Active</option>
             <option value="closed">Closed</option>
             <option value="terminated">Terminated</option>
+            <option value="expired">Access ended</option>
             <option value="pending">Pending</option>
             <option value="error">Error</option>
           </select>
@@ -212,7 +213,7 @@ async function terminateSession(s: Session) {
   }
 }
 
-const statusKind = (status: string): string => ({ active: 'ok', closed: 'off', terminated: 'bad', pending: 'pend', error: 'warn' } as Record<string, string>)[status] ?? 'off'
+const statusKind = (status: string): string => ({ active: 'ok', closed: 'off', terminated: 'bad', expired: 'warn', pending: 'pend', error: 'warn' } as Record<string, string>)[status] ?? 'off'
 const cmdKind = (a: string): string => ({ allow: 'ok', deny: 'bad', confirm: 'warn' } as Record<string, string>)[a] ?? 'off'
 
 function fmtDate(iso: string): string {

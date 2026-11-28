@@ -83,6 +83,19 @@ async def _hosts_in_groups(group_ids: set[str]) -> set[str]:
     """
     if not group_ids:
         return set()
+    found = await _group_members_or_none(group_ids)
+    if found is None:
+        logger.warning("host-group expansion failed — group grants will not apply",
+                       extra={"group_count": len(group_ids)})
+        return set()
+    return found
+
+
+async def _group_members_or_none(group_ids: set[str]) -> set[str] | None:
+    """Hosts in these groups and every group below them, or None when inventory
+    could not answer. Callers pick their own safe side of a failure: a grant
+    must narrow (see _hosts_in_groups), a deny filter must keep applying (see
+    internal_command_filters)."""
     settings = get_settings()
     token = mint("identity-service", "inventory-service", settings.service_jwt_secret)
     try:
@@ -95,9 +108,7 @@ async def _hosts_in_groups(group_ids: set[str]) -> set[str]:
             resp.raise_for_status()
             return set(resp.json().get("host_ids") or [])
     except Exception:
-        logger.warning("host-group expansion failed — group grants will not apply",
-                       extra={"group_count": len(group_ids)})
-        return set()
+        return None
 
 
 def _authz_host_groups(authz: ZAAuthorization) -> set[str]:
@@ -334,6 +345,43 @@ async def _viewer_host_groups(session: AsyncSession, user_id: str, group_ids: se
     return {g for (g,) in rows.all()}
 
 
+# A filter that only restricts must survive an inventory outage; one that only
+# widens (an explicit allow) must not. default_deny restricts.
+_RESTRICTING_FILTER_ACTIONS = {"deny", "confirm", "default_deny"}
+
+
+async def _filters_for_host(filters: list, host_id: str) -> list:
+    """The filters whose host scope covers this host.
+
+    A filter names a host, a host group, or neither (every host). A host-group
+    filter covers the group AND every group nested under it — the same reach as
+    an access rule on that group, because both go through inventory's one
+    membership endpoint. (Before the host tree this branch ignored host_group_id
+    entirely, so a filter scoped to one group was enforced on every host.)
+
+    If inventory cannot be asked, a restricting group filter still applies (an
+    outage must not lift a deny) and an allow does not (nor widen access).
+    """
+    out, members = [], {}
+    for f in filters:
+        if f.host_id:
+            if f.host_id == host_id:
+                out.append(f)
+            continue
+        if not f.host_group_id:
+            out.append(f)
+            continue
+        if f.host_group_id not in members:
+            members[f.host_group_id] = await _group_members_or_none({f.host_group_id})
+        hosts = members[f.host_group_id]
+        if hosts is None:
+            if f.action in _RESTRICTING_FILTER_ACTIONS:
+                out.append(f)
+        elif host_id in hosts:
+            out.append(f)
+    return out
+
+
 @router.get("/command-filters")
 async def internal_command_filters(
     user_id: str = Query(...),
@@ -363,7 +411,7 @@ async def internal_command_filters(
     )
     filters = result.scalars().all()
     if host_id:
-        filters = [f for f in filters if f.host_id in (None, host_id)]
+        filters = await _filters_for_host(filters, host_id)
 
     out = []
     default_deny = False
@@ -447,9 +495,14 @@ async def login_acls_check(
 async def authz_resolve(
     user_id: str = Query(...),
     host_id: str = Query(...),
+    credential_id: str | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
 ):
     """Resolve the credential and allowed actions for (user_id, host_id).
+
+    With ``credential_id`` it also says until when SSH with that account stays
+    granted (``access_until``, see _ssh_access_until) — terminal-service uses it
+    to warn an open session and close it when a time-boxed grant runs out.
 
     The CREDENTIAL comes from the single best-matching row (you connect with one
     credential). The ACTIONS are the UNION across every matching row AT THAT SAME
@@ -531,7 +584,7 @@ async def authz_resolve(
         qualifying.append((_rank(authz), authz))
 
     if not qualifying:
-        return {"credential_id": None, "credential_ids": [], "actions": []}
+        return {"credential_id": None, "credential_ids": [], "actions": [], "access_until": None}
 
     best_rank = min(rank for rank, _ in qualifying)
     # Credential: the first row at the best rank — same choice the old best-match
@@ -539,7 +592,28 @@ async def authz_resolve(
     best = next(a for rank, a in qualifying if rank == best_rank)
     cred_ids = list(best.credential_ids or ([best.credential_id] if best.credential_id else []))
     actions = _union_best_rank_actions([(rank, a.actions or []) for rank, a in qualifying])
-    return {"credential_id": cred_ids[0] if cred_ids else None, "credential_ids": cred_ids, "actions": actions}
+    until = _ssh_access_until([a for _, a in qualifying], credential_id) if credential_id else None
+    return {"credential_id": cred_ids[0] if cred_ids else None, "credential_ids": cred_ids, "actions": actions,
+            "access_until": until.isoformat() if until else None}
+
+
+def _ssh_access_until(rules: list[ZAAuthorization], credential_id: str) -> datetime | None:
+    """When SSH to this host with this account stops being granted by these
+    in-window rules: the latest end among the rules naming the account and
+    allowing ssh. None when one of them never ends, or none names the account
+    (nothing time-boxed to watch — e.g. a JIT-elevated admin's session). The
+    terminal re-asks at that moment before closing, so a grant that was renewed
+    or replaced in the meantime keeps the session open."""
+    latest = None
+    for a in rules:
+        if credential_id not in (a.credential_ids or ([a.credential_id] if a.credential_id else [])):
+            continue
+        if a.actions and "ssh" not in a.actions:
+            continue
+        if a.date_expired is None:
+            return None
+        latest = a.date_expired if latest is None else max(latest, a.date_expired)
+    return latest
 
 
 @router.post("/tokens/verify", response_model=TokenVerifyResponse)
