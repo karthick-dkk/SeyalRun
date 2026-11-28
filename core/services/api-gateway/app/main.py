@@ -23,7 +23,7 @@ from . import platform_settings
 from . import rbac
 from .collectors import background_metric_refresh
 from .config import get_settings
-from .proxy import filtered_hosts, host_detail_target, host_visible, kiosk_filtered_hosts, proxy
+from .proxy import filtered_hosts, host_path_target, host_visible, kiosk_filtered_hosts, proxy
 from .rate_limit import check_rate_limit
 from .redis_client import redis_client
 from .routers.health import router as health_router
@@ -699,10 +699,11 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
     if path == "hosts" and request.method == "GET" and identity and not rbac.sees_all_hosts(identity.get("roles") or []):
         return await filtered_hosts(identity)
     # One host by id is held to the same rule as the list: a caller who cannot see
-    # the host gets a 404, the same answer as for a host that does not exist.
-    detail_host = host_detail_target(request.method, path) if identity else None
-    if detail_host and (identity.get("kiosk_host_id") or not rbac.sees_all_hosts(identity.get("roles") or [])):
-        if not await host_visible(identity, detail_host):
+    # the host gets a 404, the same answer as for a host that does not exist. A path
+    # under hosts/ that is not plainly hosts/<id>[/test] is refused (fails closed).
+    if identity and (identity.get("kiosk_host_id") or not rbac.sees_all_hosts(identity.get("roles") or [])):
+        target = host_path_target(path)
+        if target is not None and not (target and await host_visible(identity, target)):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="host not found")
 
     response = await proxy(request, path, identity or {})

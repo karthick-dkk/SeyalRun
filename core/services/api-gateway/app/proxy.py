@@ -210,20 +210,25 @@ async def filtered_hosts(identity: dict) -> Response:
     return JSONResponse(content=visible)
 
 
-# One host by id: ``GET /hosts/{id}`` (details, tags) and ``POST /hosts/{id}/test``
-# (a reachability probe). Inventory itself does not filter these, so the gateway
-# applies the same visibility rule as the host list before proxying.
-_HOST_DETAIL = re.compile(r"hosts/([0-9A-Za-z][0-9A-Za-z-]{0,63})(/test)?/?")
+# Requests under ``hosts/`` other than the list: one host by id (details, edit,
+# delete) and ``hosts/{id}/test`` (a reachability probe). Inventory does not filter
+# these, so for a caller who does not see every host the gateway checks the host
+# first. The check fails closed: the path is forwarded exactly as written (decoded),
+# so anything that is not plainly ``hosts/<id>`` or ``hosts/<id>/test`` — an encoded
+# ``?`` or ``#``, dot segments, extra segments, an empty id — is refused rather than
+# left unchecked.
+_HOST_PATH = re.compile(r"hosts/([0-9A-Za-z][0-9A-Za-z-]{0,63})(?:/test)?/?")
+_HOST_LITERALS = frozenset({"hosts/sync-from-zabbix"})   # fixed routes, not host ids
 
 
-def host_detail_target(method: str, path: str) -> str | None:
-    """The host id a request reads or probes, or None if it is not one of those."""
-    m = _HOST_DETAIL.fullmatch(path)
-    if not m:
+def host_path_target(path: str) -> str | None:
+    """For a path under ``hosts/``: the host id it acts on, ``""`` for a path that
+    must be refused, or None when it needs no host check (the list, a fixed route,
+    or not under ``hosts/`` at all)."""
+    if path == "hosts" or not path.startswith("hosts/") or path in _HOST_LITERALS:
         return None
-    if (m.group(2) and method == "POST") or (not m.group(2) and method == "GET"):
-        return m.group(1)
-    return None
+    m = _HOST_PATH.fullmatch(path)
+    return m.group(1) if m else ""
 
 
 async def host_visible(identity: dict, host_id: str) -> bool:

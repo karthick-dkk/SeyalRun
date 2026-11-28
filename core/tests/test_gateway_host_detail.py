@@ -53,15 +53,16 @@ def proxy(monkeypatch):
     return p
 
 
-@pytest.mark.parametrize("method,path,want", [
-    ("GET", f"hosts/{H_OTHER}", H_OTHER), ("GET", f"hosts/{H_OTHER}/", H_OTHER),
-    ("POST", f"hosts/{H_OTHER}/test", H_OTHER),
-    ("GET", "hosts", None), ("PUT", f"hosts/{H_OTHER}", None), ("DELETE", f"hosts/{H_OTHER}", None),
-    ("GET", f"hosts/{H_OTHER}/test", None), ("POST", "hosts/sync-from-zabbix", None),
-    ("GET", "hosts/../internal/x", None), ("GET", f"hosts/{H_OTHER}/accounts", None),
+@pytest.mark.parametrize("path,want", [
+    (f"hosts/{H_OTHER}", H_OTHER), (f"hosts/{H_OTHER}/", H_OTHER), (f"hosts/{H_OTHER}/test", H_OTHER),
+    ("hosts", None), ("hosts/sync-from-zabbix", None), ("posture/hosts/x", None), ("hostsx/y", None),
+    # Anything not plainly hosts/<id>[/test] is refused, never passed through unchecked:
+    (f"hosts/{H_OTHER}?x=1", ""), (f"hosts/{H_OTHER}#f", ""), (f"hosts/{H_OWN}/../{H_OTHER}", ""),
+    (f"hosts/../hosts/{H_OTHER}", ""), (f"hosts/{H_OTHER}/accounts", ""), ("hosts/", ""), ("hosts//", ""),
+    (f"hosts/{H_OTHER} ", ""), (f"hosts/{H_OTHER}%2Ftest", ""), (f"hosts/./{H_OTHER}", ""),
 ])
-def test_which_requests_are_single_host_reads(proxy, method, path, want):
-    assert proxy.host_detail_target(method, path) == want
+def test_which_host_paths_are_checked_or_refused(proxy, path, want):
+    assert proxy.host_path_target(path) == want
 
 
 def test_a_user_sees_only_their_own_and_group_hosts(proxy):
@@ -92,9 +93,10 @@ def test_upstream_down_refuses_rather_than_allowing(proxy):
 
 def test_gateway_routes_single_host_reads_through_the_check():
     src = (GW / "app/main.py").read_text()
-    i = src.index("detail_host = host_detail_target(")
+    i = src.index("target = host_path_target(path)")
     j = src.index("response = await proxy(request, path, identity or {})")
     assert i < j, "the visibility check must run before the request is proxied"
-    block = src[i:j]
-    assert "host_visible(identity, detail_host)" in block and "HTTP_404_NOT_FOUND" in block
+    block = src[i-400:j]
+    assert "host_visible(identity, target)" in block and "HTTP_404_NOT_FOUND" in block
+    assert "target is not None and not (target and" in block, "an empty target must be refused"
     assert "kiosk_host_id" in block and "sees_all_hosts" in block
