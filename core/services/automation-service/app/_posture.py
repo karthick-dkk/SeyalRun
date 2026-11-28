@@ -29,6 +29,10 @@ HOST_OP_TEMPLATES = {
     "host_reboot": ("System · Snapshot And Reboot",
                     "Host state snapshot, and reboot with a wait until the host is back. Started from "
                     "Posture → Patching only; the script is fixed in the image."),
+    "server_policy": ("System · Server Policy",
+                      "Checks a host against its server policy (users, groups, sudoers, sshd, password rules, "
+                      "file permissions) and applies it. Started from Posture → Server policy only; the script "
+                      "is fixed in the image."),
 }
 
 # Template default_params an admin may set to change HOW the fixed script is

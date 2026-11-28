@@ -22,11 +22,12 @@ from libs.securelog import configure_logging
 from libs.servicetoken import ServiceTokenError, verify
 from sqlalchemy import text
 
-from . import audit, clients, collector, feeds, rollout_engine, scanning
+from . import audit, clients, collector, feeds, policy_engine, rollout_engine, scanning
 from .api.feeds import router as feeds_router
 from .api.findings import router as findings_router
 from .api.hosts import router as hosts_router
 from .api.patching import router as patching_router
+from .api.policies import router as policies_router
 from .config import get_settings
 from .database import engine
 from .deps import require_service_token
@@ -56,7 +57,8 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("could not reconcile interrupted feed imports")
     scanning.registry()  # discover scanner plugins at startup, not on first request
-    tasks = [asyncio.create_task(collector.poll_loop()), asyncio.create_task(rollout_engine.loop())]
+    tasks = [asyncio.create_task(collector.poll_loop()), asyncio.create_task(rollout_engine.loop()),
+             asyncio.create_task(policy_engine.loop())]
     yield
     for task in tasks:
         task.cancel()
@@ -125,6 +127,28 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("POST", re.compile(r"^/api/v1/posture/patches/([^/]+)/hosts/[^/]+/release/?$"), "posture.patch.host_release", "patch_rollout"),
     ("POST", re.compile(r"^/api/v1/posture/patches/([^/]+)/hosts/[^/]+/force_release/?$"), "posture.patch.host_force_release", "patch_rollout"),
     ("POST", re.compile(r"^/api/v1/posture/patches/([^/]+)/hosts/[^/]+/[^/]+/?$"), "posture.patch.host_action", "patch_rollout"),
+    # M5 server policy. Fixed paths (schema, validate) before {id}: the first match wins.
+    ("GET", re.compile(r"^/api/v1/posture/policies/schema/?$"), "posture.policy.schema", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/validate/?$"), "posture.policy.validate", "server_policy"),
+    ("GET", re.compile(r"^/api/v1/posture/policies/?$"), "posture.policy.list", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/?$"), "posture.policy.create", "server_policy"),
+    ("GET", re.compile(r"^/api/v1/posture/policies/([^/]+)/?$"), "posture.policy.view", "server_policy"),
+    ("PUT", re.compile(r"^/api/v1/posture/policies/([^/]+)/?$"), "posture.policy.update", "server_policy"),
+    ("DELETE", re.compile(r"^/api/v1/posture/policies/([^/]+)/?$"), "posture.policy.delete", "server_policy"),
+    ("GET", re.compile(r"^/api/v1/posture/policies/([^/]+)/versions/[^/]+/?$"), "posture.policy.version", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/([^/]+)/assignments/?$"), "posture.policy.assign", "server_policy"),
+    ("DELETE", re.compile(r"^/api/v1/posture/policies/([^/]+)/assignments/[^/]+/?$"), "posture.policy.unassign", "server_policy"),
+    ("GET", re.compile(r"^/api/v1/posture/policies/([^/]+)/hosts/?$"), "posture.policy.hosts", "server_policy"),
+    ("GET", re.compile(r"^/api/v1/posture/policies/([^/]+)/hosts/[^/]+/?$"), "posture.policy.host", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/([^/]+)/check/?$"), "posture.policy.check", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/([^/]+)/hosts/[^/]+/check/?$"), "posture.policy.check", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/([^/]+)/apply/?$"), "posture.policy.apply", "server_policy"),
+    ("POST", re.compile(r"^/api/v1/posture/policies/([^/]+)/hosts/[^/]+/fix/?$"), "posture.policy.fix", "server_policy"),
+    ("GET", re.compile(r"^/api/v1/posture/hosts/([^/]+)/policies/?$"), "posture.host.policies", "host"),
+    ("GET", re.compile(r"^/api/v1/posture/policy-requests/?$"), "posture.policy_request.list", "policy_request"),
+    ("POST", re.compile(r"^/api/v1/posture/policy-requests/([^/]+)/approve/?$"), "posture.policy.approve", "policy_request"),
+    ("POST", re.compile(r"^/api/v1/posture/policy-requests/([^/]+)/reject/?$"), "posture.policy.reject", "policy_request"),
+    ("POST", re.compile(r"^/api/v1/posture/policy-requests/([^/]+)/cancel/?$"), "posture.policy.cancel", "policy_request"),
 ]
 
 
@@ -177,6 +201,7 @@ app.include_router(hosts_router, prefix="/api/v1")
 app.include_router(feeds_router, prefix="/api/v1")
 app.include_router(findings_router, prefix="/api/v1")
 app.include_router(patching_router, prefix="/api/v1")
+app.include_router(policies_router, prefix="/api/v1")
 
 
 @app.get("/api/v1/internal/plugins", dependencies=[Depends(require_service_token)])

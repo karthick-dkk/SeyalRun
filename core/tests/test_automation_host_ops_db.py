@@ -90,7 +90,7 @@ def run_case(svc, monkeypatch, body):
         monkeypatch.setattr(svc.audit, "log_action", log_action)
         app = FastAPI()
         app.state.executors = {k: SimpleNamespace(name=k, validate=lambda p: None) for k in
-                               ("package_ops", "host_reboot", "posture_facts", "bash_script", "chain")}
+                               ("package_ops", "host_reboot", "server_policy", "posture_facts", "bash_script", "chain")}
         for r in (svc.internal.router, svc.runs.router, svc.templates.router, svc.schedules.router):
             app.include_router(r, prefix="/api/v1")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
@@ -244,6 +244,48 @@ def test_patching_templates_run_from_posture_only(svc, monkeypatch):
         await call("PUT", f"/job-templates/{sysid}", code=200, default_params={"use_sudo": True}, action_type="bash_script")
         async with svc.db.SessionLocal() as s:
             assert (await s.get(svc.models.ZAJobTemplate, sysid)).action_type == "package_ops"
+    run_case(svc, monkeypatch, body)
+
+
+POLICY = {"sudoers": {"rules": [{"who": "%ops", "commands": ["/usr/bin/systemctl"]}]}}
+
+
+def pol(op="policy_apply", token="pol-1234567890", host=H1, content=POLICY, **kw):
+    return {"action": "server_policy", "op": op, "args": {"content": content, "label": "baseline v1"}, "host_id": host,
+            "token": token, "requested_by": "alice", **kw}
+
+
+def test_server_policy_runs_from_posture_only_and_share_the_host_lock(svc, monkeypatch):
+    async def body(call, w):
+        # Validated here, not trusted from posture-service.
+        for bad in ({"sudoers": {"rules": [{"who": "x", "commands": ["rm -rf /"]}]}}, {"users": [{"name": "root"}]},
+                    {"files": [{"path": "/etc/sudoers", "mode": "0777"}]}, {}):
+            await call("POST", "/internal/posture/host-runs", code=400, **pol(content=bad))
+        await call("POST", "/internal/posture/host-runs", code=400, **{**pol(), "args": {"content": POLICY, "x": 1}})
+        await call("POST", "/internal/posture/host-runs", code=400, **{**pol(), "args": {"content": POLICY, "label": "a\nb"}})
+        await call("POST", "/internal/posture/host-runs", code=400, **pol(op="shell"))
+        a = await call("POST", "/internal/posture/host-runs", code=202, **pol())
+        # An apply changes the host: no package operation or second apply meanwhile; a check may run.
+        await call("POST", "/internal/posture/host-runs", code=409, **op(token="op-other-00000"))
+        await call("POST", "/internal/posture/host-runs", code=409, **pol(token="pol-other-0000"))
+        await call("POST", "/internal/posture/host-runs", code=202, **pol(op="policy_check", token="pol-check-0000"))
+        assert (await call("POST", "/internal/posture/host-runs", code=202, **pol()))["run_id"] == a["run_id"]
+        async with svc.db.SessionLocal() as s:
+            sysid = (await svc.posture.ensure_host_op_template(s, "server_policy")).id
+        await call("POST", f"/job-templates/{sysid}/run", code=400, target_host_ids=[H1])
+        await call("POST", "/internal/job-runs", code=400, job_template_id=sysid, triggered_by="zabbix", target_host_ids=[H1])
+        await call("POST", "/job-templates", code=400, project_id="p", name="x", action_type="server_policy")
+        # Production hosts: the per-run gate, or a second admin's approval recorded as such.
+        g = await call("POST", "/internal/posture/host-runs", code=202, **pol(host=H2, token="pol-prod-00000"))
+        assert g["status"] == "pending_approval"
+        approved = {"reference": "policy:r1", "approved_by": "bob", "accountable_user_ids": ["alice", "carol"]}
+        await call("POST", "/internal/posture/host-runs", code=403, **pol(
+            host=H2, token="pol-prod-11111", approval={**approved, "approved_by": "carol"}))
+        r = await call("POST", "/internal/posture/host-runs", code=202, **pol(host=H2, token="pol-prod-22222", approval=approved))
+        assert r["status"] == "pending"
+        assert any(x["action"] == "job.approve" and x["user_id"] == "bob" for x in w.audit)
+        await asyncio.sleep(0.02)
+        assert len(w.executed) == 3
     run_case(svc, monkeypatch, body)
 
 
