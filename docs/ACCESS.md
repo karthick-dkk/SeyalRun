@@ -1,4 +1,4 @@
-# Host tree, view access and access requests (3.0.0-alpha.6, alpha.7)
+# Host tree, tags, view access and access requests (3.0.0-alpha.6, alpha.7, M5)
 
 ## Host tree
 
@@ -45,6 +45,51 @@ A command filter on a host group applies to the hosts of that group and of every
 and to no other host. Before alpha.7 the group was ignored and such a filter applied to every
 host. If the group membership cannot be checked, deny, confirm and default-deny filters on a group
 still apply; allow filters on a group do not.
+
+## Tags
+
+Hosts and host groups can carry **tags**: `key=value` labels such as `env=prod`, `app=payments`,
+`team=dba`. Edit them on a host (Assets or Hosts → Edit) or on a group (Admin → Host Tree).
+
+- **Format.** Key: lower-case letters, digits, `_` `.` `-`, starting with a letter or digit, at most
+  63 characters. Value: letters, digits, `_` `.` `:` `/` `-`, starting with a letter or digit, at most
+  128 characters; case is kept (`eu-West-1`). Keys are lower case so `Env` and `env` can never be two
+  keys an admin confuses on a grant. `,` `=` and spaces are not allowed anywhere, which is what keeps
+  a selector unambiguous. A host or group has at most one value per key (50 tags at most).
+- **Inheritance.** A group's tags apply to its hosts and to every group below it. A host's
+  **effective tags** are its own, plus those of every group it is in, plus all their ancestors'.
+  When two levels set the same key, the nearest wins:
+  1. the host's own tag;
+  2. else the group at the shortest distance (1 = a group the host is directly in, 2 = its parent, …);
+  3. a tie at the same distance (the host is in two groups that disagree) goes to the group whose
+     **name** sorts first.
+  Hosts and Assets show effective tags; inherited ones are dashed and their tooltip names the group.
+- **Selectors.** `env=prod,app=payments` — every pair must match (AND), on effective tags. A list of
+  selectors (one per line in the rule editor) matches a host if any one matches (OR). A selector
+  that names the same key twice is refused: it could never match.
+- **Filter.** Hosts has a tag filter box; Assets' search accepts a selector too.
+
+### Access by tag
+
+- **Access rule.** In Admin → Authorizations pick target **Tags** and enter selectors. The rule
+  grants login exactly like a rule on a host group: same accounts, same actions, same approval
+  (including `SEYALRUN_ADMIN_APPROVAL`), same end date. Ranking is the group ranking: a direct
+  user + host rule still overrides a tag rule for that host; a tag rule and a group rule on the
+  same host are peers and their actions combine.
+- **Viewers by tag.** In Admin → Host Tree → *Viewers by tag*, add users or user groups with a
+  selector. They see the matching hosts and can request access to them; they cannot log in.
+- **Changes apply at once.** What a tag grant covers is worked out when it is used. Removing a tag
+  from a group (or setting the same key differently on a nearer level) removes access to the hosts
+  below at once for new logins, SFTP calls and credential reveal. As with a change to group
+  membership, an already open terminal session is re-checked at its rule's end time (see above),
+  not at the moment the tag changes.
+- **Inventory unreachable.** If identity cannot ask inventory which hosts match, tag grants cover
+  nothing — login and view alike — the same as group grants.
+- Only admins edit tags, tag rules and tag viewers. Every change is in the audit log:
+  `host.tags_update` / `host_group.tags_update` (old and new tags), `authorization.create` /
+  `.update` (the selectors), `host_group_viewer.add` / `.remove` (the selector).
+- Downgrading identity below migration 025 removes viewers-by-tag and the selectors on rules
+  (a rule that granted only by tag then covers nothing).
 
 ## Notes
 

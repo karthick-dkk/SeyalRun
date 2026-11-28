@@ -13,16 +13,57 @@ from .. import audit
 from ..config import get_settings
 from ..database import get_session
 from ..deps import require_admin, require_service_token
+from libs.hosttags import TagError, canonical_selector, effective_tags, matches, parse_selector
+
 from ..grouptree import descendants, parent_error
-from ..models import ZACredential, ZACredentialHostLink, ZAHost, ZAHostGroup, ZAHostGroupMember
+from ..models import (
+    ZACredential, ZACredentialHostLink, ZAHost, ZAHostGroup, ZAHostGroupMember, ZAHostGroupTag, ZAHostTag,
+)
 from ..schemas import HostAccountOut, HostCreate, HostGroupCreate, HostGroupOut, HostGroupUpdate, HostOut
 
 router = APIRouter(tags=["hosts"], dependencies=[Depends(require_service_token)])
 
 
-async def _host_out(session: AsyncSession, host: ZAHost) -> HostOut:
-    result = await session.execute(select(ZAHostGroupMember.group_id).where(ZAHostGroupMember.host_id == host.id))
-    group_ids = [g for (g,) in result.all()]
+class _Tree:
+    """Everything effective tags depend on, read in a fixed number of queries
+    (never one per host): the group table, every group's tags, and the
+    memberships and own tags of the hosts asked about."""
+
+    def __init__(self, parents, names, group_tags, members, host_tags):
+        self.parents: dict[str, str | None] = parents
+        self.names: dict[str, str] = names
+        self.group_tags: dict[str, dict[str, str]] = group_tags
+        self.members: dict[str, list[str]] = members
+        self.host_tags: dict[str, dict[str, str]] = host_tags
+
+    def effective(self, host_id: str) -> tuple[dict[str, str], dict[str, str | None]]:
+        return effective_tags(self.host_tags.get(host_id, {}), self.members.get(host_id, []),
+                              self.parents, self.group_tags, self.names)
+
+
+async def _load_tree(session: AsyncSession, host_ids: list[str] | None = None) -> _Tree:
+    """``host_ids`` None = every host."""
+    groups = (await session.execute(select(ZAHostGroup.id, ZAHostGroup.parent_id, ZAHostGroup.name))).all()
+    gtags: dict[str, dict[str, str]] = {}
+    for gid, k, v in (await session.execute(
+            select(ZAHostGroupTag.group_id, ZAHostGroupTag.tag_key, ZAHostGroupTag.tag_value))).all():
+        gtags.setdefault(gid, {})[k] = v
+    mq = select(ZAHostGroupMember.host_id, ZAHostGroupMember.group_id)
+    tq = select(ZAHostTag.host_id, ZAHostTag.tag_key, ZAHostTag.tag_value)
+    if host_ids is not None:
+        mq = mq.where(ZAHostGroupMember.host_id.in_(host_ids or [""]))
+        tq = tq.where(ZAHostTag.host_id.in_(host_ids or [""]))
+    members: dict[str, list[str]] = {}
+    for hid, gid in (await session.execute(mq)).all():
+        members.setdefault(hid, []).append(gid)
+    htags: dict[str, dict[str, str]] = {}
+    for hid, k, v in (await session.execute(tq)).all():
+        htags.setdefault(hid, {})[k] = v
+    return _Tree({g: p for g, p, _ in groups}, {g: n for g, _, n in groups}, gtags, members, htags)
+
+
+def _host_out_from(host: ZAHost, tree: _Tree) -> HostOut:
+    eff, src = tree.effective(host.id)
     return HostOut(
         id=host.id,
         zabbix_hostid=host.zabbix_hostid,
@@ -38,9 +79,53 @@ async def _host_out(session: AsyncSession, host: ZAHost) -> HostOut:
         is_reachable=host.is_reachable,
         last_ping_at=host.last_ping_at,
         created_at=host.created_at,
-        group_ids=group_ids,
+        group_ids=sorted(tree.members.get(host.id, [])),
         is_production=host.is_production,
+        tags=dict(sorted(tree.host_tags.get(host.id, {}).items())),
+        effective_tags=eff,
+        tag_sources=src,
     )
+
+
+async def _host_out(session: AsyncSession, host: ZAHost) -> HostOut:
+    return _host_out_from(host, await _load_tree(session, [host.id]))
+
+
+async def _replace_tags(session: AsyncSession, model, owner_col: str, owner_id: str, tags: dict[str, str]) -> dict:
+    """Replace an owner's own tags; returns the previous ones (for the audit)."""
+    col = getattr(model, owner_col)
+    rows = (await session.execute(select(model).where(col == owner_id))).scalars().all()
+    before = {r.tag_key: r.tag_value for r in rows}
+    for r in rows:
+        await session.delete(r)
+    await session.flush()
+    for k, v in tags.items():
+        session.add(model(**{owner_col: owner_id, "tag_key": k, "tag_value": v}))
+    return dict(sorted(before.items()))
+
+
+async def _audit_tags(actor_id, actor_name, action: str, resource_type: str, resource_id: str,
+                      before: dict, after: dict) -> None:
+    """Tags can grant access (a rule or viewer on a tag selector), so a change is
+    its own audit entry with both sides, like a group move."""
+    if before == after:
+        return
+    await audit.log_action(
+        user_id=actor_id, username=actor_name or "", action=action,
+        resource_type=resource_type, resource_id=resource_id,
+        details={"tags": after, "previous_tags": before,
+                 "set": sorted(k for k in after if before.get(k) != after[k]),
+                 "removed": sorted(k for k in before if k not in after)},
+        result="success",
+    )
+
+
+async def _group_out(session: AsyncSession, group: ZAHostGroup) -> HostGroupOut:
+    rows = await session.execute(
+        select(ZAHostGroupTag.tag_key, ZAHostGroupTag.tag_value).where(ZAHostGroupTag.group_id == group.id))
+    return HostGroupOut(id=group.id, name=group.name, description=group.description or "",
+                        parent_id=group.parent_id, created_at=group.created_at,
+                        tags=dict(sorted((k, v) for k, v in rows.all())))
 
 
 @router.get("/hosts", response_model=list[HostOut])
@@ -52,8 +137,9 @@ async def list_hosts(
     if ids is not None:
         id_list = [i for i in ids.split(",") if i]
         stmt = stmt.where(ZAHost.id.in_(id_list or [""]))
-    result = await session.execute(stmt)
-    return [await _host_out(session, h) for h in result.scalars().all()]
+    hosts = (await session.execute(stmt)).scalars().all()
+    tree = await _load_tree(session, None if ids is None else [h.id for h in hosts])
+    return [_host_out_from(h, tree) for h in hosts]
 
 
 @router.post("/hosts", response_model=HostOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
@@ -100,13 +186,16 @@ async def create_host(
 
     for group_id in payload.group_ids:
         session.add(ZAHostGroupMember(host_id=host.id, group_id=group_id))
+    tags = payload.tags or {}
+    for k, v in tags.items():
+        session.add(ZAHostTag(host_id=host.id, tag_key=k, tag_value=v))
 
     await session.commit()
     await session.refresh(host)
 
     await audit.log_action(
         user_id=actor_id, username=actor_name or "", action="host.create",
-        resource_type="host", resource_id=host.id, details={"name": host.name, "ip": host.ip},
+        resource_type="host", resource_id=host.id, details={"name": host.name, "ip": host.ip, "tags": tags},
         result="success",
     )
     return await _host_out(session, host)
@@ -151,6 +240,50 @@ async def internal_host_group_members(
         select(ZAHostGroupMember.host_id).where(ZAHostGroupMember.group_id.in_(sorted(expanded)))
     )
     return {"host_ids": sorted({h for (h,) in result.all()})}
+
+
+@router.get("/internal/host-tag-members")
+async def internal_host_tag_members(
+    selectors: list[str] = Query(default=[], description="tag selectors, e.g. env=prod,app=payments (repeat to OR)"),
+    host_id: str | None = Query(default=None, description="only answer for this host (the connect path)"),
+    session: AsyncSession = Depends(get_session),
+):
+    """Host ids matching tag selectors, on EFFECTIVE tags (own + inherited
+    through the host tree, nearest wins — libs/hosttags).
+
+    The tag counterpart of host-group-members, and identity-service's only way
+    to learn what a tag grant covers: it asks, it never matches tags itself.
+    Each selector is answered separately (``selectors``: {canonical: [ids]}) so
+    identity can tell which RULE covers a host, plus their union (``host_ids``).
+    A malformed selector matches nothing (listed under ``invalid``) rather than
+    failing the whole answer — and never everything.
+
+    A fixed number of queries whatever the tree's depth or the number of hosts:
+    the group table, group tags, memberships and host tags are each read once
+    and walked in memory, identically on PostgreSQL and MySQL.
+    """
+    parsed: dict[str, dict[str, str]] = {}
+    invalid: list[str] = []
+    for raw in selectors:
+        try:
+            sel = parse_selector(raw)
+        except TagError:
+            invalid.append(raw)
+            continue
+        parsed[canonical_selector(raw)] = sel
+    out: dict[str, list[str]] = {c: [] for c in parsed}
+    if not parsed:
+        return {"selectors": out, "host_ids": [], "invalid": invalid}
+    tree = await _load_tree(session, [host_id] if host_id else None)
+    candidates = [host_id] if host_id else sorted(set(tree.members) | set(tree.host_tags))
+    union: set[str] = set()
+    for hid in candidates:
+        eff, _ = tree.effective(hid)
+        for canon, sel in parsed.items():
+            if matches(sel, eff):
+                out[canon].append(hid)
+                union.add(hid)
+    return {"selectors": out, "host_ids": sorted(union), "invalid": invalid}
 
 
 @router.get("/internal/hosts/{host_id}/accounts")
@@ -289,6 +422,9 @@ async def update_host(
         await session.delete(member)
     for group_id in payload.group_ids:
         session.add(ZAHostGroupMember(host_id=host_id, group_id=group_id))
+    tags_before = None
+    if payload.tags is not None:
+        tags_before = await _replace_tags(session, ZAHostTag, "host_id", host_id, payload.tags)
 
     await session.commit()
     await session.refresh(host)
@@ -298,6 +434,8 @@ async def update_host(
         resource_type="host", resource_id=host.id,
         result="success",
     )
+    if tags_before is not None:
+        await _audit_tags(actor_id, actor_name, "host.tags_update", "host", host.id, tags_before, payload.tags)
     return await _host_out(session, host)
 
 
@@ -326,6 +464,8 @@ async def delete_host(
     members = await session.execute(select(ZAHostGroupMember).where(ZAHostGroupMember.host_id == host_id))
     for member in members.scalars().all():
         await session.delete(member)
+    for tag in (await session.execute(select(ZAHostTag).where(ZAHostTag.host_id == host_id))).scalars():
+        await session.delete(tag)
 
     await session.delete(host)
     await session.commit()
@@ -339,8 +479,14 @@ async def delete_host(
 
 @router.get("/host-groups", response_model=list[HostGroupOut])
 async def list_host_groups(session: AsyncSession = Depends(get_session)):
-    result = await session.execute(select(ZAHostGroup))
-    return result.scalars().all()
+    groups = (await session.execute(select(ZAHostGroup))).scalars().all()
+    tags: dict[str, dict[str, str]] = {}
+    for gid, k, v in (await session.execute(
+            select(ZAHostGroupTag.group_id, ZAHostGroupTag.tag_key, ZAHostGroupTag.tag_value))).all():
+        tags.setdefault(gid, {})[k] = v
+    return [HostGroupOut(id=g.id, name=g.name, description=g.description or "", parent_id=g.parent_id,
+                         created_at=g.created_at, tags=dict(sorted(tags.get(g.id, {}).items())))
+            for g in groups]
 
 
 @router.get("/host-groups/{group_id}", response_model=HostGroupOut)
@@ -348,7 +494,7 @@ async def get_host_group(group_id: str, session: AsyncSession = Depends(get_sess
     group = await session.get(ZAHostGroup, group_id)
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="host group not found")
-    return group
+    return await _group_out(session, group)
 
 
 @router.post("/host-groups", response_model=HostGroupOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
@@ -365,16 +511,20 @@ async def create_host_group(
     err = parent_error(await _group_parents(session), None, payload.parent_id)
     if err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
-    group = ZAHostGroup(**payload.model_dump())
+    tags = payload.tags or {}
+    group = ZAHostGroup(**payload.model_dump(exclude={"tags"}))
     session.add(group)
+    await session.flush()
+    for k, v in tags.items():
+        session.add(ZAHostGroupTag(group_id=group.id, tag_key=k, tag_value=v))
     await session.commit()
     await session.refresh(group)
     await audit.log_action(
         user_id=actor_id, username=actor_name or "", action="host_group.create",
         resource_type="host_group", resource_id=group.id,
-        details={"name": group.name, "parent_id": group.parent_id}, result="success",
+        details={"name": group.name, "parent_id": group.parent_id, "tags": tags}, result="success",
     )
-    return group
+    return await _group_out(session, group)
 
 
 @router.put("/host-groups/{group_id}", response_model=HostGroupOut, dependencies=[Depends(require_admin)])
@@ -410,6 +560,11 @@ async def update_host_group(
         if err:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
         group.parent_id = new_parent
+    # A group's tags reach every host below it, so changing them changes what
+    # every tag-based rule and viewer covers there — audited with both sides.
+    tags_before = None
+    if "tags" in fields and payload.tags is not None:
+        tags_before = await _replace_tags(session, ZAHostGroupTag, "group_id", group_id, payload.tags)
     await session.commit()
     await session.refresh(group)
     await audit.log_action(
@@ -418,7 +573,10 @@ async def update_host_group(
         details={"name": group.name, "parent_id": group.parent_id, "previous_parent_id": old_parent},
         result="success",
     )
-    return group
+    if tags_before is not None:
+        await _audit_tags(actor_id, actor_name, "host_group.tags_update", "host_group", group.id,
+                          tags_before, payload.tags)
+    return await _group_out(session, group)
 
 
 @router.delete("/host-groups/{group_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_admin)])
@@ -449,6 +607,8 @@ async def delete_host_group(
     members = await session.execute(select(ZAHostGroupMember).where(ZAHostGroupMember.group_id == group_id))
     for member in members.scalars().all():
         await session.delete(member)
+    for tag in (await session.execute(select(ZAHostGroupTag).where(ZAHostGroupTag.group_id == group_id))).scalars():
+        await session.delete(tag)
     name = group.name
     await session.delete(group)
     await session.commit()

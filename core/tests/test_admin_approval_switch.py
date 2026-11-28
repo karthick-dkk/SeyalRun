@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from libs import adminapproval
+from libs import adminapproval, hosttags
 
 CORE = Path(__file__).resolve().parent.parent
 SERVICES = CORE / "services"
@@ -107,21 +107,50 @@ def _lifecycle():
         n.returns = None
     g = {"HTTPException": _HTTPError, "status": NS(HTTP_400_BAD_REQUEST=400), "datetime": datetime,
          "timedelta": timedelta, "timezone": timezone, "NOT_REQUIRED": adminapproval.NOT_REQUIRED,
-         "is_admin_role": adminapproval.is_admin_role}
+         "is_admin_role": adminapproval.is_admin_role,
+         "canonical_selectors": hosttags.canonical_selectors, "TagError": hosttags.TagError}
     exec(compile(ast.Module(keep, []), "authorizations", "exec"), g)
     return g["_apply_and_require_reapproval"]
 
 
-def _payload():
-    return NS(name="r", user_ids=["u"], user_id=None, user_group_ids=[], user_group_id=None, host_ids=["h"], host_id=None,
-              host_group_ids=[], host_group_id=None, credential_ids=[], credential_id=None, actions=["connect"],
-              date_start=None, date_expired=None)
+def _payload(target="host"):
+    """A rule on one host, or (target="tag") on a tag selector only."""
+    hosts, sels = (["h"], []) if target == "host" else ([], ["env=prod,app=payments"])
+    return NS(name="r", user_ids=["u"], user_id=None, user_group_ids=[], user_group_id=None, host_ids=hosts, host_id=None,
+              host_group_ids=[], host_group_id=None, host_tag_selectors=sels, credential_ids=[], credential_id=None,
+              actions=["connect"], date_start=None, date_expired=None)
 
 
-def _apply(role, *, admin_approval, exempt=("superadmin",)):
+def _apply(role, *, admin_approval, exempt=("superadmin",), target="host"):
     authz = NS()
-    note = _lifecycle()(authz, _payload(), 90, "actor-1", role, list(exempt), admin_approval)
+    note = _lifecycle()(authz, _payload(target), 90, "actor-1", role, list(exempt), admin_approval)
     return authz, note
+
+
+@pytest.mark.parametrize("role,admin_approval,exempt,status", [
+    ("admin", False, (), "active"),
+    ("admin", True, ("superadmin",), "pending_approval"),
+    ("support", False, (), "pending_approval"),
+    ("superadmin", True, ("superadmin",), "active"),
+])
+def test_a_tag_target_follows_the_switch_like_any_rule(role, admin_approval, exempt, status):
+    """The lifecycle does not care what the rule targets: a tag selector rule gets
+    exactly the decision a host rule gets, in every mode."""
+    tag, _ = _apply(role, admin_approval=admin_approval, exempt=exempt, target="tag")
+    host, _ = _apply(role, admin_approval=admin_approval, exempt=exempt, target="host")
+    assert tag.status == host.status == status
+    assert tag.enabled is host.enabled is (status == "active")
+    assert tag.host_tag_selectors == ["app=payments,env=prod"], "stored canonical"
+    assert tag.host_ids == [] and tag.host_id is None
+
+
+def test_a_malformed_tag_selector_is_refused_before_anything_is_set():
+    p = _payload("tag")
+    p.host_tag_selectors = ["Env=prod"]
+    authz = NS()
+    with pytest.raises(_HTTPError) as e:
+        _lifecycle()(authz, p, 90, "a", "admin", [], False)
+    assert e.value.status_code == 400 and not hasattr(authz, "status")
 
 
 @pytest.mark.parametrize("role", ["admin", "superadmin"])
