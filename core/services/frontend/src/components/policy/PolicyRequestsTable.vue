@@ -23,7 +23,7 @@
         </tr>
       </tbody>
     </table></div>
-    <div v-if="!requests.length" class="empty-state"><b>No requests</b>Applies and fixes that need a second admin wait here.</div>
+    <div v-if="!requests.length" class="empty-state"><b>No requests</b>Applies and fixes appear here.</div>
 
     <div v-if="dlg" class="modal-overlay" @click.self="dlg = null">
       <div class="modal" role="dialog" :aria-label="dlg.title" style="width:min(480px,96vw)">

@@ -26,7 +26,7 @@
         <div v-if="notice" class="callout" style="--c:var(--ok)" role="status">{{ notice }}</div>
         <div v-if="schema" class="hint" style="margin:0">
           Nightly check at <span class="mono">{{ schema.nightly?.time }}</span> {{ schema.nightly?.timezone }}, one host every {{ schema.nightly?.stagger_seconds }} s.
-          {{ schema.approval_required ? 'Second-admin approval is on: applies and fixes wait for another admin.' : 'Second-admin approval is off: an admin\'s apply or fix runs at once.' }}
+          An admin's apply or fix runs at once.
         </div>
 
         <section v-if="tab === 'policies'" class="card">

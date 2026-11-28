@@ -529,19 +529,30 @@ def test_tags_inheritance_and_access_by_tag(world):
         await connect("alice", h["pay1"], "cpay", code=403)
         assert (await resolve("alice", h["pay1"], "cpay"))["access_until"] is None
 
-        # ── 10. the approval switch applies to a tag rule like any other ─────
+        # ── 10. a tag rule follows the same approval rules as any other ──────
         pend = await rule({"name": "pending tag", "user_ids": ["dave"], "host_tag_selectors": ["team=ops"],
-                           "credential_ids": ["cweb"]}, by="admin")
+                           "credential_ids": ["cweb"]}, by="support")
         assert pend["status"] == "pending_approval" and pend["enabled"] is False
         assert h["web1"] not in (await host_ids("dave", strict="true"))["host_ids"]
         await call("POST", "identity", f"/authorizations/{pend['id']}/approve", uid="adm1", code=403)
         await call("POST", "identity", f"/authorizations/{pend['id']}/approve", uid="adm2", code=200)
         assert h["web1"] in (await host_ids("dave", strict="true"))["host_ids"]
-        # an edit re-opens approval
-        edited = await call("PUT", "identity", f"/authorizations/{pend['id']}", uid="adm1", role="admin", real="admin",
+        # a support user's edit re-opens approval
+        edited = await call("PUT", "identity", f"/authorizations/{pend['id']}", uid="adm1", role="admin", real="support",
                             code=200, json={"name": "pending tag", "user_ids": ["dave"], "actions": ["ssh"],
                                             "host_tag_selectors": ["team=ops", "env=dev"], "credential_ids": ["cweb"]})
         assert edited["status"] == "pending_approval" and edited["host_tag_selectors"] == ["team=ops", "env=dev"]
+        assert h["web1"] not in (await host_ids("dave", strict="true"))["host_ids"]
+        # an admin's own tag rule, and an admin's edit of it, are active at once
+        mine_admin = await rule({"name": "admin tag", "user_ids": ["dave"], "host_tag_selectors": ["team=ops"],
+                                 "credential_ids": ["cweb"]}, by="admin")
+        assert mine_admin["status"] == "active" and mine_admin["enabled"] is True
+        assert h["web1"] in (await host_ids("dave", strict="true"))["host_ids"]
+        again = await call("PUT", "identity", f"/authorizations/{mine_admin['id']}", uid="adm1", role="admin", real="admin",
+                           code=200, json={"name": "admin tag", "user_ids": ["dave"], "actions": ["ssh"],
+                                           "host_tag_selectors": ["team=ops", "env=dev"], "credential_ids": ["cweb"]})
+        assert again["status"] == "active"
+        await call("DELETE", "identity", f"/authorizations/{mine_admin['id']}", uid="adm1", code=204)
         assert h["web1"] not in (await host_ids("dave", strict="true"))["host_ids"]
 
         # My access lists what a rule covers by tag

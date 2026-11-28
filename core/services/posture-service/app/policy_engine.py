@@ -6,8 +6,8 @@ was. A run is "scheduled" with a not_before time, dispatched to automation-servi
 becomes the host's compliance row (PolicyHost).
 
   check   read-only. Manual ("Check now"), nightly (staggered), and after every apply.
-  apply   only through a PolicyRequest (Apply, Fix or auto-fix), which waits for a
-          second admin while SEYALRUN_ADMIN_APPROVAL is on. Bound to one version's
+  apply   only through a PolicyRequest (Apply, Fix or auto-fix). An admin's request
+          is approved at once (libs/adminapproval). Bound to one version's
           content hash: an approval never applies something else.
 
 A host covered by two policies that both manage the same thing (libs/serverpolicy
@@ -24,10 +24,11 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from libs import serverpolicy as sp
+from libs.adminapproval import NOT_REQUIRED
 from sqlalchemy import func, select
 
 from . import clients
-from .config import admin_approval_required, get_settings
+from .config import get_settings
 from .database import SessionLocal
 from .models import Policy, PolicyAssignment, PolicyEvent, PolicyHost, PolicyRequest, PolicyRun, PolicyVersion
 
@@ -166,9 +167,9 @@ async def start_request(session, req: PolicyRequest) -> list[PolicyRun]:
 async def create_request(session, policy: Policy, *, kind: str, host_ids: list[str], reason: str, by_id: str,
                          by_name: str, by_admin: bool) -> PolicyRequest:
     """Apply/fix request for the policy's current version. Approved at once when the
-    requester is an admin and SEYALRUN_ADMIN_APPROVAL is off; otherwise it waits."""
+    requester is an admin; otherwise it waits for one."""
     v = await version_row(session, policy.id, policy.current_version)
-    waived = by_admin and not admin_approval_required()
+    waived = by_admin
     req = PolicyRequest(policy_id=policy.id, version=v.version, content_hash=v.content_hash, kind=kind,
                         host_ids=list(dict.fromkeys(host_ids)), status="approved" if waived else "pending_approval",
                         reason=reason[:2000], requested_by=by_id, requested_by_name=by_name[:200],
@@ -179,7 +180,7 @@ async def create_request(session, policy: Policy, *, kind: str, host_ids: list[s
               detail=f"v{v.version} on {len(req.host_ids)} host(s): {reason}"[:4000])
     if waived:
         req.approved_by, req.approved_by_name, req.approved_at = by_id, by_name[:200], now()
-        add_event(session, policy.id, "approved", by=by_name, detail="not required (SEYALRUN_ADMIN_APPROVAL=off)")
+        add_event(session, policy.id, "approved", by=by_name, detail=NOT_REQUIRED)
         await start_request(session, req)
     return req
 

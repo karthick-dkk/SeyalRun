@@ -10,7 +10,6 @@ import ast
 import asyncio
 import importlib.util
 import json
-import os
 import sys
 import types
 import uuid
@@ -28,14 +27,11 @@ _spec.loader.exec_module(attr)
 
 
 def _approval_helpers() -> dict:
-    """The real caller_waiver() and constants from app/_approval.py, reading the switch
-    from the environment the way the service's Settings would."""
+    """The real caller_waiver() and constants from app/_approval.py."""
     tree = ast.parse((AUTO / "_approval.py").read_text())
-    keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in ("admin_approval_required", "caller_waiver"))
+    keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "caller_waiver")
             or (isinstance(n, ast.Assign) and n.targets[0].id in ("WAIVER_PARAM", "PRODUCTION", "TEMPLATE"))]
-    ns = {"approval_required": adminapproval.approval_required, "is_admin_role": adminapproval.is_admin_role,
-          "waiver": adminapproval.waiver,
-          "get_settings": lambda: NS(seyalrun_admin_approval=os.environ.get("SEYALRUN_ADMIN_APPROVAL"))}
+    ns = {"is_admin_role": adminapproval.is_admin_role, "waiver": adminapproval.waiver}
     exec(compile(ast.Module(keep, []), "_approval", "exec"), ns)
     return {k: ns[k] for k in ("WAIVER_PARAM", "PRODUCTION", "TEMPLATE", "caller_waiver")}
 
@@ -168,11 +164,10 @@ def test_a_rejection_cannot_be_turned_into_a_cancellation(monkeypatch, status, o
         assert w.run.status == status
 
 
-# ── SEYALRUN_ADMIN_APPROVAL=off ──────────────────────────────────────────────
+# ── an admin's own re-run never waits ────────────────────────────────────────
 
 @pytest.mark.parametrize("why", ["production", "template"])
-def test_switch_off_admin_rerun_starts_and_records_why(monkeypatch, why):
-    monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", "off")
+def test_admin_rerun_starts_and_records_why(monkeypatch, why):
     w = world(monkeypatch, job("failed", _target_host_ids=["h"]), NS(requires_approval=why == "template"),
               production=["h"] if why == "production" else [], role="admin")
     r = w.rerun()
@@ -182,25 +177,16 @@ def test_switch_off_admin_rerun_starts_and_records_why(monkeypatch, why):
     assert waived["skipped"] == ["production host" if why == "production" else "template requires approval"]
 
 
-@pytest.mark.parametrize("role", [None, "support", "user", "automation"])
-def test_switch_off_non_admin_rerun_still_waits(monkeypatch, role):
-    monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", "off")
+@pytest.mark.parametrize("role", [None, "", "support", "user", "automation"])
+def test_non_admin_rerun_still_waits(monkeypatch, role):
     w = world(monkeypatch, job("failed", _target_host_ids=["h"]), production=["h"], role=role)
     assert w.rerun()["status"] == "pending_approval" and not w.started
     assert "_approval_waived" not in w.added[0].params
 
 
-@pytest.mark.parametrize("value", ["on", "ON", "yes", "", "0", "false"])
-def test_switch_on_or_unknown_admin_rerun_still_waits(monkeypatch, value):
-    monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", value)
-    w = world(monkeypatch, job("failed", _target_host_ids=["h"]), production=["h"], role="admin")
-    assert w.rerun()["status"] == "pending_approval" and not w.started
-
-
 def test_replayed_waiver_is_never_trusted(monkeypatch):
-    """A run that skipped approval while the switch was off carries the marker; a
-    re-run when it is on again must not inherit it."""
+    """A stored run may carry the waiver marker; a re-run by a non-admin must not inherit it."""
     w = world(monkeypatch, job("failed", _target_host_ids=["h"], _approval_waived={"approval": "x", "skipped": []}),
-              production=["h"], role="admin")
+              production=["h"], role="support")
     assert w.rerun()["status"] == "pending_approval"
     assert "_approval_waived" not in w.added[0].params

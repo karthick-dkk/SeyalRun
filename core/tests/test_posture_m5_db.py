@@ -129,12 +129,11 @@ def _headers(uid, role="admin", real=None, kiosk=""):
             "X-User-Role": role, "X-User-Real-Role": real or role, **({"X-Kiosk-Host-Id": kiosk} if kiosk else {})}
 
 
-def run_case(env, monkeypatch, body, *, approval=False):
+def run_case(env, monkeypatch, body):
     import httpx
 
     _pkg("config").get_settings.cache_clear()
     main, clients, audit, engine, models = _pkg("main"), _pkg("clients"), _pkg("audit"), _pkg("policy_engine"), _pkg("models")
-    api_mod = _pkg("api.policies")
     from sqlalchemy import delete
 
     w = World()
@@ -173,8 +172,6 @@ def run_case(env, monkeypatch, body, *, approval=False):
                      ("visible_host_ids", visible_ids), ("host_op_run", w.host_op_run), ("job_run", w.job_run),
                      ("notify", w.notify)):
         monkeypatch.setattr(clients, name, fn)
-    for mod in (engine, api_mod):
-        monkeypatch.setattr(mod, "admin_approval_required", lambda: approval)
     engine._nightly_done = None
 
     async def main_():
@@ -208,6 +205,16 @@ def run_case(env, monkeypatch, body, *, approval=False):
     asyncio.run(whole())
 
 
+async def _legacy_request(engine, models, policy_id, *, by, kind="apply", host_ids):
+    """A request that waits for a second admin, as one made before approval-at-creation (the
+    policies API no longer produces them, but the approve endpoint still decides them)."""
+    async with engine.SessionLocal() as s:
+        p = await s.get(models.Policy, policy_id)
+        req = await engine.create_request(s, p, kind=kind, host_ids=host_ids, reason="legacy", by_id=by, by_name=by, by_admin=False)
+        await s.commit()
+        return {"id": req.id, "content_hash": req.content_hash, "status": req.status, "host_ids": req.host_ids}
+
+
 async def _setup(api, uid="alice", drift_action="report", content=POLICY):
     p = await api("POST", "/policies", uid=uid, code=201, name="baseline", drift_action=drift_action, content=content)
     await api("POST", f"/policies/{p['id']}/assignments", uid=uid, code=201, group_id="g1")
@@ -229,7 +236,7 @@ def test_check_drift_fix_and_reverted_manual_edit(env, monkeypatch):
         assert hosts["counts"] == {"compliant": 0, "drift": 3, "error": 0, "unknown": 0}
         assert all(c["op"] == "policy_check" and c["token"].startswith("pol-") for c in w.calls)
 
-        # SEYALRUN_ADMIN_APPROVAL=off: an admin's apply runs at once, recorded as not required.
+        # An admin's apply runs at once, recorded as not required.
         req = await api("POST", f"/policies/{p['id']}/apply", code=202, reason="first rollout")
         assert req["status"] == "approved" and req["approval"].startswith("not required")
         await drive()
@@ -278,37 +285,37 @@ def test_check_drift_fix_and_reverted_manual_edit(env, monkeypatch):
     run_case(env, monkeypatch, body)
 
 
-def test_auto_fix_drift_waits_for_a_second_admin_when_approval_is_on(env, monkeypatch):
+def test_auto_fix_drift_is_fixed_at_once_and_not_requested_twice(env, monkeypatch):
     async def body(w, api, drive, engine, models):
         p = await _setup(api, drift_action="auto_fix")
         await api("POST", f"/policies/{p['id']}/hosts/{H[0]}/check", code=202)
         await drive()
-        assert (await api("GET", f"/policies/{p['id']}/hosts/{H[0]}"))["status"] == "drift"
-        reqs = (await api("GET", "/policy-requests?status=pending_approval"))["items"]
-        assert [(r["kind"], r["host_ids"]) for r in reqs] == [("auto_fix", [H[0]])]
-        assert not [c for c in w.calls if c["op"] == "policy_apply"], "the drift must wait"
-        assert "A server policy fix is waiting for approval" in w.notes
+        assert not (await api("GET", "/policy-requests?status=pending_approval"))["items"], "nothing waits for a second admin"
+        [req] = (await api("GET", "/policy-requests"))["items"]
+        assert (req["kind"], req["host_ids"], req["status"]) == ("auto_fix", [H[0]], "done")
+        assert "A server policy fix is waiting for approval" not in w.notes
+        [ap] = [c for c in w.calls if c["op"] == "policy_apply"]
+        assert ap["approval"] is None, "the requester's own sign-off is not a second admin's approval"
+        assert (await api("GET", f"/policies/{p['id']}/hosts/{H[0]}"))["status"] == "compliant"
         await api("POST", f"/policies/{p['id']}/hosts/{H[0]}/check", code=202)     # another check ...
         await drive()
-        assert len([c for c in w.calls if c["op"] == "policy_check" and c["host"] == H[0]]) == 2
-        assert len((await api("GET", "/policy-requests?status=pending_approval"))["items"]) == 1   # ... does not ask twice
-        # The author of the policy may not approve its own fix; another admin may.
-        await api("POST", f"/policy-requests/{reqs[0]['id']}/approve", uid="alice", code=403, content_hash=reqs[0]["content_hash"])
-        await api("POST", f"/policy-requests/{reqs[0]['id']}/approve", uid="carol", content_hash=reqs[0]["content_hash"])
-        await drive()
-        [ap] = [c for c in w.calls if c["op"] == "policy_apply"]
-        assert ap["approval"]["approved_by"] == "carol" and "alice" in ap["approval"]["accountable_user_ids"]
-        assert (await api("GET", f"/policies/{p['id']}/hosts/{H[0]}"))["status"] == "compliant"
-    run_case(env, monkeypatch, body, approval=True)
+        assert len([c for c in w.calls if c["op"] == "policy_check" and c["host"] == H[0]]) >= 2
+        assert len((await api("GET", "/policy-requests"))["items"]) == 1           # ... does not ask twice
+    run_case(env, monkeypatch, body)
 
 
-def test_no_author_of_the_content_can_approve_it(env, monkeypatch):
+def test_no_author_of_the_content_can_approve_a_waiting_request(env, monkeypatch):
     async def body(w, api, drive, engine, models):
         p = await _setup(api, uid="alice")                         # A writes v1
         edited = {**POLICY, "sudoers": {"rules": [{"who": "%ops", "commands": ["ALL"]}]}}
         p2 = await api("PUT", f"/policies/{p['id']}", uid="bob", name="baseline", content=edited, expect_version=1)
         assert p2["current_version"] == 2                          # B edits it into v2 ...
-        req = await api("POST", f"/policies/{p['id']}/apply", uid="bob", code=202, reason="roll out v2")   # ... and asks
+        mine = await api("POST", f"/policies/{p['id']}/apply", uid="bob", code=202, reason="roll out v2")   # an admin's own apply runs at once
+        assert mine["status"] == "approved"
+        await drive()
+        w.calls.clear()
+        # a request left waiting from before: B edited v2 and asked
+        req = await _legacy_request(engine, models, p["id"], by="bob", host_ids=[H[0], H[1], H[3]])
         assert req["status"] == "pending_approval"
         await api("POST", f"/policy-requests/{req['id']}/approve", uid="bob", code=403, content_hash=req["content_hash"])
         await api("POST", f"/policy-requests/{req['id']}/approve", uid="alice", code=403, content_hash=req["content_hash"])
@@ -323,14 +330,14 @@ def test_no_author_of_the_content_can_approve_it(env, monkeypatch):
                    for c in applies)
 
         # A request that waits while the policy changes is no longer the change that would be made.
-        req = await api("POST", f"/policies/{p['id']}/hosts/{H[0]}/fix", uid="bob", code=202, reason="again")
+        req = await _legacy_request(engine, models, p["id"], by="bob", kind="fix", host_ids=[H[0]])
         await api("PUT", f"/policies/{p['id']}", uid="dave", name="baseline", content=POLICY, expect_version=2)
         await api("POST", f"/policy-requests/{req['id']}/approve", uid="carol", code=409, content_hash=req["content_hash"])
         # An editor who joined after a request was made is barred when it is decided.
-        req = await api("POST", f"/policies/{p['id']}/hosts/{H[0]}/fix", uid="bob", code=202, reason="roll out v3")
+        req = await _legacy_request(engine, models, p["id"], by="bob", kind="fix", host_ids=[H[0]])
         await api("PUT", f"/policies/{p['id']}", uid="erin", name="baseline renamed", content=POLICY, expect_version=3)
         await api("POST", f"/policy-requests/{req['id']}/approve", uid="erin", code=403, content_hash=req["content_hash"])
-    run_case(env, monkeypatch, body, approval=True)
+    run_case(env, monkeypatch, body)
 
 
 def test_access_versions_and_conflicts(env, monkeypatch):
@@ -372,7 +379,7 @@ def test_approved_apply_skips_hosts_the_policy_no_longer_covers(env, monkeypatch
     """An apply approved after its group was unassigned must not touch those hosts."""
     async def body(w, api, drive, engine, models):
         p = await _setup(api, uid="alice")
-        req = await api("POST", f"/policies/{p['id']}/apply", uid="bob", code=202, reason="roll out")
+        req = await _legacy_request(engine, models, p["id"], by="bob", host_ids=[H[0], H[1], H[3]])
         assert req["status"] == "pending_approval" and req["host_ids"]
         async with engine.SessionLocal() as s:
             [a] = (await s.execute(engine.select(models.PolicyAssignment).where(
@@ -385,4 +392,4 @@ def test_approved_apply_skips_hosts_the_policy_no_longer_covers(env, monkeypatch
             runs = (await s.execute(engine.select(models.PolicyRun).where(
                 models.PolicyRun.request_id == req["id"]))).scalars().all()
         assert runs and all(r.status == "cancelled" and "no longer covered" in r.error for r in runs)
-    run_case(env, monkeypatch, body, approval=True)
+    run_case(env, monkeypatch, body)

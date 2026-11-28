@@ -28,7 +28,7 @@
             <div class="seg" role="group" aria-label="Show">
               <button v-for="f in FILTERS" :key="f" type="button" class="btn sm" :class="{ p: show === f }" :aria-pressed="show === f" @click="show = f">{{ f === 'all' ? 'All' : policyStatusLabel(f) }} <span class="cnt">{{ f === 'all' ? hosts.length : counts[f] || 0 }}</span></button>
             </div>
-            <span class="muted" style="font-size:12.5px">Drift is {{ pol?.drift_action === 'auto_fix' ? 'fixed automatically' + (approvalOn ? ' after a second admin approves' : '') : 'reported; an admin clicks Fix' }}.</span>
+            <span class="muted" style="font-size:12.5px">Drift is {{ pol?.drift_action === 'auto_fix' ? 'fixed automatically' : 'reported; an admin clicks Fix' }}.</span>
           </div>
           <div class="tw"><table class="t">
             <thead><tr><th>Host</th><th>Status</th><th class="r">Drift</th><th class="r">Errors</th><th>Checked</th><th>Applied</th><th>Running</th><th class="r"><span class="vh">Actions</span></th></tr></thead>
@@ -60,7 +60,7 @@
           <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
             <div><label for="ed-name" class="lbl">Name</label><input id="ed-name" v-model="ed.name" class="in" maxlength="200" style="width:100%" :disabled="!auth.isAdmin" /></div>
             <div><label for="ed-drift" class="lbl">When drift is found</label>
-              <select id="ed-drift" v-model="ed.drift_action" class="in" style="width:100%" :disabled="!auth.isAdmin"><option value="report">Report it; an admin clicks Fix</option><option value="auto_fix">Fix it automatically{{ approvalOn ? ' (after approval)' : '' }}</option></select></div>
+              <select id="ed-drift" v-model="ed.drift_action" class="in" style="width:100%" :disabled="!auth.isAdmin"><option value="report">Report it; an admin clicks Fix</option><option value="auto_fix">Fix it automatically</option></select></div>
           </div>
           <div><label for="ed-desc" class="lbl">Description</label><input id="ed-desc" v-model="ed.description" class="in" maxlength="2000" style="width:100%" :disabled="!auth.isAdmin" /></div>
 
@@ -200,7 +200,7 @@
             <label class="row" style="gap:8px;font-size:13.5px"><input v-model="act.scope" type="radio" value="all" /> Every covered host ({{ hosts.length }})</label>
             <label class="row" style="gap:8px;font-size:13.5px"><input v-model="act.scope" type="radio" value="drift" :disabled="!counts.drift" /> Hosts with drift ({{ counts.drift || 0 }})</label>
           </div>
-          <div class="callout" :style="approvalOn ? '--c:var(--warn)' : ''" role="status">{{ approvalOn ? 'Second-admin approval is on: this waits until another admin approves it. Admins who created or edited this policy cannot approve.' : 'Runs at once. Every changed file is backed up first; a host where any check fails is left unchanged.' }}</div>
+          <div class="callout" role="status">Runs at once. Every changed file is backed up first; a host where any check fails is left unchanged.</div>
           <label for="act-reason" class="ct">Reason (at least 3 characters)</label>
           <textarea id="act-reason" v-model="act.reason" class="in" rows="3" maxlength="1000" style="height:auto;padding:8px 10px"></textarea>
           <div v-if="actError" class="callout" style="--c:var(--bad)" role="alert">{{ actError }}</div>
@@ -243,7 +243,6 @@ const loading = ref(false); const unavailable = ref(false); const error = ref(''
 const pol = ref<any>(null); const hosts = ref<any[]>([]); const counts = ref<Record<string, number>>({})
 const schema = ref<any>(null)
 const groups = ref<{ id: string; name: string }[]>([])
-const approvalOn = computed(() => !!schema.value?.approval_required)
 const groupName = (id: string) => groups.value.find((g) => g.id === id)?.name || id
 const hostNames = computed(() => Object.fromEntries(hosts.value.map((h) => [h.host_id, h.hostname])))
 const shownHosts = computed(() => (show.value === 'all' ? hosts.value : hosts.value.filter((h) => h.status === show.value)))
@@ -304,7 +303,7 @@ async function submitAct() {
       ? (await api.post(`/posture/policies/${pid.value}/hosts/${a.host.host_id}/fix`, { reason: a.reason.trim() })).data
       : (await api.post(`/posture/policies/${pid.value}/apply`, { reason: a.reason.trim(), host_ids: a.scope === 'drift' ? hosts.value.filter((h) => h.status === 'drift').map((h) => h.host_id) : [] })).data
     act.value = null; hostView.value = null
-    notice.value = r.status === 'pending_approval' ? 'Waiting for a second admin to approve.' : 'Started. Hosts are changed one by one and checked again.'
+    notice.value = r.status === 'pending_approval' ? 'Waiting for an admin to approve.' : 'Started. Hosts are changed one by one and checked again.'
     loadAll()
   } catch (e: any) { actError.value = detailOf(e, 'Could not start it.') } finally { actBusy.value = false }
 }

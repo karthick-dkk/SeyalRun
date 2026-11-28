@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import HTMLResponse
-from libs.adminapproval import NOT_REQUIRED, approval_required, is_admin_role
+from libs.adminapproval import NOT_REQUIRED, is_admin_role
 from libs.hosttags import TagError, canonical_selectors
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -128,15 +128,10 @@ async def _send_approval_request_emails(session: AsyncSession, authz: ZAAuthoriz
         logger.exception("approval email dispatch failed", extra={"authz_id": authz.id})
 
 
-async def _platform_approval_settings(session: AsyncSession) -> tuple[int, list[str]]:
-    """(default_ttl_days, approval_exempt_roles) — one platform-settings fetch for
-    both, since every _apply_and_require_reapproval call needs both."""
+async def _default_ttl_days(session: AsyncSession) -> int:
     from .settings import _get_value, _PLATFORM_DEFAULTS, PLATFORM_KEY
     platform = {**_PLATFORM_DEFAULTS, **(await _get_value(session, PLATFORM_KEY))}
-    return (
-        int(platform.get("authorization_default_ttl_days", 90)),
-        list(platform.get("authorization_approval_exempt_roles") or []),
-    )
+    return int(platform.get("authorization_default_ttl_days", 90))
 
 
 @router.get("", response_model=list[AuthorizationOut])
@@ -282,20 +277,15 @@ def _merge(arr: list[str], scalar: str | None) -> list[str]:
     return out
 
 
-def _admin_approval_required() -> bool:
-    return approval_required(get_settings().seyalrun_admin_approval)
-
-
 def _apply_and_require_reapproval(
     authz: ZAAuthorization, payload: AuthorizationCreate, default_ttl_days: int,
-    actor_id: str | None, actor_role: str | None, approval_exempt_roles: list[str],
-    admin_approval: bool = True,
+    actor_id: str | None, actor_role: str | None,
 ) -> str | None:
     """Fold legacy scalars + arrays into the many-to-many arrays (keeping the legacy
     scalar columns populated — first element — for back-compat readers), and reset
     the approval lifecycle in the SAME function rather than a separate one a caller
-    could forget to invoke. PCI DSS Phase B segregation of duties: every create/edit
-    from a NON-exempt role is inert until a DIFFERENT admin/superadmin approves it
+    could forget to invoke. Every create/edit from someone who is not an
+    admin is inert until an admin/superadmin approves it
     (see approve_authorization) — "enabled" is the one flag every resolver already
     checks, so this reset is the sole enforcement point; nothing downstream needed
     to change. Deliberately NOT split into two functions (field-apply +
@@ -304,24 +294,15 @@ def _apply_and_require_reapproval(
     import, internal sync) could have called just the field-apply half and
     silently reactivated a grant with no re-approval.
 
-    approval_exempt_roles (superadmin-configurable, see api/settings.py) lets a
-    deployment decide which roles' own requests skip the approval step entirely.
-    Only admin/superadmin can reach this endpoint at all (require_admin gate on
-    create/update below), so the only two meaningful values here are "admin" and
-    "superadmin" — defaults to superadmin only, so an admin's own request still
-    needs a second admin/superadmin to approve it, while superadmin's does not.
-    actor_role is read from X-User-Real-Role, not the (possibly write-vouched)
-    X-User-Role — api-gateway's downstream_role() vouches any authorized
-    non-GET write up to "admin" regardless of the caller's true role (support
-    has full CRUD on the authorizations segment), so checking the vouched
-    header here would let a support account's request ride along with an
-    "admin"-exempt policy the superadmin never intended to cover support.
-
-    admin_approval=False is SEYALRUN_ADMIN_APPROVAL=off: a rule an admin or
-    superadmin (by REAL role, as above) creates or edits is active at once. Keyed on
-    the actor being an admin, not on the endpoint, so a request from anyone else
+    A rule an admin or superadmin creates or edits is active at once (libs/
+    adminapproval). The role is read from X-User-Real-Role, not the (possibly
+    write-vouched) X-User-Role — api-gateway's downstream_role() vouches any
+    authorized non-GET write up to "admin" regardless of the caller's true role
+    (support has full CRUD on the authorizations segment), so checking the vouched
+    header here would let a support account's rule go active unreviewed. Keyed on
+    the actor being an admin, not on the endpoint, so a rule from anyone else
     (support, or a user asking for access) still waits for an admin. Returns the
-    audit note when the switch, and nothing else, is what made the rule active."""
+    audit note when the rule went active without a second admin."""
     users = _merge(payload.user_ids, payload.user_id)
     ugroups = _merge(payload.user_group_ids, payload.user_group_id)
     hosts = _merge(payload.host_ids, payload.host_id)
@@ -356,8 +337,8 @@ def _apply_and_require_reapproval(
     # access gap auditors flag — default one in rather than leaving it open-ended.
     authz.date_expired = payload.date_expired or (datetime.now(timezone.utc) + timedelta(days=default_ttl_days))
 
-    waived = actor_role not in approval_exempt_roles and not admin_approval and is_admin_role(actor_role)
-    if actor_role in approval_exempt_roles or waived:
+    waived = is_admin_role(actor_role)
+    if waived:
         authz.status = "active"
         authz.enabled = True
         authz.requested_by = actor_id
@@ -384,10 +365,8 @@ async def create_authorization(
     # would silently defeat the self-approval check below (empty == empty).
     if not actor_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user identity required")
-    default_ttl_days, approval_exempt_roles = await _platform_approval_settings(session)
     authz = ZAAuthorization()
-    waived = _apply_and_require_reapproval(authz, payload, default_ttl_days, actor_id, actor_role, approval_exempt_roles,
-                                           _admin_approval_required())
+    waived = _apply_and_require_reapproval(authz, payload, await _default_ttl_days(session), actor_id, actor_role)
     session.add(authz)
     await session.commit()
     await session.refresh(authz)
@@ -437,9 +416,7 @@ async def update_authorization(
 
     # Any edit re-opens approval — otherwise a trivially-approved grant could be
     # silently widened afterward with no second reviewer ever seeing the real change.
-    default_ttl_days, approval_exempt_roles = await _platform_approval_settings(session)
-    waived = _apply_and_require_reapproval(authz, payload, default_ttl_days, actor_id, actor_role, approval_exempt_roles,
-                                           _admin_approval_required())
+    waived = _apply_and_require_reapproval(authz, payload, await _default_ttl_days(session), actor_id, actor_role)
 
     await session.commit()
     await session.refresh(authz)

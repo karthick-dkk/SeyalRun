@@ -158,8 +158,7 @@ async def _tick(executors: dict, settings) -> None:
             # a cron schedule targeting a production host is not exempt just because
             # nobody is watching it fire. See app/_production_gate.py.
             force_approval = await any_production_hosts(target_host_ids)
-            # SEYALRUN_ADMIN_APPROVAL=off: a schedule that only admins set up and edited
-            # needs no second admin. One a non-admin touched (support may write
+            # A schedule that only admins set up and edited needs no second admin. One a non-admin touched (support may write
             # schedules), or one with no recorded author, still waits.
             waived = await people_waiver(params[ACCOUNTABLE_PARAM], [PRODUCTION] if force_approval else [])
             if waived:

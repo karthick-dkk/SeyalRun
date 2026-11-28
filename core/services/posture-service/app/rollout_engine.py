@@ -80,8 +80,7 @@ def add_event(session, rollout_id: str, event: str, *, host_id: str | None = Non
 
 
 def approved_without_second_admin(r: PatchRollout) -> bool:
-    """Approved as it was created because SEYALRUN_ADMIN_APPROVAL was off. The
-    approve endpoint never lets the creator approve, so this is the only way
+    """Approved as it was created, because an admin created it. The approve endpoint never lets the creator approve, so this is the only way
     approved_by can equal created_by."""
     return bool(r.approved_by) and r.approved_by == r.created_by
 
@@ -95,7 +94,7 @@ def approval_note(r: PatchRollout) -> str:
 
 def approval_of(r: PatchRollout) -> dict | None:
     # Not a second person's approval, so never offered as one: automation-service
-    # decides a production host's run on its own SEYALRUN_ADMIN_APPROVAL setting.
+    # decides a production host's run on whether the requester is an admin.
     if not r.approved_by or approved_without_second_admin(r):
         return None
     return {"reference": f"rollout:{r.id}", "approved_by": r.approved_by,

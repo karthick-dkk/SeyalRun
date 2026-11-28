@@ -232,15 +232,11 @@ diff. An admin clicks **Fix**.
 name of the author of the version in force. An auto-fix is created at most once a day per host
 and content hash, so a change that cannot hold does not loop.
 
-**Approval** follows `SEYALRUN_ADMIN_APPROVAL` (`libs/adminapproval`, off by default).
-
-*Off.* An admin's apply or fix runs at once. It is recorded as
-`not required (SEYALRUN_ADMIN_APPROVAL=off)`. Production hosts are still subject to
-automation-service's own per-run gate, which waives approval for admins only when the switch
-is off.
-
-*On.* Every apply, fix and auto-fix waits as a request (*Requests & activity* tab, or
-**Apply requests** on the list page) until a second admin approves it.
+**Approval.** There is no second admin (`libs/adminapproval`). An admin's apply, fix or
+auto-fix runs at once and is recorded as `not required (requested by an admin)`. Production hosts pass
+automation-service's own per-run gate, which waives approval for admins. A request left
+waiting from before 3.0.0-alpha.10 stays in the *Requests & activity* tab (or **Apply
+requests** on the list page) until an admin approves or rejects it.
 
 **Separation of duties.** The approver must not be any of these people:
 - the requester;
@@ -330,7 +326,7 @@ MySQL.
   static checks.
 - `core/tests/test_posture_m5_db.py`: real Postgres. Covers the migration up, down and up;
   check, drift, Fix, and the manual sudoers edit that is reverted; nightly stagger; after-apply
-  checks; an auto-fix waiting for a second admin; no author of the content being able to
+  checks; an auto-fix approved at once; no author of the content being able to
   approve it; RBAC, versions and conflicts.
 - `core/tests/test_automation_host_ops_db.py::test_server_policy_*`: automation-side validation
   and the host lock.

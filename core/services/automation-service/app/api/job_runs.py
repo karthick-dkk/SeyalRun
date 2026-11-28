@@ -133,7 +133,7 @@ async def rerun(
     # have ended (cancelled) without ever being approved.
     production = await any_production_hosts(targets)
     gated = tmpl.requires_approval or production
-    # SEYALRUN_ADMIN_APPROVAL=off: an admin re-running needs no second admin.
+    # An admin re-running needs no second admin.
     waived = caller_waiver(request, [*([TEMPLATE] if tmpl.requires_approval else []),
                                      *([PRODUCTION] if production else [])])
     if waived:

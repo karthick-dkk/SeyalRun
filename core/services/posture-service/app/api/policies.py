@@ -25,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import audit, clients, policy_engine as engine
-from ..config import admin_approval_required, get_settings
+from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_admin, require_fleet_admin
 from ..models import Policy, PolicyAssignment, PolicyEvent, PolicyHost, PolicyRequest, PolicyRun, PolicyVersion
@@ -138,7 +138,6 @@ async def policy_schema(caller: Caller = Depends(get_caller)):
                          for part, keys in sp.PASSWORD_FILES.items()},
             "file_roots": ["/etc", "/opt", "/srv", "/var/lib/<app>"], "sudoers_path": sp.SUDOERS_PATH,
             "sshd_dropin": sp.SSHD_DROPIN, "drift_actions": list(DRIFT_ACTIONS),
-            "approval_required": admin_approval_required(),
             "nightly": {"time": get_settings().posture_policy_check_time,
                         "timezone": get_settings().posture_policy_check_timezone,
                         "stagger_seconds": get_settings().posture_policy_check_stagger_seconds}}
@@ -184,7 +183,7 @@ async def list_policies(caller: Caller = Depends(get_caller), session: AsyncSess
             PolicyRequest.policy_id == p.id, PolicyRequest.status == "pending_approval"))).scalar_one()
         out.append(_policy_out(p, v, assignments=await _assignments(session, p.id), counts=_counts(list(rows), covered),
                                pending=pending))
-    return {"items": out, "approval_required": admin_approval_required()}
+    return {"items": out}
 
 
 @router.post("/policies", status_code=201)
@@ -501,8 +500,8 @@ async def _request(session: AsyncSession, request: Request, caller: Caller, p: P
         raise _bad(f"{len(busy)} of these host(s) already have an apply or fix waiting or in progress", 409)
     await _audit(request, caller, f"posture.policy.{kind}", "server_policy", p.id,
                  {"version": v.version, "content_hash": v.content_hash, "hosts": host_ids[:200], "reason": reason[:500],
-                  "needs_approval": admin_approval_required(),
-                  **({} if admin_approval_required() else {"approval": NOT_REQUIRED})})
+                  "needs_approval": not caller.is_admin,
+                  **({"approval": NOT_REQUIRED} if caller.is_admin else {})})
     req = await engine.create_request(session, p, kind=kind, host_ids=host_ids, reason=reason, by_id=caller.user_id,
                                       by_name=caller.username, by_admin=caller.is_admin)
     await session.commit()

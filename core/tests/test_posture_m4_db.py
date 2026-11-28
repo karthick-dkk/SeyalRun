@@ -306,8 +306,17 @@ CFG = {"soak_minutes": 0, "canary_size": 2, "second_percent": 50, "cluster_group
 
 async def make(api, **kw):
     r = await api("POST", "/patches", code=201, name="r", group_ids=["g1"], ignore_window=True, config={**CFG, **kw})
-    await api("POST", f"/patches/{r['id']}/approve", uid="bob", plan_hash=r["plan_hash"])
+    assert r["status"] == "approved"      # an admin's rollout is approved at creation
     return r["id"]
+
+
+async def legacy_pending(models, scanning, rid):
+    """Turn a rollout into one created before approval-at-creation: waiting for a second admin."""
+    async with scanning.SessionLocal() as s:
+        row = await s.get(models.PatchRollout, rid)
+        row.status, row.approved_by, row.approved_by_name, row.approved_at = "pending_approval", None, "", None
+        row.approval = ""
+        await s.commit()
 
 
 def test_rollout_patches_reboots_rescans_and_closes(env, monkeypatch):
@@ -322,11 +331,11 @@ def test_rollout_patches_reboots_rescans_and_closes(env, monkeypatch):
         ev = (await api("GET", f"/patches/{d['id']}/evidence"))["rows"]
         assert len(ev) == 6 and all(e["finding_status"] == "fixed" and e["after"] == "2.0" for e in ev)
         # Every run on a host carries the rollout's approval.
-        assert all(a["approved_by"] == "bob" and "alice" in a["accountable_user_ids"] for op, _, _, a in w.calls if op != "notify")
+        assert all("alice" in (acc or []) for op, *_, acc in w.args)
         order = [op for op, h, _, _ in w.calls if h == H[0]]
         assert order == ["repo_apply", "snapshot", "drain-1", "upgrade", "facts", "reboot", "snapshot", "facts", "undrain-1"], order
         csvr = await api("GET", f"/patches/{d['id']}/evidence?format=csv")
-        assert "CVE-2026-1" in csvr.text and "bob" in csvr.text
+        assert "CVE-2026-1" in csvr.text and "alice" in csvr.text
     run_case(env, monkeypatch, body)
 
 
@@ -361,13 +370,15 @@ def test_failed_post_check_halts_and_leaves_host_drained(env, monkeypatch):
         assert row["status"] == "rolled_back" and not row["drained"] and not row["in_maintenance"]
         await api("POST", f"/patches/{rid}/cancel", reason="enough")
         # the rolled-back host is free again; the other one is still drained, so it is not
-        await api("POST", "/patches", code=201, name="again", host_ids=[hid], ignore_window=True)
+        again = await api("POST", "/patches", code=201, name="again", host_ids=[hid], ignore_window=True)
+        await api("POST", f"/patches/{again['id']}/cancel", reason="not needed")     # approved at creation: stop it before it runs
         other = next(h["host_id"] for h in bad if h["host_id"] != hid)
         await api("POST", "/patches", code=409, name="again2", host_ids=[other], ignore_window=True)
         await api("POST", f"/patches/{rid}/hosts/{other}/release", reason="checked by hand")
         for _ in range(5):
             await engine.tick()
-        await api("POST", "/patches", code=201, name="again3", host_ids=[other], ignore_window=True)
+        again3 = await api("POST", "/patches", code=201, name="again3", host_ids=[other], ignore_window=True)
+        await api("POST", f"/patches/{again3['id']}/cancel", reason="not needed")
         assert w.maintenance == {}
     run_case(env, monkeypatch, body)
 
@@ -437,6 +448,8 @@ def test_approval_rules(env, monkeypatch):
         b = await api("POST", "/patch-baselines", uid="carol", code=201, name="b", group_ids=["g1"], config=CFG)
         r = await api("POST", "/patches", code=201, name="r", baseline_id=b["id"], ignore_window=True)
         rid, good = r["id"], r["plan_hash"]
+        assert r["status"] == "approved" and r["approved_by"] == "alice"
+        await legacy_pending(models, scanning, rid)     # as if created before approval-at-creation
         await api("POST", f"/patches/{rid}/approve", uid="alice", code=403, plan_hash=good)      # creator
         await api("POST", f"/patches/{rid}/approve", uid="carol", code=403, plan_hash=good)      # edited the baseline
         await api("POST", f"/patches/{rid}/approve", uid="hook-editor", code=403, plan_hash=good)
@@ -489,8 +502,7 @@ def test_window_gates_start_and_new_hosts(env, monkeypatch):
         win = await api("POST", "/patch-windows", uid="carol", code=201, name="w", timezone="Asia/Kolkata", days=[0], start="02:00", duration_minutes=60)
         monkeypatch.setattr(core, "window_end", lambda *_: None)
         r = await api("POST", "/patches", code=201, name="r", group_ids=["g1"], window_id=win["id"], config=CFG)
-        await api("POST", f"/patches/{r['id']}/approve", uid="carol", code=403, plan_hash=r["plan_hash"])
-        await api("POST", f"/patches/{r['id']}/approve", uid="bob", plan_hash=r["plan_hash"])
+        assert r["status"] == "approved"
         await engine.tick()
         d = await api("GET", f"/patches/{r['id']}")
         assert d["status"] == "approved" and "waiting for window" in d["waiting"]
@@ -705,6 +717,7 @@ def test_kiosk_admin_is_limited_to_its_host(env, monkeypatch):
         w.break_service = set(H)
         r = await api("POST", "/patches", code=201, name="r", group_ids=["g1"], ignore_window=True, config=CFG)
         rid = r["id"]
+        await legacy_pending(models, scanning, rid)     # the approve endpoint only acts on a waiting rollout
         for k in (H[0], "00000009-0000-4000-8000-000000000000"):
             await api("POST", f"/patches/{rid}/approve", uid="bob", kiosk=k, code=403, plan_hash=r["plan_hash"])
             for a in ("reject", "pause", "resume", "cancel"):
@@ -717,7 +730,7 @@ def test_kiosk_admin_is_limited_to_its_host(env, monkeypatch):
         for kiosk, codes in ((H[0], (403, 403)), ("", (422, 404))):
             await api("POST", "/feeds/import", kiosk=kiosk, code=codes[0])
             await api("POST", "/feeds/nope/activate", kiosk=kiosk, code=codes[1])
-        await api("POST", f"/patches/{rid}/approve", uid="bob", plan_hash=r["plan_hash"])
+        await api("POST", f"/patches/{rid}/approve", uid="bob", plan_hash=r["plan_hash"])     # outside the kiosk
         bad = [h["host_id"] for h in (await drive(rid, n=120))["host_rows"] if h["status"] == "failed"]
         other = next(h for h in H if h not in bad)
         n = len(w.audit)
@@ -810,14 +823,12 @@ def test_reboot_from_the_host_page(env, monkeypatch):
     run_case(env, monkeypatch, body)
 
 
-# ── SEYALRUN_ADMIN_APPROVAL=off ──────────────────────────────────────────────
+# ── an admin's rollout is approved at creation ───────────────────────────────
 
-NOT_REQUIRED = "not required (SEYALRUN_ADMIN_APPROVAL=off)"
+NOT_REQUIRED = "not required (requested by an admin)"
 
 
-def test_switch_off_admin_rollout_is_approved_at_creation_and_runs(env, monkeypatch):
-    monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", "off")
-
+def test_admin_rollout_is_approved_at_creation_and_runs(env, monkeypatch):
     async def body(w, api, drive, engine, models, scanning):
         r = await api("POST", "/patches", code=201, name="r", group_ids=["g1"], ignore_window=True, config=CFG)
         # Approved by nobody but its creator, bound to the plan, and saying so.
@@ -843,44 +854,24 @@ def test_switch_off_admin_rollout_is_approved_at_creation_and_runs(env, monkeypa
     run_case(env, monkeypatch, body)
 
 
-@pytest.mark.parametrize("value", ["on", "maybe", ""])
-def test_switch_on_or_unknown_rollout_waits_for_a_second_admin(env, monkeypatch, value):
-    monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", value)
-
-    async def body(w, api, drive, engine, models, scanning):
-        r = await api("POST", "/patches", code=201, name="r", group_ids=["g1"], ignore_window=True, config=CFG)
-        assert r["status"] == "pending_approval" and r["approved_by"] is None and r["approval"] == ""
-        await engine.tick()
-        assert all(c[0] == "notify" for c in w.calls), "nothing runs before approval"
-        await api("POST", f"/patches/{r['id']}/approve", uid="alice", code=403, plan_hash=r["plan_hash"])
-        a = await api("POST", f"/patches/{r['id']}/approve", uid="bob", plan_hash=r["plan_hash"])
-        assert a["approved_by"] == "bob" and a["approval"] == "approved by a second admin"
-    run_case(env, monkeypatch, body)
-
-
-def test_switch_off_keeps_existing_pending_rollouts_working(env, monkeypatch):
+def test_rollout_left_pending_before_approval_at_creation_can_still_be_approved(env, monkeypatch):
     async def body(w, api, drive, engine, models, scanning):
         pending = await api("POST", "/patches", code=201, name="p", host_ids=[H[2]], ignore_window=True, config=CFG)
-        assert pending["status"] == "pending_approval"
-        monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", "off")
-        _pkg("config").get_settings.cache_clear()
+        assert pending["status"] == "approved"
+        await legacy_pending(models, scanning, pending["id"])
         await api("POST", f"/patches/{pending['id']}/approve", uid="alice", code=403, plan_hash=pending["plan_hash"])
         a = await api("POST", f"/patches/{pending['id']}/approve", uid="bob", plan_hash=pending["plan_hash"])
         assert a["status"] == "approved" and a["approval"] == "approved by a second admin"
         other = await api("POST", "/patches", code=201, name="q", host_ids=[H[3]], ignore_window=True, config=CFG)
+        assert other["status"] == "approved"
         await api("POST", f"/patches/{other['id']}/reject", uid="alice", code=409, reason="already approved")
     run_case(env, monkeypatch, body)
 
 
-@pytest.mark.parametrize("value,ok", [("off", True), ("on", False)])
-def test_hook_that_needs_its_own_approval_is_planned_only_when_off(env, monkeypatch, value, ok):
-    monkeypatch.setenv("SEYALRUN_ADMIN_APPROVAL", value)
-
+def test_hook_that_needs_its_own_approval_is_planned(env, monkeypatch):
     async def body(w, api, drive, engine, models, scanning):
         async def gated(tid):
             return {**await w.hook_template(tid), "requires_approval": True}
         monkeypatch.setattr(_pkg("clients"), "hook_template", gated)
-        r = await api("POST", "/patches", code=201 if ok else 400, name="r", group_ids=["g1"], ignore_window=True, config=CFG)
-        if not ok:
-            assert "must not need its own approval" in r["detail"]
+        await api("POST", "/patches", code=201, name="r", group_ids=["g1"], ignore_window=True, config=CFG)
     run_case(env, monkeypatch, body)
