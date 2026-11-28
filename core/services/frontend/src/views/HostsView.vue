@@ -774,6 +774,7 @@ onMounted(() => { loadAll() })
 .hv-sess-badge--terminated { background: rgba(239,68,68,0.18); color: var(--danger); }
 .hv-sess-badge--pending    { background: rgba(59,130,246,0.18); color: var(--accent2); }
 .hv-sess-badge--error      { background: rgba(210,153,34,0.2); color: var(--warn); }
+.hv-sess-badge--expired    { background: rgba(210,153,34,0.2); color: var(--warn); }
 .hv-btn-play { text-decoration: none; }
 .hv-tag-group { background: rgba(31, 111, 235, .16); color: #79c0ff; }
 .col-groups { min-width: 120px; }

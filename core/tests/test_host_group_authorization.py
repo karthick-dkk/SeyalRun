@@ -64,11 +64,14 @@ def test_membership_lookup_fails_closed():
     """An inventory outage must narrow access, never widen it."""
     src = IDENTITY.read_text()
     fn = src[src.index("async def _hosts_in_groups"):]
-    fn = fn[: fn.index("\ndef _authz_host_groups")]
-    assert "return set()" in fn.split("except Exception")[1], (
+    fn = fn[: fn.index("\nasync def _group_members_or_none")]
+    assert "if found is None:" in fn and "return set()" in fn.split("if found is None:")[1].split("return found")[0], (
         "the failure path must yield NO hosts, so a group grant stops applying "
         "rather than applying to everything"
     )
+    lookup = src[src.index("async def _group_members_or_none"):]
+    lookup = lookup[: lookup.index("\ndef _authz_host_groups")]
+    assert "return None" in lookup.split("except Exception")[1], "an outage must be reported as unknown, not as no hosts"
 
 
 # ── grants through a group now authorize ─────────────────────────────────────

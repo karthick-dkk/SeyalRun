@@ -229,9 +229,12 @@ def main(A):
     nid = unread[0]["id"]
     s, d = mcp("tools/call", {"name": "ack_notification", "arguments": {"notification_id": nid}}, 2)
     check("F-12 MCP ack_notification succeeds", s == 200 and "error" not in d and not d.get("result", {}).get("isError"), f"{s} {d}")
-    _, n2 = call("GET", "/api/v1/notifications?limit=200", A)
-    row = next((n for n in (n2 or {}).get("items", []) if n["id"] == nid), {})
-    check("F-12 notification is now marked read", row.get("read") is True, row)
+    # The list is unread-first and capped at 200, so a notification that is now
+    # read can sit beyond the cap. It was among the newest 50 unread before the
+    # ack, so if it were still unread it would be in this list.
+    _, n2 = call("GET", "/api/v1/notifications?unread_only=true&limit=200", A)
+    still = [n for n in (n2 or {}).get("items", []) if n["id"] == nid]
+    check("F-12 notification is now marked read", not still, still)
 
 
 def call_multipart(path, token, filename, data: bytes, fields=None):

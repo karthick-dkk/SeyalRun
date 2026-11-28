@@ -317,7 +317,7 @@ def test_host_tree_view_grants_and_access_requests(world):
         assert h["root1"] not in vis["host_ids"], "viewing Web does not show its parent's hosts"
         assert h["web1"] not in (await host_ids("bob", strict="true", include_view="true"))["host_ids"]
         res = await resolve("bob", h["web1"])
-        assert res == {"credential_id": None, "credential_ids": [], "actions": []}
+        assert res == {"credential_id": None, "credential_ids": [], "actions": [], "access_until": None}
         r = await connect("bob", h["web1"], "cweb", code=403)
         assert "not authorized" in r["detail"]
         assert await call("GET", "terminal", "/ssh/hosts", uid="bob", role="user", code=200) == []
@@ -416,6 +416,17 @@ def test_host_tree_view_grants_and_access_requests(world):
                           params={"host_id": h["web1"]}, code=200)
         assert opts["has_access"] is True
 
+        # an open session learns when this account's grant ends (terminal ws/_expiry.py)
+        async def access_until(uid, host, cred):
+            r = await call("GET", "identity", "/internal/authz/resolve", code=200,
+                           params={"user_id": uid, "host_id": host, "credential_id": cred})
+            return r["access_until"] and datetime.fromisoformat(r["access_until"])
+        assert await access_until("bob", h["web1"], "cweb") == end
+        assert await access_until("bob", h["web1"], "cweb2") is None, "not granted: nothing to watch"
+        assert (await resolve("bob", h["web1"]))["access_until"] is None, "only asked for with an account"
+        assert await access_until("alice", h["web1"], "cweb") == datetime.fromisoformat(rule["date_expired"]), \
+            "an ordinary rule's own end date counts too"
+
         # expiry ends it everywhere, including an SFTP call on the still-open session
         async with I("database").SessionLocal() as s:
             a = await s.get(m.ZAAuthorization, req["id"])
@@ -423,6 +434,9 @@ def test_host_tree_view_grants_and_access_requests(world):
             await s.commit()
         assert h["web1"] not in (await host_ids("bob", strict="true"))["host_ids"]
         await connect("bob", h["web1"], "cweb", code=403)
+        gone = await call("GET", "identity", "/internal/authz/resolve", code=200,
+                          params={"user_id": "bob", "host_id": h["web1"], "credential_id": "cweb"})
+        assert gone["credential_ids"] == [] and gone["access_until"] is None  # -> GONE: the session closes
         r = await call("GET", "terminal", "/sftp/sess-bob/list", uid="bob", role="user", params={"path": "/"}, code=403)
         assert "no active authorization" in r["detail"]
         mine = (await call("GET", "identity", "/auth/access-requests", uid="bob", role="user", code=200))["items"]
@@ -451,6 +465,41 @@ def test_host_tree_view_grants_and_access_requests(world):
         assert h["web1"] not in (await host_ids("bob", include_view="true"))["host_ids"]
         await call("GET", "identity", "/auth/access-requests/options", uid="bob", role="user",
                    params={"host_id": h["web1"]}, code=404)
+
+        # ── command filters follow the tree too ───────────────────────────
+        # A filter on a group covers the group and every group nested under it,
+        # and nothing outside it (before the tree, host_group_id was ignored and
+        # a group filter was enforced on every host).
+        cm = I("models")
+        async with I("database").SessionLocal() as s:
+            s.add(cm.ZACommandGroup(id="cg", name="danger", patterns=["rm -rf"]))
+            await s.flush()
+            for fid, scope, action in (("f-prod", {"host_group_id": g["Prod"]}, "deny"),
+                                       ("f-web", {"host_group_id": g["Web"]}, "allow"),
+                                       ("f-dev1", {"host_id": h["dev1"]}, "deny"),
+                                       ("f-any", {}, "confirm"),
+                                       ("f-devdd", {"host_group_id": g["Dev"]}, "default_deny")):
+                s.add(cm.ZACommandFilter(id=fid, name=fid, command_group_id="cg", user_id="alice", action=action, **scope))
+            await s.commit()
+
+        async def filters(host):
+            r = await call("GET", "identity", "/internal/command-filters", params={"user_id": "alice", "host_id": host}, code=200)
+            return {f["id"] for f in r["filters"]}, r["default_deny"]
+
+        assert await filters(h["web1"]) == ({"f-prod", "f-web", "f-any"}, False), "grandchild of Prod, child of Web"
+        assert await filters(h["root1"]) == ({"f-prod", "f-any"}, False)
+        assert await filters(h["dev1"]) == ({"f-dev1", "f-any"}, True)
+
+        # inventory down: a restricting group filter keeps applying, an allow does not
+        async def no_inventory(group_ids):
+            return None
+        internal = I("api.internal")
+        real_lookup = internal._group_members_or_none
+        world.mp.setattr(internal, "_group_members_or_none", no_inventory)
+        try:
+            assert await filters(h["web1"]) == ({"f-prod", "f-any"}, True)
+        finally:
+            world.mp.setattr(internal, "_group_members_or_none", real_lookup)
 
         # every step is in the audit chain
         from sqlalchemy import select

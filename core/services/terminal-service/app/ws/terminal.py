@@ -31,7 +31,7 @@ from libs.servicetoken import ServiceTokenError, mint, verify
 
 from .. import audit
 from .. import sftp_registry, supervision
-from . import _zmodem
+from . import _expiry, _zmodem
 from ..config import get_settings
 from ..database import SessionLocal
 from ..models import ZASSHSession, ZASessionCommand
@@ -302,6 +302,37 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
             pass
         filters_fetched_at = time.monotonic()
 
+        # When a time-boxed grant ends the session ends too (ws/_expiry.py). A
+        # JIT-elevated session is not backed by a rule, so there is nothing to watch.
+        async def _access_answer() -> Any:
+            try:
+                r = await _identity_get("/internal/authz/resolve", settings, user_id=user_id,
+                                        host_id=sess.host_id, credential_id=sess.credential_id)
+            except Exception:
+                return _expiry.UNKNOWN
+            return _expiry.answer_from_resolve(r if isinstance(r, dict) else {}, sess.credential_id)
+
+        deadline: _expiry.AccessDeadline | None = None
+        deadline_tried_at = 0.0
+
+        async def _load_deadline() -> None:
+            nonlocal deadline, deadline_tried_at
+            deadline_tried_at = time.monotonic()
+            if sess.elevation_used:
+                deadline = _expiry.AccessDeadline(None)
+                return
+            first = await _access_answer()
+            if first is _expiry.UNKNOWN:
+                return  # retried from the session loop
+            if first is _expiry.GONE:
+                # Granted when the session was created, gone now (e.g. reopening an
+                # old session after its request ran out): due at once, so the first
+                # loop pass re-asks and closes it.
+                first = datetime.now(timezone.utc)
+            deadline = _expiry.AccessDeadline(first if isinstance(first, datetime) else None)
+
+        await _load_deadline()
+
         # Command-filter matchers are process-wide and immutable after startup — grab them
         # ONCE here instead of re-importing app on every filter check in the hot input path.
         from ..main import app as _app
@@ -560,6 +591,33 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
                     timeout=15,
                 )
 
+                if deadline is None and time.monotonic() - deadline_tried_at > 60:
+                    await _load_deadline()
+                if deadline is not None and deadline.active:
+                    verdict = await deadline.step(datetime.now(timezone.utc), _access_answer)
+                    if verdict == "warn" and deadline.until is not None:
+                        left = max(1, round((deadline.until - datetime.now(timezone.utc)).total_seconds() / 60))
+                        try:
+                            await websocket.send_text(json.dumps({"type": "output", "data":
+                                f"\r\n\x1b[33m── Your access to this host ends at "
+                                f"{deadline.until.strftime('%H:%M')} UTC (in {left} min). "
+                                f"Save your work: the session will close then. ──\x1b[0m\r\n"}))
+                        except Exception:
+                            pass
+                        logger.info("session access ending soon",
+                                    extra={"session": session_id[:8], "until": deadline.until.isoformat()})
+                    elif verdict == "expire":
+                        try:
+                            await websocket.send_text(json.dumps({"type": "output", "data":
+                                "\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n"}))
+                        except Exception:
+                            pass
+                        logger.info("session access expired", extra={"session": session_id[:8]})
+                        sess.status = "expired"
+                        for t in (*pending, *done):
+                            t.cancel()
+                        break
+
                 # Idle timeout — close the session after idle_limit seconds with no client input.
                 if not done:
                     if idle_limit and (time.monotonic() - last_input) > idle_limit:
@@ -751,7 +809,7 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
 
             duration = time.monotonic() - t0
             # Preserve "error" status set by earlier handlers (e.g. shell timeout).
-            if sess.status not in ("error", "terminated"):
+            if sess.status not in ("error", "terminated", "expired"):
                 sess.status = "closed" if not terminate_event.is_set() else "terminated"
             if not sess.ended_at:
                 sess.ended_at = datetime.now(timezone.utc)
@@ -777,6 +835,7 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
                     resource_id=session_id,
                     details={
                         "reason": "terminated" if terminate_event.is_set() else sess.status,
+                        "access_until": deadline.until.isoformat() if sess.status == "expired" and deadline and deadline.until else None,
                         "duration_seconds": round(duration, 3),
                         "host_id": sess.host_id,
                         "recorded_frames": len(frames) if frames else 0,

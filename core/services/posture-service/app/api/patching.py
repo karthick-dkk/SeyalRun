@@ -487,7 +487,9 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
     inventory = {h["id"]: h for h in await clients.visible_hosts(caller)}
     groups = set(payload.group_ids or (base.group_ids if base and not payload.host_ids else []) or [])
     wanted = list(dict.fromkeys(payload.host_ids))
-    wanted += [hid for hid, h in inventory.items() if groups & set(h.get("group_ids") or []) and hid not in wanted]
+    # A group target covers its child groups too (host tree), like an access rule on it.
+    members = await clients.hosts_in_groups(groups)
+    wanted += [hid for hid in inventory if hid in members and hid not in wanted]
     by_host: dict[str, list[PostureFinding]] = {}
     if payload.finding_ids:
         rows = (await session.execute(select(PostureFinding).where(
