@@ -161,4 +161,6 @@ def test_session_loop_uses_the_deadline():
     assert 'sess.status = "expired"' in loop[:4000]
     assert 'credential_id=sess.credential_id' in src, "the end asked for is this session's account"
     assert "if sess.elevation_used:" in src
+    load = src[src.index("async def _load_deadline"):]
+    assert "if first is _expiry.GONE:" in load[:1500], "a session whose grant is already gone is closed, not left unwatched"
     assert '("error", "terminated", "expired")' in src, "teardown must not overwrite the expired status"

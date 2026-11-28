@@ -324,6 +324,11 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
             first = await _access_answer()
             if first is _expiry.UNKNOWN:
                 return  # retried from the session loop
+            if first is _expiry.GONE:
+                # Granted when the session was created, gone now (e.g. reopening an
+                # old session after its request ran out): due at once, so the first
+                # loop pass re-asks and closes it.
+                first = datetime.now(timezone.utc)
             deadline = _expiry.AccessDeadline(first if isinstance(first, datetime) else None)
 
         await _load_deadline()
