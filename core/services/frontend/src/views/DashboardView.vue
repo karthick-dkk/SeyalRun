@@ -416,7 +416,9 @@ const recentActivity = computed<ActivityRow[]>(() => {
 // ── Non-admin: your access ────────────────────────────────────────────────
 function targetLabel(a: any) {
   const h = (a.host_ids || []).length, g = (a.host_group_ids || []).length
-  return [h ? `${h} host${h === 1 ? '' : 's'}` : '', g ? `${g} group${g === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') || '—'
+  const t: string[] = a.host_tag_selectors || []
+  return [h ? `${h} host${h === 1 ? '' : 's'}` : '', g ? `${g} group${g === 1 ? '' : 's'}` : '',
+    t.length ? `tag ${t.join(' or ')}` : ''].filter(Boolean).join(' · ') || '—'
 }
 function endsSoon(a: any) { if (!a.date_expired) return false; const d = new Date(a.date_expired).getTime() - Date.now(); return d > 0 && d < DAY }
 function endsLabel(a: any) {

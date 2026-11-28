@@ -77,7 +77,7 @@ def test_rows_never_carry_other_principals_or_credentials(rows):
     (r,) = rows([rule("shared", user_ids=[ME, OTHER], user_group_ids=["g-ops", "g-secret"])])
     flat = repr(r)
     assert OTHER not in flat and "g-secret" not in flat and "cred-" not in flat
-    assert set(r) == {"id", "name", "actions", "host_ids", "host_group_ids", "date_start",
+    assert set(r) == {"id", "name", "actions", "host_ids", "host_group_ids", "host_tag_selectors", "date_start",
                       "date_expired", "status", "via", "groups"}
 
 

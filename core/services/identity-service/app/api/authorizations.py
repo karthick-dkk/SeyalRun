@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import HTMLResponse
 from libs.adminapproval import NOT_REQUIRED, approval_required, is_admin_role
+from libs.hosttags import TagError, canonical_selectors
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -325,15 +326,23 @@ def _apply_and_require_reapproval(
     ugroups = _merge(payload.user_group_ids, payload.user_group_id)
     hosts = _merge(payload.host_ids, payload.host_id)
     hgroups = _merge(payload.host_group_ids, payload.host_group_id)
+    # Canonical spelling (libs/hosttags) so the same selector is stored once and
+    # compared as text. Malformed -> 400 before anything is written.
+    try:
+        tag_sels = canonical_selectors(payload.host_tag_selectors)
+    except TagError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     if not users and not ugroups:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="at least one user or user group is required")
-    if not hosts and not hgroups:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="at least one host or host group is required")
+    if not hosts and not hgroups and not tag_sels:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="at least one host, host group or tag selector is required")
 
     authz.name = payload.name
     authz.user_ids, authz.user_group_ids = users, ugroups
     authz.host_ids, authz.host_group_ids = hosts, hgroups
+    authz.host_tag_selectors = tag_sels
     authz.user_id = users[0] if users else None
     authz.user_group_id = ugroups[0] if ugroups else None
     authz.host_id = hosts[0] if hosts else None
@@ -386,12 +395,20 @@ async def create_authorization(
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="authorization.create",
         resource_type="authorization", resource_id=authz.id,
-        details={"name": authz.name, "auto_approved": authz.status == "active", **({"approval": waived} if waived else {})},
+        details={"name": authz.name, "auto_approved": authz.status == "active",
+                 **_scope_details(authz), **({"approval": waived} if waived else {})},
         result="success",
     )
     if authz.status == "pending_approval":
         await _send_approval_request_emails(session, authz)
     return authz
+
+
+def _scope_details(authz: ZAAuthorization) -> dict:
+    """What a rule covers, for its audit entry — a tag selector is read at
+    decision time, so the audit has to record which one was granted."""
+    return {"host_ids": list(authz.host_ids or []), "host_group_ids": list(authz.host_group_ids or []),
+            "host_tag_selectors": list(authz.host_tag_selectors or [])}
 
 
 @router.put("/{authz_id}", response_model=AuthorizationOut, dependencies=[Depends(require_admin)])
@@ -430,7 +447,8 @@ async def update_authorization(
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="authorization.update",
         resource_type="authorization", resource_id=authz.id,
-        details={"auto_approved": authz.status == "active", **({"approval": waived} if waived else {})},
+        details={"auto_approved": authz.status == "active", **_scope_details(authz),
+                 **({"approval": waived} if waived else {})},
         result="success",
     )
     if authz.status == "pending_approval":

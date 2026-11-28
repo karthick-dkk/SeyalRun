@@ -72,8 +72,10 @@
                         <div class="eg-toggle-group">
                           <button :class="['eg-toggle', targetType==='host'&&'active']" @click.stop="targetType='host';form.targetIds=[]">Hosts</button>
                           <button :class="['eg-toggle', targetType==='host_group'&&'active']" @click.stop="targetType='host_group';form.targetIds=[]">Groups</button>
+                          <button :class="['eg-toggle', targetType==='tag'&&'active']" @click.stop="targetType='tag';form.targetIds=[]">Tags</button>
                         </div>
                       </div>
+                      <template v-if="targetType !== 'tag'">
                       <div class="check-grid">
                         <label v-for="item in (targetType==='host' ? hosts : hostGroups)" :key="item.id" class="check-item" :class="{'check-item--sel': form.targetIds.includes(item.id)}">
                           <input type="checkbox" :value="item.id" v-model="form.targetIds" />
@@ -85,6 +87,16 @@
                         <div v-if="!(targetType==='host' ? hosts : hostGroups).length" class="check-empty">None found.</div>
                       </div>
                       <div class="check-sel-hint"><a class="check-all-link" @click.prevent="toggleAllTargets">{{ allTargetsSel ? 'Clear all' : 'Select all' }}</a><span v-if="form.targetIds.length"> · {{ form.targetIds.length }} selected</span></div>
+                      </template>
+                      <div v-else class="tag-target">
+                        <textarea v-model="form.tagSelectors" class="input tag-target-input" rows="4" spellcheck="false"
+                          placeholder="env=prod,app=payments&#10;team=dba" aria-label="Tag selectors"></textarea>
+                        <div class="check-sel-hint">One selector per line — lines are ORed, pairs on a line are ANDed. Matches a host's own and inherited tags.</div>
+                        <div v-for="r in tagSelectorRows" :key="r.line" class="check-sel-hint">
+                          <span v-if="r.error" class="tag-target-err">{{ r.line }}: {{ r.error }}</span>
+                          <span v-else><code>{{ r.canonical }}</code> · {{ r.count }} host(s) now</span>
+                        </div>
+                      </div>
                     </div>
                     <div class="eg-section">
                       <div class="eg-section-head"><span>Credential</span></div>
@@ -122,7 +134,7 @@
                   <div v-if="form.principalIds.length > 1 || form.targetIds.length > 1" class="eg-bulk-note">
                     <span class="bulk-dot"></span>
                     One rule — grants <strong>{{ form.principalIds.length }}</strong> {{ principalType==='user' ? 'user(s)' : 'group(s)' }}
-                    access to <strong>{{ form.targetIds.length }}</strong> {{ targetType==='host' ? 'host(s)' : 'host group(s)' }}
+                    access to <strong>{{ targetType==='tag' ? tagSelectorRows.length : form.targetIds.length }}</strong> {{ targetType==='host' ? 'host(s)' : targetType==='tag' ? 'tag selector(s)' : 'host group(s)' }}
                   </div>
                 </div>
                 <div class="expand-footer">
@@ -160,7 +172,8 @@
                 <template v-else-if="targetsOf(a).type === 'host_group'">
                   <span v-for="id in targetsOf(a).ids" :key="id" class="tag" style="margin:2px">&#128193; {{ hostGroupName(id) }}</span>
                 </template>
-                <span class="text-muted" v-else>—</span>
+                <span class="text-muted" v-else-if="!(a.host_tag_selectors || []).length">—</span>
+                <span v-for="sel in (a.host_tag_selectors || [])" :key="sel" class="tag" style="margin:2px" title="Tag selector — hosts whose own or inherited tags match">&#127991; {{ sel }}</span>
               </td>
               <td class="text-sm">
                 <template v-if="credsOf(a).length">
@@ -240,8 +253,10 @@
                           <div class="eg-toggle-group">
                             <button :class="['eg-toggle', targetType==='host'&&'active']" @click.stop="targetType='host';form.targetIds=[]">Hosts</button>
                             <button :class="['eg-toggle', targetType==='host_group'&&'active']" @click.stop="targetType='host_group';form.targetIds=[]">Groups</button>
+                          <button :class="['eg-toggle', targetType==='tag'&&'active']" @click.stop="targetType='tag';form.targetIds=[]">Tags</button>
                           </div>
                         </div>
+                        <template v-if="targetType !== 'tag'">
                         <div class="check-grid">
                           <label v-for="item in (targetType==='host' ? hosts : hostGroups)" :key="item.id" class="check-item" :class="{'check-item--sel': form.targetIds.includes(item.id)}">
                             <input type="checkbox" :value="item.id" v-model="form.targetIds" />
@@ -253,6 +268,16 @@
                           <div v-if="!(targetType==='host' ? hosts : hostGroups).length" class="check-empty">None found.</div>
                         </div>
                         <div class="check-sel-hint"><a class="check-all-link" @click.prevent="toggleAllTargets">{{ allTargetsSel ? 'Clear all' : 'Select all' }}</a><span v-if="form.targetIds.length"> · {{ form.targetIds.length }} selected</span></div>
+                        </template>
+                        <div v-else class="tag-target">
+                          <textarea v-model="form.tagSelectors" class="input tag-target-input" rows="4" spellcheck="false"
+                            placeholder="env=prod,app=payments&#10;team=dba" aria-label="Tag selectors"></textarea>
+                          <div class="check-sel-hint">One selector per line — lines are ORed, pairs on a line are ANDed. Matches a host's own and inherited tags.</div>
+                          <div v-for="r in tagSelectorRows" :key="r.line" class="check-sel-hint">
+                            <span v-if="r.error" class="tag-target-err">{{ r.line }}: {{ r.error }}</span>
+                            <span v-else><code>{{ r.canonical }}</code> · {{ r.count }} host(s) now</span>
+                          </div>
+                        </div>
                       </div>
                       <div class="eg-section">
                         <div class="eg-section-head"><span>Credential</span></div>
@@ -312,6 +337,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import api from '@/api/client'
 import { useConfirm } from '@/composables/useConfirm'
 import { useAuthStore } from '@/stores/auth'
+import { matchesSelector, parseSelector } from '@/components/common/tags'
 
 const { confirm } = useConfirm()
 const auth = useAuthStore()
@@ -428,11 +454,11 @@ async function load() {
 const expandedId    = ref<string | null>(null)
 const isCreate      = ref(false)
 const principalType = ref<'user' | 'user_group'>('user')
-const targetType    = ref<'host' | 'host_group'>('host')
+const targetType    = ref<'host' | 'host_group' | 'tag'>('host')
 const nameInputRef  = ref<HTMLInputElement | null>(null)
 
 const form = reactive({
-  name: '', principalIds: [] as string[], targetIds: [] as string[],
+  name: '', principalIds: [] as string[], targetIds: [] as string[], tagSelectors: '',
   credentialIds: [] as string[], actions: ['ssh'] as string[],
   date_start: '', date_expired: '', enabled: true,
 })
@@ -446,6 +472,13 @@ const bulkCount = computed(() =>
 // Select-all / clear-all for the principal + target checkbox grids (run-modal parity).
 const _principalList = computed(() => principalType.value === 'user' ? users.value : userGroups.value)
 const _targetList    = computed(() => targetType.value === 'host' ? hosts.value : hostGroups.value)
+// Tag target: one selector per line. Checked here to explain mistakes and show
+// what matches now; the server validates again and decides what matches.
+const tagSelectorRows = computed(() => form.tagSelectors.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+  const { canonical, error } = parseSelector(line)
+  const count = error ? 0 : hosts.value.filter((h: any) => matchesSelector(canonical, h.effective_tags || {})).length
+  return { line, canonical, error, count }
+}))
 const allPrincipalsSel = computed(() => _principalList.value.length > 0 && _principalList.value.every((i: any) => form.principalIds.includes(i.id)))
 const allTargetsSel    = computed(() => _targetList.value.length > 0 && _targetList.value.every((i: any) => form.targetIds.includes(i.id)))
 function toggleAllPrincipals() {
@@ -472,7 +505,7 @@ watch([() => [...form.principalIds], () => [...form.targetIds]], () => {
     : userGroupById.value.get(firstP)?.name
   const tLabel = targetType.value === 'host'
     ? hostById.value.get(firstT)?.name
-    : hostGroupById.value.get(firstT)?.name
+    : targetType.value === 'host_group' ? hostGroupById.value.get(firstT)?.name : undefined
   if (pLabel && tLabel) form.name = `${pLabel} → ${tLabel}`
 })
 
@@ -487,7 +520,7 @@ function openCreate() {
   isCreate.value = true
   expandedId.value = '__new__'
   principalType.value = 'user'; targetType.value = 'host'
-  Object.assign(form, { name: '', principalIds: [], targetIds: [], credentialIds: [], actions: ['ssh'], date_start: '', date_expired: '', enabled: true })
+  Object.assign(form, { name: '', principalIds: [], targetIds: [], tagSelectors: '', credentialIds: [], actions: ['ssh'], date_start: '', date_expired: '', enabled: true })
   formError.value = ''
   nextTick(() => nameInputRef.value?.focus())
 }
@@ -500,9 +533,11 @@ function openEdit(a: any) {
   const aHosts = (a.host_ids && a.host_ids.length) ? a.host_ids : (a.host_id ? [a.host_id] : [])
   const aHGroups = (a.host_group_ids && a.host_group_ids.length) ? a.host_group_ids : (a.host_group_id ? [a.host_group_id] : [])
   principalType.value = aUsers.length ? 'user' : (aUGroups.length ? 'user_group' : 'user')
-  targetType.value    = aHosts.length ? 'host' : (aHGroups.length ? 'host_group' : 'host')
+  const aTags: string[] = a.host_tag_selectors || []
+  targetType.value    = aHosts.length ? 'host' : (aHGroups.length ? 'host_group' : (aTags.length ? 'tag' : 'host'))
   form.principalIds   = principalType.value === 'user' ? [...aUsers] : [...aUGroups]
-  form.targetIds      = targetType.value === 'host' ? [...aHosts] : [...aHGroups]
+  form.targetIds      = targetType.value === 'host' ? [...aHosts] : targetType.value === 'host_group' ? [...aHGroups] : []
+  form.tagSelectors   = aTags.join('\n')
   form.credentialIds  = (a.credential_ids && a.credential_ids.length) ? [...a.credential_ids] : (a.credential_id ? [a.credential_id] : [])
   form.actions        = [...(a.actions || [])]
   form.date_start     = toDatetimeLocal(a.date_start)
@@ -517,7 +552,12 @@ function closeExpand() { expandedId.value = null; formError.value = '' }
 
 async function save() {
   if (!form.principalIds.length) { formError.value = 'Select at least one user or group'; return }
-  if (!form.targetIds.length)    { formError.value = 'Select at least one host or host group'; return }
+  if (targetType.value === 'tag') {
+    const rows = tagSelectorRows.value
+    if (!rows.length) { formError.value = 'Enter at least one tag selector, e.g. env=prod,app=payments'; return }
+    const bad = rows.find(r => r.error)
+    if (bad) { formError.value = `${bad.line}: ${bad.error}`; return }
+  } else if (!form.targetIds.length) { formError.value = 'Select at least one host or host group'; return }
   if (!form.actions.length)      { formError.value = 'Select at least one action'; return }
   saving.value = true; formError.value = ''
   try {
@@ -529,6 +569,7 @@ async function save() {
       user_group_ids:  principalType.value === 'user_group' ? form.principalIds : [],
       host_ids:        targetType.value    === 'host'       ? form.targetIds    : [],
       host_group_ids:  targetType.value    === 'host_group' ? form.targetIds    : [],
+      host_tag_selectors: targetType.value === 'tag' ? tagSelectorRows.value.map(r => r.canonical) : [],
       credential_ids:  form.credentialIds,
       credential_id:   form.credentialIds[0] || null,
       actions:         form.actions,
@@ -568,6 +609,9 @@ onMounted(load)
 </script>
 
 <style scoped>
+.tag-target { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.tag-target-input { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; resize: vertical; min-height: 84px; }
+.tag-target-err { color: var(--bad, #f87171); }
 /* ── Table ──────────────────────────────────────────────────────────────────── */
 .row-active    td { background: rgba(88,166,255,0.04); }
 .row-selected  td { background: rgba(88,166,255,0.07); }

@@ -30,7 +30,7 @@
 
       <!-- ── Toolbar ──────────────────────────────────────────────────────── -->
       <div class="assets-toolbar">
-        <input v-model="search" class="input" placeholder="Search host, IP, or group…" style="max-width:240px;font-size:13px" />
+        <input v-model="search" class="input" placeholder="Search host, IP, group, or tag (env=prod)…" style="max-width:260px;font-size:13px" />
         <select v-model="osFilter" class="input" style="max-width:128px;font-size:13px">
           <option value="">All platforms</option>
           <option value="linux">Linux</option>
@@ -108,6 +108,9 @@
               <td v-if="auth.isAdminOrSupport">
                 <span v-for="g in groupNames(h)" :key="g" class="badge badge-blue" style="margin-right:4px">{{ g }}</span>
                 <span class="text-muted-sm" v-if="!groupNames(h).length">—</span>
+                <div v-if="Object.keys(h.effective_tags || {}).length" style="margin-top:4px">
+                  <TagChips :tags="h.effective_tags" :sources="h.tag_sources" :group-names="groupNameMap" />
+                </div>
               </td>
               <td v-if="auth.isAdminOrSupport" class="td-center">
                 <button class="count-link" :class="{ 'count-link--zero': !hostAuthzMap.get(h.id)?.length }" @click="openUsersDrawer(h)">
@@ -193,6 +196,15 @@
                       <button class="btn btn-sm" :disabled="!newGroupName.trim() || creatingGroup" @click="createGroup">{{ creatingGroup ? '…' : '+ Add' }}</button>
                     </div>
                     <div v-if="groupError" class="err">{{ groupError }}</div>
+                  </div>
+                  <div class="form-group u-gcol-1--1">
+                    <label class="form-label">Tags <span class="text-muted-sm">(set on this host)</span></label>
+                    <TagEditor v-model="assetForm.tags" :disabled="savingAsset || !auth.isAdmin" />
+                    <div v-if="!auth.isAdmin" class="text-muted-sm">Only an admin can change tags or a host's groups — they decide who can see and log in.</div>
+                    <div v-if="editingAsset && Object.keys(inheritedTags.tags).length" class="text-muted-sm" style="margin-top:6px;line-height:1.8">
+                      Inherited from its groups (a tag set here with the same key wins):
+                      <TagChips :tags="inheritedTags.tags" :sources="inheritedTags.sources" :group-names="groupNameMap" show-source />
+                    </div>
                   </div>
                   <div class="form-group u-gcol-1--1"><label class="form-label">Expires</label><input v-model="assetForm.date_expired" type="date" class="input" title="Leave blank for no expiry" /></div>
                 </div>
@@ -534,6 +546,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import AsyncPicker, { type PickerItem } from '@/components/common/AsyncPicker.vue'
+import TagChips from '@/components/common/TagChips.vue'
+import TagEditor from '@/components/common/TagEditor.vue'
+import { matchesSelector, parseSelector, type Tags } from '@/components/common/tags'
 import api, { getToken, terminalUrl, markInternalConnect } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useConfirm } from '@/composables/useConfirm'
@@ -630,6 +645,13 @@ const filtered = computed(() => {
   const s = search.value.toLowerCase()
   let rows = hosts.value.filter(h => {
     const groupHit = s && groupNames(h).some(g => g.toLowerCase().includes(s))
+    // "env=prod,app=web" searches tags (own + inherited) instead of names.
+    const tagSearch = s.includes('=') && !parseSelector(search.value).error
+    if (tagSearch) {
+      return matchesSelector(search.value, h.effective_tags || {})
+        && (!osFilter.value || h.os_type === osFilter.value)
+        && (!sourceFilter.value || (sourceFilter.value === 'zabbix' ? !!h.zabbix_hostid : !h.zabbix_hostid))
+    }
     return (!s || h.name.toLowerCase().includes(s) || h.ip.includes(s) || groupHit)
       && (!osFilter.value     || h.os_type === osFilter.value)
       && (!sourceFilter.value || (sourceFilter.value === 'zabbix' ? !!h.zabbix_hostid : !h.zabbix_hostid))
@@ -737,12 +759,24 @@ const userFilter      = ref('')
 const assetForm = reactive({
   name: '', ip: '', os_type: 'linux', host_type: 'server', gateway_order: 0, port: 22, zone_id: '',
   enabled: true, groups: [] as PickerItem[],
+  tags: {} as Tags,
   date_expired: '',
   allowedUserIds: [] as string[],
   linkedCredIds:  [] as string[],
 })
 const assetError  = ref('')
 const savingAsset = ref(false)
+const groupNameMap = computed(() => Object.fromEntries([...groupById.value].map(([id, g]: [string, any]) => [id, g.name])))
+/** What the asset being edited inherits from its groups (as last saved — the server decides). */
+const inheritedTags = computed(() => {
+  const h = editingAsset.value
+  const src: Record<string, string | null> = h?.tag_sources || {}
+  const keys = Object.keys(h?.effective_tags || {}).filter(k => src[k] != null)
+  return {
+    tags: Object.fromEntries(keys.map(k => [k, h.effective_tags[k]])) as Tags,
+    sources: Object.fromEntries(keys.map(k => [k, src[k]])) as Record<string, string | null>,
+  }
+})
 
 const filteredEditUsers = computed(() => {
   const q = userFilter.value.trim().toLowerCase()
@@ -843,7 +877,7 @@ function openCreateAsset() {
   // Default expiry: 30 years from today
   const exp = new Date(); exp.setFullYear(exp.getFullYear() + 30)
   const expStr = exp.toISOString().slice(0, 10)
-  Object.assign(assetForm, { name: '', ip: '', os_type: 'linux', host_type: 'server', gateway_order: 0, port: 22, zone_id: '', enabled: true, groups: [], date_expired: expStr, allowedUserIds: [], linkedCredIds: [] })
+  Object.assign(assetForm, { name: '', ip: '', os_type: 'linux', host_type: 'server', gateway_order: 0, port: 22, zone_id: '', enabled: true, groups: [], tags: {}, date_expired: expStr, allowedUserIds: [], linkedCredIds: [] })
   userFilter.value = ''; resetNewCred(); Object.assign(pushForm, { subjectCredId: '', error: '' }); newGroupName.value = ''; groupError.value = ''
   assetError.value = ''; showAssetDrawer.value = true
 }
@@ -860,6 +894,7 @@ function openEditAsset(h: any) {
     port: h.port || 22,
     zone_id: h.zone_id || '', enabled: h.enabled, date_expired: expStr,
     groups: (h.group_ids || []).map((id: string) => ({ id, label: groupById.value.get(id)?.name })).filter((g: PickerItem) => g.label),
+    tags: { ...(h.tags || {}) },
     allowedUserIds: authorizedUserIds,
     linkedCredIds: linkedCreds,
   })
@@ -883,6 +918,7 @@ async function saveAsset() {
       gateway_order: assetForm.host_type === 'gateway' ? (assetForm.gateway_order || 0) : 0,
       zone_id: assetForm.zone_id || null,
       group_ids: assetForm.groups.map(g => g.id),
+      tags: assetForm.tags,
     }
     if (assetForm.date_expired) p.date_expired = assetForm.date_expired
 

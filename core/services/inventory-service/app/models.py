@@ -116,6 +116,29 @@ class ZAHostGroupMember(Base):
     group: Mapped[ZAHostGroup] = relationship("ZAHostGroup", back_populates="members")
 
 
+class ZAHostTag(Base):
+    """A host's own tag (key=value). One value per key: (host_id, tag_key) is
+    the primary key. Effective tags add the tags of every group the host is in and
+    of their ancestors — libs/hosttags.effective_tags."""
+
+    __tablename__ = "za_host_tags"
+
+    host_id: Mapped[str] = mapped_column(String(36), ForeignKey("za_hosts.id", ondelete="CASCADE"), primary_key=True)
+    tag_key: Mapped[str] = mapped_column(String(63), primary_key=True)
+    tag_value: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
+class ZAHostGroupTag(Base):
+    """A host group's tag. Applies to the group's hosts and to every group below
+    it (the host tree), unless something nearer sets the same key."""
+
+    __tablename__ = "za_host_group_tags"
+
+    group_id: Mapped[str] = mapped_column(String(36), ForeignKey("za_host_groups.id", ondelete="CASCADE"), primary_key=True)
+    tag_key: Mapped[str] = mapped_column(String(63), primary_key=True)
+    tag_value: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
 class ZACredentialTemplate(Base):
     """Account Template — defaults applied when creating a new credential."""
 

@@ -9,6 +9,11 @@
       <div class="hv-search">
         <input v-model="filter" type="text" placeholder="Filter by name or IP…" class="hv-input" />
       </div>
+      <div class="hv-search hv-search-tag">
+        <input v-model="tagFilter" type="text" placeholder="Filter by tag: env=prod,app=web" class="hv-input"
+          :class="{ 'hv-input-bad': tagFilterError }" :title="tagFilterError || 'Pairs separated by commas must all match (own or inherited tags)'"
+          aria-label="Filter by tag" />
+      </div>
       <button class="hv-refresh" @click="loadAll" title="Refresh">
         <svg class="u-d-block_h-14_w-14" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
       </button>
@@ -26,6 +31,7 @@
             <th class="col-port">Port</th>
             <th class="col-gw">Zone</th>
             <th class="col-groups">Groups</th>
+            <th class="col-tags">Tags</th>
             <th v-if="isAdmin" class="col-creds">Credentials</th>
             <th class="col-actions">Actions</th>
           </tr>
@@ -61,6 +67,11 @@
                 </span>
                 <span v-else class="hv-none">—</span>
               </td>
+              <td class="col-tags">
+                <TagChips v-if="Object.keys(host.effective_tags || {}).length" :tags="host.effective_tags"
+                  :sources="host.tag_sources" :group-names="groupNameMap" />
+                <span v-else class="hv-none">—</span>
+              </td>
               <td v-if="isAdmin" class="col-creds">
                 <span v-if="hostCreds(host.id).length" class="hv-tags">
                   <span v-for="c in hostCreds(host.id)" :key="c.id" class="hv-tag hv-tag-cred" :title="c.name">{{ c.username }}</span>
@@ -81,7 +92,7 @@
             </tr>
           </template>
           <tr v-if="!loading && !filteredHosts.length">
-            <td :colspan="isAdmin ? 9 : 7" class="hv-empty">{{ filter ? 'No hosts match the filter' : 'No hosts available for your account' }}</td>
+            <td :colspan="isAdmin ? 10 : 8" class="hv-empty">{{ filter || tagFilter ? 'No hosts match the filter' : 'No hosts available for your account' }}</td>
           </tr>
         </tbody>
       </table>
@@ -104,6 +115,12 @@
             <input type="checkbox" v-model="editModal.form.enabled" />
             <span>Enabled</span>
           </label>
+          <div class="hv-label">Tags <span class="hv-none">(set on this host)</span>
+            <TagEditor v-model="editModal.form.tags" :disabled="editModal.saving" />
+          </div>
+          <div v-if="Object.keys(editModal.inherited).length" class="hv-label">Inherited <span class="hv-none">(from its groups — a tag set here with the same key wins)</span>
+            <TagChips :tags="editModal.inherited" :sources="editModal.inheritedFrom" :group-names="groupNameMap" show-source />
+          </div>
           <div v-if="editModal.error" class="hv-modal-err">{{ editModal.error }}</div>
           <div class="modal-footer" style="border-top:none;padding:4px 0 0">
             <button type="button" class="hv-cancel" @click="editModal.visible = false">Cancel</button>
@@ -124,6 +141,9 @@ import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import MyAccessRequests from '@/components/access/MyAccessRequests.vue'
 import RequestAccessDialog from '@/components/access/RequestAccessDialog.vue'
+import TagChips from '@/components/common/TagChips.vue'
+import TagEditor from '@/components/common/TagEditor.vue'
+import { matchesSelector, parseSelector, type Tags } from '@/components/common/tags'
 import api, { terminalUrl, markInternalConnect } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 
@@ -177,7 +197,9 @@ const editModal = reactive({
   hostId: '',
   saving: false,
   error: '',
-  form: { name: '', ip: '', port: 22, os_type: '', enabled: true, group_ids: [] as string[], zone_id: null as string | null, zabbix_hostid: null as string | null },
+  form: { name: '', ip: '', port: 22, os_type: '', enabled: true, group_ids: [] as string[], zone_id: null as string | null, zabbix_hostid: null as string | null, tags: {} as Tags },
+  inherited: {} as Tags,
+  inheritedFrom: {} as Record<string, string | null>,
 })
 
 // ── Computed ──────────────────────────────────────────────────────────────
@@ -189,9 +211,17 @@ function toggleSort(key: 'name' | 'ip') {
   else { sortKey.value = key; sortDir.value = 1 }
 }
 
+// Tag filter: matched on EFFECTIVE tags (own + inherited), the same tags access by tag is decided on.
+const tagFilter = ref(typeof route.query.tag === 'string' ? route.query.tag : '')
+const tagFilterError = computed(() => (tagFilter.value.trim() ? parseSelector(tagFilter.value).error : ''))
+const groupNameMap = computed(() => Object.fromEntries(hostGroups.value.map((g: any) => [g.id, g.name])))
+
 const filteredHosts = computed(() => {
   const q = filter.value.toLowerCase()
   let rows = !q ? hosts.value : hosts.value.filter(h => h.name?.toLowerCase().includes(q) || h.ip?.includes(q))
+  if (tagFilter.value.trim() && !tagFilterError.value) {
+    rows = rows.filter(h => matchesSelector(tagFilter.value, h.effective_tags || {}))
+  }
   if (sortKey.value) {
     const key = sortKey.value
     rows = [...rows].sort((a, b) => (a[key] || '').localeCompare(b[key] || '', undefined, { numeric: true }) * sortDir.value)
@@ -421,7 +451,12 @@ function openEdit(host: any) {
     group_ids: host.group_ids || [],
     zone_id: host.zone_id || null,
     zabbix_hostid: host.zabbix_hostid || null,
+    tags: { ...(host.tags || {}) },
   }
+  const src: Record<string, string | null> = host.tag_sources || {}
+  const inh = Object.keys(host.effective_tags || {}).filter(k => src[k] != null)
+  editModal.inherited = Object.fromEntries(inh.map(k => [k, host.effective_tags[k]]))
+  editModal.inheritedFrom = Object.fromEntries(inh.map(k => [k, src[k]]))
   editModal.visible = true
 }
 
@@ -778,4 +813,7 @@ onMounted(() => { loadAll() })
 .hv-btn-play { text-decoration: none; }
 .hv-tag-group { background: rgba(31, 111, 235, .16); color: #79c0ff; }
 .col-groups { min-width: 120px; }
+.col-tags { min-width: 140px; }
+.hv-search-tag { max-width: 260px; }
+.hv-input-bad { border-color: var(--bad, #f87171) !important; }
 </style>
