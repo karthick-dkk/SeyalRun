@@ -13,6 +13,11 @@ Add users or user groups as **viewers** of a group in the Host Tree. Viewers see
 that group (Hosts, Posture) but cannot open a terminal, use SFTP or reveal a credential. Logging
 in still needs an access rule with an account.
 
+What a user can see is the same everywhere: the host list, one host's details
+(`GET /hosts/{id}`) and the reachability test (`POST /hosts/{id}/test`). Asking for a host you
+cannot see answers 404, the same as a host that does not exist. Admins and support see every host;
+a kiosk login sees only its own host.
+
 ## Requesting access
 
 On Hosts, a user who can see a host but not log in to it clicks **Request access**, picks the
