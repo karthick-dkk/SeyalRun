@@ -325,7 +325,7 @@ async def get_run_internal(run_id: str, session: AsyncSession = Depends(get_sess
 
 
 class HostOpRunCreate(BaseModel):
-    action: Literal["package_ops", "host_reboot"]
+    action: Literal["package_ops", "host_reboot", "server_policy"]
     op: str = Field(min_length=1, max_length=20)
     args: dict = Field(default_factory=dict)
     host_id: str = Field(min_length=1, max_length=36)
@@ -370,7 +370,7 @@ async def create_host_op_run(payload: HostOpRunCreate, request: Request, session
             _supersede(run, f"superseded by {payload.approval.reference}; request it again afterwards")
     if payload.op not in READ_ONLY_OPS and await mutating_host_ops(session, payload.host_id, token=payload.token):
         await session.commit()
-        raise HTTPException(status_code=409, detail="another package or reboot operation is active on this host")
+        raise HTTPException(status_code=409, detail="another package, reboot or policy operation is active on this host")
 
     run_id = str(uuid.uuid4())
     accountable = accountable_ids(payload.requested_by, *payload.accountable_user_ids,

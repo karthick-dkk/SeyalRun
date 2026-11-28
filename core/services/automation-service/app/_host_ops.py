@@ -11,8 +11,11 @@ from __future__ import annotations
 import base64
 import re
 
+from libs import serverpolicy
+
 PACKAGE_ACTION = "package_ops"
 REBOOT_ACTION = "host_reboot"
+POLICY_ACTION = "server_policy"
 HOST_OP_PARAM = "_host_op"      # "_"-prefixed: filter_caller_params refuses it from any caller
 OP_TOKEN_PARAM = "_op_token"
 
@@ -22,12 +25,13 @@ OP_TOKEN_PARAM = "_op_token"
 HOOK_TEMPLATE_PARAM = "_hook_template_updated_at"
 # Set on a run by the approve endpoint only; a continuation of the same operation keeps it.
 APPROVED_BY_PARAM = "_approved_by"
-NO_RERUN_ACTIONS = frozenset({PACKAGE_ACTION, REBOOT_ACTION})
+NO_RERUN_ACTIONS = frozenset({PACKAGE_ACTION, REBOOT_ACTION, POLICY_ACTION})
 
-READ_ONLY_OPS = frozenset({"plan", "snapshot"})
+READ_ONLY_OPS = frozenset({"plan", "snapshot", "policy_check"})
 PACKAGE_OPS = frozenset({"plan", "refresh", "install", "upgrade", "remove", "purge", "hold", "unhold",
                          "pin", "rollback", "repo_apply"})
 REBOOT_OPS = frozenset({"snapshot", "reboot"})
+POLICY_OPS = frozenset({"policy_check", "policy_apply"})
 NEEDS_PACKAGES = frozenset({"plan", "install", "upgrade", "remove", "purge", "hold", "unhold", "pin", "rollback"})
 NEEDS_VERSION = frozenset({"pin", "rollback"})
 MAX_PACKAGES = 2000
@@ -165,11 +169,38 @@ def reboot_argv(op: str, args: dict) -> list[str]:
     return [op, *urls]
 
 
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}\Z")
+
+
+def policy_argv(op: str, args: dict) -> list[str]:
+    """[op, spec]: the policy validated HERE (libs/serverpolicy) and rendered as the
+    worker's base64 spec. The login account and auth method are added by the executor,
+    which is the only place that knows them."""
+    if op not in POLICY_OPS:
+        raise HostOpError(f"unknown policy operation {str(op)[:40]!r}")
+    unknown = set(args) - {"content", "label"}
+    if unknown:
+        raise HostOpError("unknown argument(s): " + ", ".join(sorted(unknown)))
+    label = args.get("label") or "server policy"
+    if not isinstance(label, str) or not _LABEL.match(label):
+        raise HostOpError("invalid policy label")
+    try:
+        spec = serverpolicy.render_spec(args.get("content"), label)
+    except serverpolicy.PolicyError as exc:
+        raise HostOpError(f"policy refused: {exc}") from exc
+    encoded = base64.b64encode(spec.encode()).decode()
+    if len(encoded) > MAX_ARGV_BYTES:
+        raise HostOpError("the policy is too large for one run: split it into smaller policies")
+    return [op, encoded]
+
+
 def argv_for(action: str, op: str, args: dict) -> list[str]:
     if action == PACKAGE_ACTION:
         return package_argv(op, args)
     if action == REBOOT_ACTION:
         return reboot_argv(op, args)
+    if action == POLICY_ACTION:
+        return policy_argv(op, args)
     raise HostOpError("unknown action")
 
 

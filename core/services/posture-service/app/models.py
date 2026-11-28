@@ -453,3 +453,151 @@ class RolloutEvent(Base):
     event: Mapped[str] = mapped_column(String(64), nullable=False)
     by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+# ── M5: server policy ────────────────────────────────────────────────────────
+
+class Policy(Base):
+    """A named desired state for Linux hosts. Its content lives in versions; host
+    groups are assigned to the policy and always get its CURRENT version."""
+
+    __tablename__ = "posture_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # report: drift waits for an admin's Fix | auto_fix: a check that finds drift asks for the fix itself
+    drift_action: Mapped[str] = mapped_column(String(16), nullable=False, default="report")
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    editor_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PolicyVersion(Base):
+    """Immutable. An edit adds a version; nothing ever updates one."""
+
+    __tablename__ = "posture_policy_versions"
+    __table_args__ = (UniqueConstraint("policy_id", "version", name="uq_posture_policy_version"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    policy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    drift_action: Mapped[str] = mapped_column(String(16), nullable=False, default="report")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PolicyAssignment(Base):
+    """policy ↔ host group. A group covers its child groups (host tree)."""
+
+    __tablename__ = "posture_policy_assignments"
+    __table_args__ = (UniqueConstraint("policy_id", "group_id", name="uq_posture_policy_assignment"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    policy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    group_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PolicyHost(Base):
+    """The last check of one host against one policy."""
+
+    __tablename__ = "posture_policy_hosts"
+    __table_args__ = (UniqueConstraint("policy_id", "host_id", name="uq_posture_policy_host"),
+                      Index("ix_posture_policy_hosts_status", "status"))
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    policy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    host_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # unknown | compliant | drift | error
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
+    version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    # [{section, key, status, expected, actual, note}]: drift, errors and warnings only
+    items: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    unmanaged: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PolicyRequest(Base):
+    """An apply or fix someone (or auto-fix) asked for, on some hosts. Waits for a
+    second admin while SEYALRUN_ADMIN_APPROVAL is on. Bound to one version's hash."""
+
+    __tablename__ = "posture_policy_requests"
+    __table_args__ = (Index("ix_posture_policy_requests_status", "status"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    policy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)          # apply | fix | auto_fix
+    host_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # pending_approval | approved | rejected | cancelled | done
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_approval")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requested_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    requested_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    accountable_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    approved_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    approved_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PolicyRun(Base):
+    """One policy_check or policy_apply run on one host."""
+
+    __tablename__ = "posture_policy_runs"
+    __table_args__ = (Index("ix_posture_policy_runs_status", "status", "not_before"),
+                      Index("ix_posture_policy_runs_host", "policy_id", "host_id", "created_at"))
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    policy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    host_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)            # check | apply
+    # manual | nightly | after_apply | apply
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # scheduled | queued | awaiting_approval | running | ok | failed | cancelled
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    job_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    requested_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    requested_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    result: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PolicyEvent(Base):
+    """History: edits, assignments, requests, approvals, status changes, applies."""
+
+    __tablename__ = "posture_policy_events"
+    __table_args__ = (Index("ix_posture_policy_events", "policy_id", "id"),)
+
+    id: Mapped[int] = mapped_column(_BigId, primary_key=True, autoincrement=True)
+    policy_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    host_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    event: Mapped[str] = mapped_column(String(64), nullable=False)
+    by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")

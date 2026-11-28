@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     # A step that has not finished by then fails its host (and halts the wave).
     posture_step_timeout_minutes: int = 120
 
+    # M5 server policy. Every assigned host is checked once a day from this time
+    # ("HH:MM" in the zone below; "off" disables the sweep), one host every
+    # stagger seconds so a large fleet does not open hundreds of SSH sessions at once.
+    posture_policy_check_time: str = "02:00"
+    posture_policy_check_timezone: str = "UTC"
+    posture_policy_check_stagger_seconds: int = 10
+    # A check or apply without a result after this long is reported as failed.
+    posture_policy_run_timeout_minutes: int = 30
+
     log_level: str = "INFO"
     log_path: str = "/var/log/seyalrun/posture-service.jsonl"
 
