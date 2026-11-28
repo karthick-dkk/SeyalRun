@@ -64,9 +64,14 @@ RESERVED = frozenset({
 # or renumber.
 SYSTEM_GROUPS_JOINABLE = frozenset({"wheel", "sudo", "adm", "admin", "users", "staff", "docker", "systemd-journal"})
 
-# Files whose owner or mode decides whether anyone can still log in or use sudo.
-_PROTECTED_PREFIXES = ("/etc/sudoers", "/etc/ssh/", "/etc/pam.d", "/etc/security/", "/etc/shadow", "/etc/gshadow",
-                       "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/login.defs", "/var/lib/seyalrun")
+# Files whose owner or mode decides who can log in, use sudo or run code as root.
+# Plain string prefixes on purpose: "/etc/ssh" covers the directory itself as well as
+# everything under it (and, harmlessly, look-alikes such as /etc/ssh_old). Keep this
+# list and PROTECTED_RE in server_policy.sh identical.
+_PROTECTED_PREFIXES = ("/etc/sudo", "/etc/ssh", "/etc/pam.d", "/etc/security", "/etc/shadow", "/etc/gshadow",
+                       "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/login.defs", "/etc/cron",
+                       "/etc/anacrontab", "/etc/systemd", "/etc/profile", "/etc/environment", "/etc/ld.so",
+                       "/etc/rc.d", "/etc/init.d", "/var/lib/seyalrun")
 
 _YESNO = ("yes", "no")
 SSHD_KEYS: dict[str, tuple] = {

@@ -304,3 +304,28 @@ def test_server_policy_is_wired_into_automation():
     clients = (CORE / "services/posture-service/app/policy_engine.py").read_text()
     assert 'ACTION = "server_policy"' in clients and "clients.host_op_run(" in clients
     assert SimpleNamespace  # keep import used
+
+
+@pytest.mark.parametrize("path", [
+    "/etc/ssh", "/etc/security", "/etc/sudo.conf", "/etc/cron.d", "/etc/cron.d/backup", "/etc/crontab",
+    "/etc/systemd/system/x.service", "/etc/profile.d/x.sh", "/etc/ld.so.preload", "/etc/ld.so.conf.d/x.conf",
+    "/etc/environment", "/etc/rc.d/rc.local", "/etc/init.d/x",
+])
+def test_files_cannot_loosen_paths_that_run_code_or_gate_logins(path):
+    with pytest.raises(sp.PolicyError):
+        sp.normalize({"files": [{"path": path, "mode": "0644"}]})
+
+
+def test_ordinary_app_paths_are_still_allowed():
+    out = sp.normalize({"files": [{"path": "/etc/myapp/app.conf", "mode": "0640"}, {"path": "/srv/app/data", "mode": "0750"}]})
+    assert [f["path"] for f in out["files"]] == ["/etc/myapp/app.conf", "/srv/app/data"]
+
+
+def test_python_and_worker_protect_the_same_paths():
+    import re
+    from pathlib import Path
+    sh = (Path(__file__).resolve().parents[1] / "services/automation-service/app/plugins/executors/server_policy.sh").read_text()
+    m = re.search(r"^PROTECTED_RE='\^\((.*)\)'$", sh, re.M)
+    assert m, "PROTECTED_RE not found"
+    worker = {p.replace("\\.", ".") for p in m.group(1).split("|")}
+    assert worker == set(sp._PROTECTED_PREFIXES)

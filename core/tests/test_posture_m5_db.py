@@ -366,3 +366,23 @@ def test_access_versions_and_conflicts(env, monkeypatch):
         await api("POST", f"/policies/{ok['id']}/assignments", code=201, group_id="g1")
         await api("DELETE", f"/policies/{ok['id']}", code=409)       # still assigned
     run_case(env, monkeypatch, body)
+
+
+def test_approved_apply_skips_hosts_the_policy_no_longer_covers(env, monkeypatch):
+    """An apply approved after its group was unassigned must not touch those hosts."""
+    async def body(w, api, drive, engine, models):
+        p = await _setup(api, uid="alice")
+        req = await api("POST", f"/policies/{p['id']}/apply", uid="bob", code=202, reason="roll out")
+        assert req["status"] == "pending_approval" and req["host_ids"]
+        async with engine.SessionLocal() as s:
+            [a] = (await s.execute(engine.select(models.PolicyAssignment).where(
+                models.PolicyAssignment.policy_id == p["id"]))).scalars().all()
+        await api("DELETE", f"/policies/{p['id']}/assignments/{a.id}", uid="alice", code=204)
+        await api("POST", f"/policy-requests/{req['id']}/approve", uid="carol", content_hash=req["content_hash"])
+        await drive()
+        assert not [c for c in w.calls if c["op"] == "policy_apply"], "no host is covered any more"
+        async with engine.SessionLocal() as s:
+            runs = (await s.execute(engine.select(models.PolicyRun).where(
+                models.PolicyRun.request_id == req["id"]))).scalars().all()
+        assert runs and all(r.status == "cancelled" and "no longer covered" in r.error for r in runs)
+    run_case(env, monkeypatch, body, approval=True)

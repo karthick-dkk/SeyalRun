@@ -252,9 +252,16 @@ async def dispatch(run_id: str, cover: dict[str, set[str]] | None = None) -> Non
             await session.commit()
             return
         try:
-            clash = await conflicts_on(session, policy, run.host_id, cover)
+            # Re-check coverage at dispatch: the group may have been unassigned, or the host
+            # moved out of it, since this run was scheduled or its request approved.
+            covered = (cover if cover is not None else await coverage(session, [policy.id])).get(policy.id, set())
+            clash = await conflicts_on(session, policy, run.host_id, cover) if run.host_id in covered else []
         except Exception as exc:        # inventory down: try again later
             run.not_before, run.error = now() + BUSY_RETRY, str(getattr(exc, "detail", exc))[:300]
+            await session.commit()
+            return
+        if run.host_id not in covered:
+            run.status, run.error, run.finished_at = "cancelled", "the host is no longer covered by this policy", now()
             await session.commit()
             return
         if clash:

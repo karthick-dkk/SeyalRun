@@ -89,7 +89,10 @@ regexes.
 **files**
 - Paths outside the allowed roots.
 - `..` segments and hidden names.
-- sudoers, sshd, PAM, `/etc/security`, `passwd`, `shadow`, `group`, `gshadow`, `nsswitch.conf`, `login.defs`, and SeyalRun's own `/var/lib/seyalrun`.
+- Paths that decide who can log in or that run code as root, matched as a prefix, so the directory itself is covered too:
+  sudo and sudoers, `/etc/ssh`, PAM, `/etc/security`, `passwd`, `shadow`, `group`, `gshadow`, `nsswitch.conf`, `login.defs`,
+  cron (`/etc/cron*`, `/etc/anacrontab`), `/etc/systemd`, `/etc/profile*`, `/etc/environment`, `/etc/ld.so*`, `/etc/rc.d`,
+  `/etc/init.d`, and SeyalRun's own `/var/lib/seyalrun`. The worker refuses the same list again on the host.
 - setuid, setgid and sticky bits.
 - Recursive changes.
 

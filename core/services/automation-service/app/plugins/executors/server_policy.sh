@@ -45,7 +45,7 @@ B64_RE='^[A-Za-z0-9+/]+=*$'
 SHELL_RE='^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
 HOME_RE='^/(home|srv|opt|var/lib)/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
 FILE_RE='^/(etc|opt|srv|var/lib/[A-Za-z0-9_][A-Za-z0-9_.-]*)(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$'
-PROTECTED_RE='^(/etc/sudoers|/etc/ssh/|/etc/pam\.d|/etc/security/|/etc/shadow|/etc/gshadow|/etc/passwd|/etc/group|/etc/nsswitch\.conf|/etc/login\.defs|/var/lib/seyalrun)'
+PROTECTED_RE='^(/etc/sudo|/etc/ssh|/etc/pam\.d|/etc/security|/etc/shadow|/etc/gshadow|/etc/passwd|/etc/group|/etc/nsswitch\.conf|/etc/login\.defs|/etc/cron|/etc/anacrontab|/etc/systemd|/etc/profile|/etc/environment|/etc/ld\.so|/etc/rc\.d|/etc/init\.d|/var/lib/seyalrun)'
 SUDOERS=/etc/sudoers.d/90-seyalrun
 DROPIN=/etc/ssh/sshd_config.d/00-seyalrun.conf
 SSHD_MAIN=/etc/ssh/sshd_config
