@@ -6,6 +6,7 @@ caller identity as ``X-User-*`` headers.
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 import httpx
@@ -144,12 +145,8 @@ async def proxy(request: Request, path: str, identity: dict) -> Response:
     )
 
 
-async def filtered_hosts(identity: dict) -> Response:
-    """PAM-filtered ``GET /hosts`` for non-admin users.
-
-    Resolves the caller's authorized host_ids/host_group_ids from
-    identity-service, fetches the full host list from inventory-service, and
-    returns only the hosts the caller is authorized to see.
+async def _visible_hosts(identity: dict) -> list[dict] | None:
+    """The hosts this caller may see, or None when they may see every host.
 
     This is a VISIBILITY list, so it opts in to host-tree view membership
     (include_view) — a user added to a tree node sees the hosts under it here.
@@ -182,16 +179,59 @@ async def filtered_hosts(identity: dict) -> Response:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="upstream service unreachable") from exc
 
     if authz.get("is_admin"):
-        return JSONResponse(content=all_hosts)
+        return None
 
     host_ids = set(authz.get("host_ids", []))
     host_group_ids = set(authz.get("host_group_ids", []))
-
-    allowed = [
+    return [
         h for h in all_hosts
         if h["id"] in host_ids or any(g in host_group_ids for g in h.get("group_ids", []))
     ]
-    return JSONResponse(content=allowed)
+
+
+async def filtered_hosts(identity: dict) -> Response:
+    """PAM-filtered ``GET /hosts`` for non-admin users.
+
+    Resolves the caller's authorized host_ids/host_group_ids from
+    identity-service, fetches the full host list from inventory-service, and
+    returns only the hosts the caller is authorized to see.
+    """
+    visible = await _visible_hosts(identity)
+    if visible is None:
+        settings = get_settings()
+        inventory_token = mint("api-gateway", "inventory-service", settings.service_jwt_secret)
+        try:
+            resp = await _client.get(f"{settings.inventory_service_url}/api/v1/hosts",
+                                     headers={"X-Service-Token": inventory_token}, timeout=10.0)
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="upstream service unreachable") from exc
+        return JSONResponse(content=resp.json())
+    return JSONResponse(content=visible)
+
+
+# One host by id: ``GET /hosts/{id}`` (details, tags) and ``POST /hosts/{id}/test``
+# (a reachability probe). Inventory itself does not filter these, so the gateway
+# applies the same visibility rule as the host list before proxying.
+_HOST_DETAIL = re.compile(r"hosts/([0-9A-Za-z][0-9A-Za-z-]{0,63})(/test)?/?")
+
+
+def host_detail_target(method: str, path: str) -> str | None:
+    """The host id a request reads or probes, or None if it is not one of those."""
+    m = _HOST_DETAIL.fullmatch(path)
+    if not m:
+        return None
+    if (m.group(2) and method == "POST") or (not m.group(2) and method == "GET"):
+        return m.group(1)
+    return None
+
+
+async def host_visible(identity: dict, host_id: str) -> bool:
+    """May this caller see this host? Kiosk logins see only their bound host."""
+    if identity.get("kiosk_host_id"):
+        return host_id == identity["kiosk_host_id"]
+    visible = await _visible_hosts(identity)
+    return visible is None or any(h["id"] == host_id for h in visible)
 
 
 async def kiosk_filtered_hosts(kiosk_host_id: str) -> Response:
