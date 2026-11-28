@@ -9,6 +9,7 @@ import importlib
 import importlib.util
 import os
 import sys
+import types
 from pathlib import Path
 
 import httpx
@@ -22,14 +23,55 @@ H_OWN, H_GROUP, H_OTHER = "11111111-aaaa", "22222222-bbbb", "33333333-cccc"
 HOSTS = [{"id": H_OWN, "group_ids": []}, {"id": H_GROUP, "group_ids": ["g-web"]}, {"id": H_OTHER, "group_ids": ["g-db"]}]
 
 
+def _stub_service_deps():
+    """CI installs only the minimal test deps (no fastapi / pydantic-settings). The
+    proxy uses a handful of names from them; stand those in so this security test
+    runs in CI too. With the real packages installed (local runs) nothing is stubbed.
+    Returns the fastapi names stubbed, so they can be removed once the proxy is
+    imported — other tests' importorskip("fastapi") must still see it missing."""
+    stubbed = []
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        fa = types.ModuleType("fastapi")
+
+        class HTTPException(Exception):
+            def __init__(self, status_code, detail=None):
+                super().__init__(detail)
+                self.status_code, self.detail = status_code, detail
+
+        fa.HTTPException, fa.Request, fa.Response = HTTPException, object, object
+        fa.status = types.SimpleNamespace(HTTP_502_BAD_GATEWAY=502, HTTP_404_NOT_FOUND=404)
+        resp = types.ModuleType("fastapi.responses")
+        resp.JSONResponse = lambda content=None, **kw: content
+        fa.responses = resp
+        sys.modules.update({"fastapi": fa, "fastapi.responses": resp})
+        stubbed += ["fastapi", "fastapi.responses"]
+    try:
+        import pydantic_settings  # noqa: F401
+    except ImportError:
+        cfg = types.ModuleType("gw_hostdetail.config")
+        cfg.get_settings = lambda: types.SimpleNamespace(
+            service_jwt_secret="test-secret-test-secret-test-secret",
+            identity_service_url="http://identity", inventory_service_url="http://inventory")
+        sys.modules["gw_hostdetail.config"] = cfg
+    return stubbed
+
+
 def _pkg(sub: str):
     if "gw_hostdetail" not in sys.modules:
         os.environ.setdefault("SERVICE_JWT_SECRET", "test-secret-test-secret-test-secret")
+        stubbed = _stub_service_deps()
         spec = importlib.util.spec_from_file_location("gw_hostdetail", GW / "app/__init__.py",
                                                       submodule_search_locations=[str(GW / "app")])
         mod = importlib.util.module_from_spec(spec)
         sys.modules["gw_hostdetail"] = mod
         spec.loader.exec_module(mod)
+        try:
+            importlib.import_module("gw_hostdetail.proxy")
+        finally:
+            for k in stubbed:
+                sys.modules.pop(k, None)
     return importlib.import_module(f"gw_hostdetail.{sub}")
 
 
