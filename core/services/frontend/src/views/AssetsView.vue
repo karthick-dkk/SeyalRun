@@ -199,7 +199,8 @@
                   </div>
                   <div class="form-group u-gcol-1--1">
                     <label class="form-label">Tags <span class="text-muted-sm">(set on this host)</span></label>
-                    <TagEditor v-model="assetForm.tags" :disabled="savingAsset" />
+                    <TagEditor v-model="assetForm.tags" :disabled="savingAsset || !auth.isAdmin" />
+                    <div v-if="!auth.isAdmin" class="text-muted-sm">Only an admin can change tags or a host's groups — they decide who can see and log in.</div>
                     <div v-if="editingAsset && Object.keys(inheritedTags.tags).length" class="text-muted-sm" style="margin-top:6px;line-height:1.8">
                       Inherited from its groups (a tag set here with the same key wins):
                       <TagChips :tags="inheritedTags.tags" :sources="inheritedTags.sources" :group-names="groupNameMap" show-source />

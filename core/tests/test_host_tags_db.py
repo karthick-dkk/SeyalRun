@@ -310,6 +310,56 @@ def test_tags_inheritance_and_access_by_tag(world):
         await call("PUT", "inventory", f"/hosts/{h['pay2']}", uid="alice", role="user", code=403,
                    json={"name": "pay2", "ip": "10.0.0.2", "group_ids": [g["Pay"]], "tags": {}})
 
+        # ── 2b. tags and membership need the REAL admin role ────────────────
+        # The gateway vouches X-User-Role up to "admin" for any authorized write
+        # (support and custom roles with inventory write); X-User-Real-Role keeps
+        # the truth, and tags/groups/tree position decide what grants cover.
+        async def as_support(method, path, json, code):
+            return await call(method, "inventory", path, uid="sup1", role="admin", real="support", code=code, json=json)
+
+        pay2 = {"name": "pay2", "ip": "10.0.0.2", "group_ids": [g["Pay"]]}
+        r = await as_support("PUT", f"/hosts/{h['pay2']}", {**pay2, "tags": {"env": "prod"}}, 403)
+        assert "only an admin" in r["detail"]
+        await as_support("PUT", f"/hosts/{h['pay2']}", {**pay2, "tags": {}}, 403)
+        await as_support("PUT", f"/hosts/{h['pay2']}", {**pay2, "group_ids": [g["PayEU"]]}, 403)
+        await as_support("PUT", f"/hosts/{h['pay2']}", {**pay2, "group_ids": [g["Pay"], g["Prod"]]}, 403)
+        assert (await call("GET", "inventory", f"/hosts/{h['pay2']}"))["tags"] == {"env": "staging"}
+        assert (await call("GET", "inventory", f"/hosts/{h['pay2']}"))["group_ids"] == [g["Pay"]]
+        # without tags (the CSV import), or re-sending what is there (the edit form): still allowed
+        await as_support("PUT", f"/hosts/{h['pay2']}", {**pay2, "port": 2222}, 200)
+        await as_support("PUT", f"/hosts/{h['pay2']}", {**pay2, "port": 22, "tags": {"env": "staging"}}, 200)
+        r = await as_support("POST", "/hosts", {"name": "s1", "ip": "10.9.9.9", "group_ids": [g["Dev"]],
+                                                "tags": {"env": "prod"}}, 403)
+        sup_host = (await as_support("POST", "/hosts", {"name": "s1", "ip": "10.9.9.9", "group_ids": [g["Dev"]]},
+                                     201))["id"]
+        assert (await call("GET", "inventory", f"/hosts/{sup_host}"))["tags"] == {}
+        await as_support("PUT", f"/host-groups/{g['Dev']}", {"tags": {"env": "prod"}}, 403)
+        await as_support("PUT", f"/host-groups/{g['Dev']}", {"parent_id": g["Prod"]}, 403)
+        await as_support("PUT", f"/host-groups/{g['Dev']}", {"description": "dev boxes", "tags": {"env": "dev"},
+                                                            "parent_id": None}, 200)
+        await as_support("POST", "/host-groups", {"name": "SupG", "tags": {"env": "prod"}}, 403)
+        await as_support("POST", "/host-groups", {"name": "SupG"}, 201)
+        assert (await call("GET", "inventory", f"/host-groups/{g['Dev']}"))["tags"] == {"env": "dev"}
+        # an internal caller with no real-role header falls back to X-User-Role, as in identity
+        await call("PUT", "inventory", f"/hosts/{sup_host}", role="admin", code=200, json={
+            "name": "s1", "ip": "10.9.9.9", "group_ids": [g["Dev"]], "tags": {"team": "x"}})
+        await call("DELETE", "inventory", f"/hosts/{sup_host}", code=204)
+
+        # ── 2c. a tag change that cannot be audited is not saved ────────────
+        x.router.down.add("identity")
+        try:
+            r = await call("PUT", "inventory", f"/host-groups/{g['Dev']}", code=503, json={"tags": {"env": "prod"}})
+            assert "not saved" in r["detail"]
+            await call("PUT", "inventory", f"/hosts/{h['dev1']}", code=503, json={
+                "name": "dev1", "ip": "10.0.0.1", "group_ids": [g["Dev"]], "tags": {"env": "prod"}})
+            await call("POST", "inventory", "/hosts", code=503, json={
+                "name": "ghost", "ip": "10.0.0.9", "group_ids": [g["Dev"]], "tags": {"env": "prod"}})
+        finally:
+            x.router.down.discard("identity")
+        assert (await call("GET", "inventory", f"/host-groups/{g['Dev']}"))["tags"] == {"env": "dev"}
+        assert (await call("GET", "inventory", f"/hosts/{h['dev1']}"))["tags"] == {}
+        assert "ghost" not in {r["name"] for r in await call("GET", "inventory", "/hosts", code=200)}
+
         # ── helpers ─────────────────────────────────────────────────────────
         async def host_ids(uid, **params):
             return await call("GET", "identity", "/internal/authz/host-ids", params={"user_id": uid, **params}, code=200)
@@ -528,8 +578,12 @@ def test_tags_inheritance_and_access_by_tag(world):
         assert created and created[0]["host_tag_selectors"] == ["app=payments,env=prod"]
         viewer = [d for a, d in rows if a == "host_group_viewer.add" and d.get("tag_selector")]
         assert viewer and viewer[0]["tag_selector"] == "app=payments"
-        # a host edit that left tags alone wrote no tags_update; host.create recorded the tags
-        assert not [d for a, d in rows if a == "host.tags_update"]
+        # host edits that left tags alone wrote no tags_update: the only ones are
+        # the creates with tags (from nothing) and the internal caller's edit
+        host_tag_rows = [d for a, d in rows if a == "host.tags_update"]
+        assert sorted(d["tags"].get("env", d["tags"].get("app", d["tags"].get("team"))) for d in host_tag_rows) \
+            == ["staging", "web", "x"]
+        assert all(d["previous_tags"] == {} for d in host_tag_rows)
         assert any(a == "host.create" and d.get("tags") == {"env": "staging"} for a, d in rows)
 
     run(world, scenario)

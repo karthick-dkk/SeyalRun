@@ -85,9 +85,13 @@ Hosts and host groups can carry **tags**: `key=value` labels such as `env=prod`,
   not at the moment the tag changes.
 - **Inventory unreachable.** If identity cannot ask inventory which hosts match, tag grants cover
   nothing — login and view alike — the same as group grants.
-- Only admins edit tags, tag rules and tag viewers. Every change is in the audit log:
-  `host.tags_update` / `host_group.tags_update` (old and new tags), `authorization.create` /
-  `.update` (the selectors), `host_group_viewer.add` / `.remove` (the selector).
+- Only admins (by their real role) change tags, a host's groups, where a group sits in the tree,
+  tag rules and tag viewers — these decide what a grant covers. Support and custom roles with
+  inventory write can still edit other host fields, and re-sending a host's current groups and tags
+  (the edit form, the CSV import) is allowed. Every change is in the audit log:
+  `host.tags_update` / `host_group.tags_update` (old and new tags; written before the change is
+  saved — if it cannot be written, the change is refused), `authorization.create` / `.update`
+  (the selectors), `host_group_viewer.add` / `.remove` (the selector).
 - Downgrading identity below migration 025 removes viewers-by-tag and the selectors on rules
   (a rule that granted only by tag then covers nothing).
 

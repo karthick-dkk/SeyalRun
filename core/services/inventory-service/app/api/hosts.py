@@ -104,20 +104,45 @@ async def _replace_tags(session: AsyncSession, model, owner_col: str, owner_id: 
     return dict(sorted(before.items()))
 
 
-async def _audit_tags(actor_id, actor_name, action: str, resource_type: str, resource_id: str,
-                      before: dict, after: dict) -> None:
+def _require_real_admin(real_role: str | None, role: str | None, what: str) -> None:
+    """Tags, group membership and a group's place in the tree decide which hosts
+    a tag or group grant (login or view) covers, so changing them is an admin
+    decision — checked on the REAL role. require_admin alone reads X-User-Role,
+    which the gateway vouches up to "admin" for any authorized write
+    (rbac.downstream_role), so a support or custom role with inventory write
+    would otherwise pass it. Same rule as identity's require_real_admin: the real
+    role when the gateway sent one, else the plain role (internal callers)."""
+    effective = real_role if real_role is not None else role
+    if effective not in ("admin", "superadmin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"only an admin can change {what} — they decide which access rules and viewers cover a host",
+        )
+
+
+async def _audit_tags(session: AsyncSession, actor_id, actor_name, action: str, resource_type: str,
+                      resource_id: str, before: dict, after: dict) -> None:
     """Tags can grant access (a rule or viewer on a tag selector), so a change is
-    its own audit entry with both sides, like a group move."""
+    its own audit entry with both sides, like a group move.
+
+    Called BEFORE the commit and critical: if the entry cannot be written the
+    change is rolled back (503), so a tag change never lands unaudited. (The
+    reverse — an entry for a change whose commit then fails — is the safe side.)"""
     if before == after:
         return
-    await audit.log_action(
-        user_id=actor_id, username=actor_name or "", action=action,
-        resource_type=resource_type, resource_id=resource_id,
-        details={"tags": after, "previous_tags": before,
-                 "set": sorted(k for k in after if before.get(k) != after[k]),
-                 "removed": sorted(k for k in before if k not in after)},
-        result="success",
-    )
+    try:
+        await audit.log_action(
+            user_id=actor_id, username=actor_name or "", action=action,
+            resource_type=resource_type, resource_id=resource_id,
+            details={"tags": after, "previous_tags": before,
+                     "set": sorted(k for k in after if before.get(k) != after[k]),
+                     "removed": sorted(k for k in before if k not in after)},
+            result="success", critical=True,
+        )
+    except audit.AuditWriteError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="the tag change could not be audited, so it was not saved") from exc
 
 
 async def _group_out(session: AsyncSession, group: ZAHostGroup) -> HostGroupOut:
@@ -148,6 +173,8 @@ async def create_host(
     session: AsyncSession = Depends(get_session),
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
+    real_role: str | None = Header(default=None, alias="X-User-Real-Role"),
+    role: str | None = Header(default=None, alias="X-User-Role"),
 ):
     # An asset must belong to at least one group. Group membership is how
     # authorization is granted at scale — a host in no group can only ever be
@@ -168,6 +195,8 @@ async def create_host(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"unknown asset group(s): {sorted(missing)}",
         )
+    if payload.tags:
+        _require_real_admin(real_role, role, "a host's tags")
 
     host = ZAHost(
         name=payload.name,
@@ -189,6 +218,7 @@ async def create_host(
     tags = payload.tags or {}
     for k, v in tags.items():
         session.add(ZAHostTag(host_id=host.id, tag_key=k, tag_value=v))
+    await _audit_tags(session, actor_id, actor_name, "host.tags_update", "host", host.id, {}, tags)
 
     await session.commit()
     await session.refresh(host)
@@ -389,11 +419,24 @@ async def update_host(
     session: AsyncSession = Depends(get_session),
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
+    real_role: str | None = Header(default=None, alias="X-User-Real-Role"),
+    role: str | None = Header(default=None, alias="X-User-Role"),
 ):
     result = await session.execute(select(ZAHost).where(ZAHost.id == host_id))
     host = result.scalar_one_or_none()
     if host is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="host not found")
+    # Only an actual change needs the admin: a form (or CSV row) that re-sends the
+    # host's current groups and tags stays open to every role with host write.
+    current_groups = {g for (g,) in (await session.execute(
+        select(ZAHostGroupMember.group_id).where(ZAHostGroupMember.host_id == host_id))).all()}
+    if set(payload.group_ids) != current_groups:
+        _require_real_admin(real_role, role, "a host's groups")
+    if payload.tags is not None:
+        current_tags = {k: v for k, v in (await session.execute(
+            select(ZAHostTag.tag_key, ZAHostTag.tag_value).where(ZAHostTag.host_id == host_id))).all()}
+        if payload.tags != current_tags:
+            _require_real_admin(real_role, role, "a host's tags")
 
     host.name = payload.name
     host.ip = payload.ip
@@ -422,9 +465,11 @@ async def update_host(
         await session.delete(member)
     for group_id in payload.group_ids:
         session.add(ZAHostGroupMember(host_id=host_id, group_id=group_id))
-    tags_before = None
     if payload.tags is not None:
         tags_before = await _replace_tags(session, ZAHostTag, "host_id", host_id, payload.tags)
+        await session.flush()
+        await _audit_tags(session, actor_id, actor_name, "host.tags_update", "host", host_id,
+                          tags_before, payload.tags)
 
     await session.commit()
     await session.refresh(host)
@@ -434,8 +479,6 @@ async def update_host(
         resource_type="host", resource_id=host.id,
         result="success",
     )
-    if tags_before is not None:
-        await _audit_tags(actor_id, actor_name, "host.tags_update", "host", host.id, tags_before, payload.tags)
     return await _host_out(session, host)
 
 
@@ -503,6 +546,8 @@ async def create_host_group(
     session: AsyncSession = Depends(get_session),
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
+    real_role: str | None = Header(default=None, alias="X-User-Real-Role"),
+    role: str | None = Header(default=None, alias="X-User-Role"),
 ):
     existing = await session.execute(select(ZAHostGroup).where(ZAHostGroup.name == payload.name))
     if existing.scalar_one_or_none():
@@ -512,11 +557,14 @@ async def create_host_group(
     if err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
     tags = payload.tags or {}
+    if tags:
+        _require_real_admin(real_role, role, "a host group's tags")
     group = ZAHostGroup(**payload.model_dump(exclude={"tags"}))
     session.add(group)
     await session.flush()
     for k, v in tags.items():
         session.add(ZAHostGroupTag(group_id=group.id, tag_key=k, tag_value=v))
+    await _audit_tags(session, actor_id, actor_name, "host_group.tags_update", "host_group", group.id, {}, tags)
     await session.commit()
     await session.refresh(group)
     await audit.log_action(
@@ -534,6 +582,8 @@ async def update_host_group(
     session: AsyncSession = Depends(get_session),
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
+    real_role: str | None = Header(default=None, alias="X-User-Real-Role"),
+    role: str | None = Header(default=None, alias="X-User-Role"),
 ):
     """Rename, describe, or move a group in the host tree.
 
@@ -544,6 +594,14 @@ async def update_host_group(
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="host group not found")
     fields = payload.model_fields_set
+    # Moving a group moves its hosts under other grants and other inherited tags.
+    if "parent_id" in fields and (payload.parent_id or None) != group.parent_id:
+        _require_real_admin(real_role, role, "where a host group sits in the tree")
+    if "tags" in fields and payload.tags is not None:
+        current = {k: v for k, v in (await session.execute(
+            select(ZAHostGroupTag.tag_key, ZAHostGroupTag.tag_value).where(ZAHostGroupTag.group_id == group_id))).all()}
+        if payload.tags != current:
+            _require_real_admin(real_role, role, "a host group's tags")
     if "name" in fields and payload.name is not None and payload.name != group.name:
         clash = await session.execute(
             select(ZAHostGroup.id).where(ZAHostGroup.name == payload.name, ZAHostGroup.id != group_id)
@@ -562,9 +620,11 @@ async def update_host_group(
         group.parent_id = new_parent
     # A group's tags reach every host below it, so changing them changes what
     # every tag-based rule and viewer covers there — audited with both sides.
-    tags_before = None
     if "tags" in fields and payload.tags is not None:
         tags_before = await _replace_tags(session, ZAHostGroupTag, "group_id", group_id, payload.tags)
+        await session.flush()
+        await _audit_tags(session, actor_id, actor_name, "host_group.tags_update", "host_group", group_id,
+                          tags_before, payload.tags)
     await session.commit()
     await session.refresh(group)
     await audit.log_action(
@@ -573,9 +633,6 @@ async def update_host_group(
         details={"name": group.name, "parent_id": group.parent_id, "previous_parent_id": old_parent},
         result="success",
     )
-    if tags_before is not None:
-        await _audit_tags(actor_id, actor_name, "host_group.tags_update", "host_group", group.id,
-                          tags_before, payload.tags)
     return await _group_out(session, group)
 
 
