@@ -364,7 +364,13 @@ async function collectSelected() {
   await reload()
 }
 
-function csvCell(v: string) { return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? `"${(/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""')}"` : v }
+// Spreadsheets run a cell as a formula when it starts with = + - @, also after
+// leading whitespace, tab or CR: prefix those with an apostrophe and always quote.
+const FORMULA = /^[\s]*[=+\-@]|^[\t\r]/
+function csvCell(v: string) {
+  const risky = FORMULA.test(v)
+  return risky || /[",\n\r]/.test(v) ? `"${(risky ? "'" : '') + v.replace(/"/g, '""')}"` : v
+}
 function exportCsv() {
   const cols = visibleCols.value
   const val = (h: PostureHost, k: ColKey): string => {
