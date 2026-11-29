@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -99,6 +100,11 @@ def approval_of(r: PatchRollout) -> dict | None:
         return None
     return {"reference": f"rollout:{r.id}", "approved_by": r.approved_by,
             "accountable_user_ids": list(r.accountable_ids or [])}
+
+
+def config_of(r: PatchRollout) -> dict:
+    """The frozen config with the defaults of keys added after the plan was made."""
+    return core.effective_config(r.plan["config"])
 
 
 def host_plan(r: PatchRollout, host_id: str) -> dict:
@@ -232,8 +238,8 @@ async def step_repos(session, r, rh):
     return NEXT
 
 
-async def _snapshot(session, r, rh, key: str) -> dict | None:
-    run = await _host_job(session, r, rh, key, "host_reboot", "snapshot", {"health_urls": r.plan["config"]["health_urls"]})
+async def _snapshot(session, r, rh, key: str, phase: str) -> dict | None:
+    run = await _host_job(session, r, rh, key, "host_reboot", "snapshot", core.snapshot_args(config_of(r), phase))
     if run is None:
         return None
     if run["status"] != "success":
@@ -246,7 +252,7 @@ async def _snapshot(session, r, rh, key: str) -> dict | None:
 
 async def _problems(session, r, rh) -> list[dict] | None:
     """Open Zabbix problems, or None when Zabbix is not usable for this host."""
-    cfg = r.plan["config"]
+    cfg = config_of(r)
     if cfg["zabbix"] == "off":
         return None
     await session.commit()
@@ -261,31 +267,116 @@ async def _problems(session, r, rh) -> list[dict] | None:
 
 
 async def step_precheck(session, r, rh):
-    snap = await _snapshot(session, r, rh, "precheck")
-    if snap is None:
-        return WAIT
-    checks = core.precheck(snap, r.plan["config"])
-    problems = await _problems(session, r, rh)
-    if problems is None:
-        checks.append(core.check("no open Zabbix problems", None, (rh.data or {}).get("zabbix_note") or "Zabbix checks are off"))
-    else:
-        checks.append(core.check("no open Zabbix problems", not problems, "; ".join(p["name"] for p in problems[:5])))
-    # Cluster peers: never take a second member while one is not healthy.
-    mine = set(host_plan(r, rh.host_id)["clusters"])
-    if mine:
-        peers = [h["host_id"] for h in r.plan["hosts"] if h["host_id"] != rh.host_id and mine & set(h["clusters"])]
-        rows = (await session.execute(select(RolloutHost).where(
-            RolloutHost.rollout_id == r.id, RolloutHost.host_id.in_(peers or [""])))).scalars().all()
-        bad = sum(1 for p in rows if p.status in ("running", "failed") or p.drained)
-        checks.append(core.check("cluster peers healthy", not bad, f"{bad} of {len(peers)} peers running, failed or drained"))
-    add_checks(rh, "pre", checks)
-    # A retry after the host was changed compares against the state before the FIRST
-    # attempt: judged against the broken state, anything would look fine.
-    _set(rh, "data", problems_before=[p["trigger_id"] for p in problems or []],
-         snapshot_before=(rh.data or {}).get("snapshot_first") or snap)
+    """Basic checks always; the optional ones (sessions, Zabbix, cluster peers,
+    repositories, health URLs, the health-check playbook) only with pre_checks.
+    Each part is recorded once, so waiting on a later part never repeats an earlier one."""
+    cfg = config_of(r)
+    if not (rh.data or {}).get("pre_basic_done"):
+        snap = await _snapshot(session, r, rh, "precheck", "pre")
+        if snap is None:
+            return WAIT
+        checks = core.precheck(snap, cfg)
+        # Read for the soak too (post_checks), which compares against the state before.
+        problems = await _problems(session, r, rh) if cfg["pre_checks"] or cfg["post_checks"] else None
+        if cfg["pre_checks"]:
+            if problems is None:
+                checks.append(core.check("no open Zabbix problems", None, (rh.data or {}).get("zabbix_note") or "Zabbix checks are off"))
+            else:
+                checks.append(core.check("no open Zabbix problems", not problems, "; ".join(p["name"] for p in problems[:5])))
+        # Cluster peers: never take a second member while one is not healthy.
+        mine = set(host_plan(r, rh.host_id)["clusters"])
+        if mine and cfg["pre_checks"] and cfg["pre_cluster"]:
+            peers = [h["host_id"] for h in r.plan["hosts"] if h["host_id"] != rh.host_id and mine & set(h["clusters"])]
+            rows = (await session.execute(select(RolloutHost).where(
+                RolloutHost.rollout_id == r.id, RolloutHost.host_id.in_(peers or [""])))).scalars().all()
+            bad = sum(1 for p in rows if p.status in ("running", "failed") or p.drained)
+            checks.append(core.check("cluster peers healthy", not bad, f"{bad} of {len(peers)} peers running, failed or drained"))
+        add_checks(rh, "pre", checks)
+        # A retry after the host was changed compares against the state before the FIRST
+        # attempt: judged against the broken state, anything would look fine.
+        _set(rh, "data", problems_before=[p["trigger_id"] for p in problems or []],
+             snapshot_before=(rh.data or {}).get("snapshot_first") or snap, pre_basic_done=True)
+        _fail_on(checks, "pre-check failed: ")
+    if cfg["pre_checks"] and cfg["pre_repo_reachable"] and not (rh.data or {}).get("pre_repo_done"):
+        # Through the mirrors (and proxy) this host will patch from: a metadata refresh only.
+        mode = "managed" if host_plan(r, rh.host_id).get("repos") else "host"
+        run = await _host_job(session, r, rh, "repocheck", "package_ops", "refresh", {"repo_mode": mode})
+        if run is None:
+            return WAIT
+        ok = run["status"] == "success"
+        c = core.check("repositories reachable", ok, "metadata refreshed" if ok else _tail(run))
+        add_checks(rh, "pre", [c])
+        _set(rh, "data", pre_repo_done=True)
+        _fail_on([c], "pre-check failed: ")
+    ref = r.plan.get("pre_playbook")
+    if cfg["pre_checks"] and ref and not (rh.data or {}).get("pre_playbook_done"):
+        if await _playbook(session, r, rh, "pre", ref, cfg["pre_playbook_timeout"]) is None:
+            return WAIT
+    return NEXT
+
+
+def _fail_on(checks: list[dict], prefix: str) -> None:
     bad = core.failed(checks)
     if bad:
-        raise StepFailed("pre-check failed: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad))
+        raise StepFailed(prefix + "; ".join(f"{c['name']} ({c['detail']})" for c in bad))
+
+
+# Extra vars a health-check playbook receives; the change list is capped to stay a
+# reasonable command line.
+MAX_PLAYBOOK_CHANGES = 500
+PLAYBOOK_GRACE = timedelta(minutes=2)
+
+
+# Package names and versions come from the host's package manager, so from whatever
+# repo it reads: a value with Jinja in it would run on the automation controller when
+# Ansible templates the extra vars. Only plain names and versions are handed over
+# (automation-service checks the same again).
+_PB_NAME = re.compile(r"[A-Za-z0-9._+-]{1,200}\Z")
+_PB_ARCH = re.compile(r"[A-Za-z0-9_]{0,20}\Z")
+_PB_VER = re.compile(r"[A-Za-z0-9._+:~^-]{1,200}\Z")
+
+
+def playbook_changes(changes: list) -> list[dict]:
+    out = []
+    for c in changes or []:
+        if not isinstance(c, dict):
+            continue
+        name, arch, old, new = (c.get(k) for k in ("name", "arch", "old", "new"))
+        if not (isinstance(name, str) and _PB_NAME.match(name) and isinstance(arch, str) and _PB_ARCH.match(arch)):
+            continue
+        if not all(v is None or (isinstance(v, str) and _PB_VER.match(v)) for v in (old, new)):
+            continue
+        out.append({"name": name, "arch": arch, "old": old, "new": new})
+    return out[:MAX_PLAYBOOK_CHANGES]
+
+
+async def _playbook(session, r, rh, phase: str, ref: dict, timeout_minutes: int):
+    """A health-check playbook (an Automation template frozen in the plan) on this
+    host. Fails the check when it fails, cannot reach the host or overruns."""
+    key = f"{phase}_playbook"
+    extra = {"seyalrun_phase": phase, "seyalrun_rollout_id": r.id}
+    if phase == "post":
+        extra["seyalrun_changes"] = playbook_changes((rh.data or {}).get("changes") or [])
+    run = await _job(session, rh, key, lambda: clients.hook_run(
+        template_id=ref["id"], expect_updated_at=ref["updated_at"], host_id=rh.host_id,
+        requested_by=r.created_by, approval=approval_of(r), accountable=list(r.accountable_ids or []),
+        extra_vars=extra, timeout_minutes=timeout_minutes), once=True)
+    if run is None:
+        # Also while it waits for an approval: automation-service's own limit starts later.
+        rec = (rh.runs or {}).get(key) or {}
+        if rec.get("at") and now() - datetime.fromisoformat(rec["at"]) > timedelta(minutes=timeout_minutes) + PLAYBOOK_GRACE:
+            c = core.check(f"{phase}-check playbook {ref['name']}", False, f"did not finish within {timeout_minutes} min")
+            add_checks(rh, phase, [c])
+            _set(rh, "data", **{f"{key}_done": True})
+            _fail_on([c], f"{phase}-check failed: ")
+        return None
+    ok = run["status"] == "success"
+    lines = [str(x).split("] ", 1)[-1] for x in (run.get("output_lines") or [])][-200:]
+    c = core.check(f"{phase}-check playbook {ref['name']}", ok, "passed" if ok else _tail(run))
+    add_checks(rh, phase, [c])
+    # The output is evidence (GET .../evidence).
+    _set(rh, "data", **{f"{key}_done": True, f"{key}_output": [ln[:500] for ln in lines]})
+    _fail_on([c], f"{phase}-check failed: ")
     return NEXT
 
 
@@ -430,8 +521,9 @@ async def step_reboot(session, r, rh):
     if not decision["needed"]:
         return NEXT
     rh.changed = True
+    urls = cfg["health_urls"] if core.health_on(config_of(r), "post") else []
     run = await _host_job(session, r, rh, "reboot", "host_reboot", "reboot",
-                          {"health_urls": cfg["health_urls"], "wait_seconds": cfg["reboot_wait_seconds"]})
+                          {"health_urls": urls, "wait_seconds": cfg["reboot_wait_seconds"]})
     if run is None:
         return WAIT
     if run["status"] != "success":
@@ -443,26 +535,31 @@ async def step_postcheck(session, r, rh):
     data = rh.data or {}
     if not data.get("changes") and not (data.get("reboot") or {}).get("needed"):
         return NEXT
-    tries = data.get("post_tries", 1)
-    snap = await _snapshot(session, r, rh, f"postcheck{tries}")
-    if snap is None:
-        return WAIT
-    rebooted = bool((data.get("reboot") or {}).get("needed"))
-    checks = core.postcheck(data["snapshot_before"], snap, r.plan["config"], rebooted=rebooted)
-    if core.failed(checks) and tries < 4:
-        # Services need a moment after boot; judge the state after it settles.
-        if not data.get("post_wait"):
-            _set(rh, "data", post_wait=(now() + timedelta(seconds=45)).isoformat())
+    cfg = config_of(r)
+    if not data.get("post_basic_done"):
+        tries = data.get("post_tries", 1)
+        snap = await _snapshot(session, r, rh, f"postcheck{tries}", "post")
+        if snap is None:
             return WAIT
-        if now() < datetime.fromisoformat(data["post_wait"]):
+        rebooted = bool((data.get("reboot") or {}).get("needed"))
+        checks = core.postcheck(data["snapshot_before"], snap, cfg, rebooted=rebooted)
+        if core.failed(checks) and tries < 4:
+            # Services need a moment after boot; judge the state after it settles.
+            if not data.get("post_wait"):
+                _set(rh, "data", post_wait=(now() + timedelta(seconds=45)).isoformat())
+                return WAIT
+            if now() < datetime.fromisoformat(data["post_wait"]):
+                return WAIT
+            _set(rh, "data", post_tries=tries + 1, post_wait=None)
             return WAIT
-        _set(rh, "data", post_tries=tries + 1, post_wait=None)
-        return WAIT
-    add_checks(rh, "post", checks)
-    _set(rh, "data", snapshot_after=snap)
-    bad = core.failed(checks)
-    if bad:
-        raise StepFailed("post-check failed: " + "; ".join(f"{c['name']} ({c['detail']})" for c in bad))
+        add_checks(rh, "post", checks)
+        _set(rh, "data", snapshot_after=snap, post_basic_done=True)
+        _fail_on(checks, "post-check failed: ")
+    # After the built-in post-checks pass, before the host is undrained.
+    ref = r.plan.get("post_playbook")
+    if cfg["post_checks"] and ref and not (rh.data or {}).get("post_playbook_done"):
+        if await _playbook(session, r, rh, "post", ref, cfg["post_playbook_timeout"]) is None:
+            return WAIT
     return NEXT
 
 
@@ -639,7 +736,8 @@ async def close_rollout(session, r: PatchRollout, status: str, reason: str = "")
 
 async def _soak_problem(session, r: PatchRollout, hosts: list[RolloutHost]) -> str:
     """A Zabbix problem that was not there before patching, on this wave's hosts."""
-    if r.plan["config"]["zabbix"] == "off":
+    cfg = config_of(r)
+    if cfg["zabbix"] == "off" or not cfg["post_checks"]:
         return ""
     for rh in hosts:
         if rh.status != "done":
@@ -667,7 +765,7 @@ async def advance_rollout(rollout_id: str) -> None:
         r = await session.get(PatchRollout, rollout_id)
         if r is None or r.status not in ("approved", "running"):
             return
-        cfg, window, at = r.plan["config"], r.plan.get("window"), now()
+        cfg, window, at = config_of(r), r.plan.get("window"), now()
         is_open = window is None or core.window_end(window, at) is not None
         if r.status == "approved":
             if not is_open:
@@ -706,9 +804,10 @@ async def advance_rollout(rollout_id: str) -> None:
             return
         last = r.current_wave >= max(h.wave for h in hosts)
         if r.soak_until is None:
-            if any(h.status == "done" for h in wave) and cfg["soak_minutes"]:
-                r.soak_until = at + timedelta(minutes=cfg["soak_minutes"])
-                r.waiting = f"soaking wave {r.current_wave + 1} for {cfg['soak_minutes']} min"
+            soak = core.soak_minutes(cfg)       # none without the optional post-checks
+            if any(h.status == "done" for h in wave) and soak:
+                r.soak_until = at + timedelta(minutes=soak)
+                r.waiting = f"soaking wave {r.current_wave + 1} for {soak} min"
                 add_event(session, r.id, "wave_soaking", detail=f"wave {r.current_wave + 1}")
                 await session.commit()
                 return

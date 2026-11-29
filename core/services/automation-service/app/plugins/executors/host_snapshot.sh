@@ -1,8 +1,17 @@
-# SeyalRun host state snapshot: READ-ONLY, no root needed. bash -s -- [HEALTH_URL...]
+# SeyalRun host state snapshot: READ-ONLY, no root needed.
+#   bash -s -- [--expect=STATUS] [--retries=N] [HEALTH_URL...]
 # Compared before and after a patch by posture-service (app/rollout_core.py).
 # Records are tab-separated and gzip+base64 wrapped, like posture_facts.sh.
 export LC_MESSAGES=C
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+EXPECT=""; RETRIES=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --expect=[1-5][0-9][0-9]) EXPECT="${1#--expect=}"; shift ;;
+    --retries=[0-9]|--retries=10) RETRIES="${1#--retries=}"; shift ;;
+    *) break ;;
+  esac
+done
 _t() { s="$1"; shift; if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"; else "$@"; fi; }
 _marker() { printf '%s.%s' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" "$(sed 's/.*) //' /proc/1/stat 2>/dev/null | cut -d' ' -f20)"; }
 collect() {
@@ -31,9 +40,15 @@ collect() {
   printf 'U\t%s\n' "$(who 2>/dev/null | wc -l | tr -d ' ')"
   if command -v dpkg >/dev/null 2>&1; then dpkg --audit 2>/dev/null | grep -q . && printf 'X\tdpkg has unfinished packages\n'; fi
   for u in "$@"; do
-    if command -v curl >/dev/null 2>&1; then c="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -- "$u" 2>/dev/null)"
-    elif command -v wget >/dev/null 2>&1; then c="$(wget -q -T 10 -t 1 -S -O /dev/null -- "$u" 2>&1 | awk '/HTTP\// {c=$2} END {print c}')"
-    else c=none; fi
+    n=0
+    while :; do
+      if command -v curl >/dev/null 2>&1; then c="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -- "$u" 2>/dev/null)"
+      elif command -v wget >/dev/null 2>&1; then c="$(wget -q -T 10 -t 1 -S -O /dev/null -- "$u" 2>&1 | awk '/HTTP\// {c=$2} END {print c}')"
+      else c=none; break; fi
+      # Without an expected status, one try (as before). With one, retry until it answers so.
+      if [ -z "$EXPECT" ] || [ "${c:-000}" = "$EXPECT" ] || [ "$n" -ge "$RETRIES" ]; then break; fi
+      n=$((n + 1)); sleep 3
+    done
     printf 'H\t%s\t%s\n' "$u" "${c:-000}"
   done
   printf 'Z\tend\n'
