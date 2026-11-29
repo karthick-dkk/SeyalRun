@@ -366,11 +366,16 @@ def test_types_objection_and_rollout_link(env, monkeypatch):
         async with engine.SessionLocal() as s:
             s.add(models.PatchRollout(id=rid2, name="again", plan={"hosts": [], "waves": [], "config": {}, "change_id": pc2["id"]},
                                       plan_hash="y", status="pending_approval", created_by="priya", accountable_ids=[]))
+            s.add(models.RolloutHost(id=str(uuid.uuid4()), rollout_id=rid2, host_id=H[1], active_host_id=H[1],
+                                     hostname="prod-db-03", status="pending"))
             (await s.get(models.ChangeRequest, pc2["id"])).linked_rollout_id = rid2
             await s.commit()
         await api("POST", f"/{pc2['id']}/cancel", reason="not needed")
         async with engine.SessionLocal() as s:
             assert (await s.get(models.PatchRollout, rid2)).status == "cancelled"
+            # Its hosts give up their claim, so a new rollout can take them.
+            hosts2 = (await s.execute(engine.select(models.RolloutHost).where(models.RolloutHost.rollout_id == rid2))).scalars().all()
+            assert hosts2 and all(h.status == "cancelled" and h.active_host_id is None for h in hosts2)
         assert "already used" in (await link(w.link("arun", "Approve"))).lower()
 
         # Audit CSV: text cells that a spreadsheet would run as a formula are neutralised.

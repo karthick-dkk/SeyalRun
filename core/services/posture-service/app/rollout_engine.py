@@ -724,8 +724,9 @@ async def halt(session, r: PatchRollout, reason: str) -> None:
         await clients.notify(user_id=uid, severity="critical", title=f"Patch rollout halted: {r.name}", message=reason, source_id=r.id)
 
 
-async def close_rollout(session, r: PatchRollout, status: str, reason: str = "") -> None:
-    """Terminal. Hosts that are still drained or in maintenance keep their claim."""
+async def close_rollout(session, r: PatchRollout, status: str, reason: str = "", *, commit: bool = True) -> None:
+    """Terminal. Hosts that are still drained or in maintenance keep their claim.
+    commit=False leaves the commit to a caller that changes more in the same transaction."""
     r.status, r.status_reason, r.finished_at, r.waiting = status, reason[:2000], now(), ""
     for rh in (await session.execute(select(RolloutHost).where(RolloutHost.rollout_id == r.id))).scalars().all():
         if rh.status == "pending":
@@ -733,7 +734,8 @@ async def close_rollout(session, r: PatchRollout, status: str, reason: str = "")
         elif rh.status == "failed" and not rh.drained and not rh.maintenance_id:
             rh.active_host_id = None
     add_event(session, r.id, status, detail=reason)
-    await session.commit()
+    if commit:
+        await session.commit()
 
 
 async def _soak_problem(session, r: PatchRollout, hosts: list[RolloutHost]) -> str:

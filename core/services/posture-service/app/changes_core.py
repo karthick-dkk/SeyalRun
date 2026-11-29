@@ -514,11 +514,14 @@ async def decide(session, cr: ChangeRequest, tok: ChangeToken, user: dict, *, no
 async def _cancel_linked_rollout(session, cr: ChangeRequest, reason: str) -> None:
     if not cr.linked_rollout_id:
         return
-    r = await session.get(PatchRollout, cr.linked_rollout_id)
-    if r is not None and r.status in ("pending_approval", "approved"):
-        r.status, r.status_reason, r.finished_at = "cancelled", reason, now()
-        from .rollout_engine import add_event as rollout_event
-        rollout_event(session, r.id, "cancelled", by="SeyalRun", detail=reason)
+    from . import rollout_engine
+    async with rollout_engine.lock(cr.linked_rollout_id):
+        r = await session.get(PatchRollout, cr.linked_rollout_id)
+        if r is not None:
+            await session.refresh(r)
+        if r is not None and r.status in ("pending_approval", "approved"):
+            # The same close as the cancel endpoint: pending hosts end and give up their claim.
+            await rollout_engine.close_rollout(session, r, "cancelled", f"SeyalRun: {reason}", commit=False)
 
 
 async def start(session, cr: ChangeRequest, by: str) -> None:
