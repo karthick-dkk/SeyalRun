@@ -47,6 +47,31 @@ its files from the host on the next rollout, also when it was the last one.
 Promotion of mirror snapshots (Pulp or similar) is done in the mirror: point the mirror URL at
 the promoted distribution. SeyalRun does not drive Pulp.
 
+A mirror can be **reached through** a package proxy (below); otherwise it is reached directly.
+
+## Package proxies
+
+Patching → Settings → Package proxy. A proxy has an `http(s)://host:port` URL, the package
+managers it applies to (apt, dnf/yum, zypper), a no-proxy list, an optional login and the hosts
+that use it by default (host groups, child groups included, and tag selectors). If two proxies
+match a host, the alphabetically first wins and the plan preview flags the conflict.
+
+- **Login**: a username/password credential from the SeyalRun vault, never typed into the proxy.
+  It is read from the vault only when the job is built, travels to the host inside the job and
+  is written to root-only (0600) files. It is never in the plan, events, logs or evidence.
+  Because the login ends up on hosts, attaching it to a proxy, pointing a mirror at such a proxy,
+  or overriding a rollout's proxy with it needs the same access as revealing the credential (an
+  authorization covering reveal, or an active elevation).
+- **Mode**: *keep* leaves the setting on the host; *only during rollouts* writes it for a rollout
+  and removes it at release.
+- **On the host**: apt `/etc/apt/apt.conf.d/90seyalrun-proxy`; dnf/yum the `proxy*` keys of
+  `[main]` in `dnf.conf`/`yum.conf`; zypper `/etc/sysconfig/proxy`. The previous values are kept
+  and restored on removal. A file holding a login is root-only, so non-root `apt` commands on
+  that host report it cannot be read.
+- A rollout can override the proxy (Waves and checks → Package proxy): each host's own
+  setting, a named proxy, or none, for some package managers, optionally removed after the
+  rollout. A proxy left on a host whose rollout failed is removed by the next rollout there.
+
 ## Rollouts
 
 1. **Baseline**: what to patch (security updates, everything, the packages behind chosen
@@ -71,17 +96,51 @@ Default waves for 300 hosts: 3 (at least one of each family), 10 %, then 50 at a
 parallel, 10 minutes soak after each wave. Two members of a cluster group are never in one wave,
 and a host is not taken while a peer is down, failed or drained.
 
+Waves are named Canary, Pilot, Main batch and Final batch in the UI.
+
+### Checks
+
+Pre-checks and post-checks each have a switch, **off by default**. Off, only the basic checks
+run: free space on `/`, `/var` and `/boot` and a consistent package database before; back on SSH,
+every service that ran before running again, no service newly failed and every port still
+listening after. On, these are added:
+
+- Pre: no open Zabbix problems at or above a severity, cluster peers healthy, nobody logged in,
+  repositories reachable through the chosen proxy (a metadata refresh), health URLs answer with
+  the expected status (with retries), and a health-check playbook.
+- Post: the health URLs answer again, no new Zabbix problems during the soak (no soak when
+  post-checks are off), services to ignore, and a health-check playbook.
+
+A health-check playbook is an Automation library template (Ansible or script), run against the
+host with a timeout. The pre-check one runs before the host is touched; failing, unreachable or
+overrunning skips the host. The post-check one runs after the built-in post-checks pass and before
+undrain. It receives `seyalrun_phase`, `seyalrun_rollout_id` and, after patching,
+`seyalrun_changes` (package name, arch, old and new version; only plain names and versions are
+passed). Its output is kept in the evidence. Baselines saved before 3.0.0-alpha.11 keep running
+every check they had.
+
+"If a check fails": halt and leave the host drained (`max_failures` 0), or skip the host and halt
+after N failed hosts.
+
+Targets are host groups (child groups included), tag selectors such as `env=prod,app=db`,
+single hosts, or findings. The plan preview shows hosts, packages, security updates, known
+exploited CVEs, waves, the hosts left out and why, and which proxy each host uses.
+
+A maintenance window covers host groups, and a server belongs to at most one window. Settings
+shows the windows as cards and as a month calendar with the servers each day can patch.
+
 Per host:
 
 | Step | Failure means |
 |---|---|
+| Package proxy (only when a proxy exists) | Host fails, nothing patched |
 | Mirrors | Host fails, nothing patched |
-| Pre-checks: disk, package database, sessions, health URLs, Zabbix problems, cluster peers | Host fails, nothing changed |
+| Pre-checks: disk, package database (+ the optional ones above) | Host fails, nothing changed |
 | Zabbix maintenance (data collection continues) | Skipped and recorded, or host fails when Zabbix is "required" |
 | Drain hook | Host fails |
 | Patch | Host fails, stays drained and in maintenance |
 | Facts, reboot if needed | Same |
-| Post-checks: new boot, services, ports, mounts, health URLs | Same |
+| Post-checks: new boot, services, ports, mounts (+ the optional ones above) | Same |
 | Rescan: every planned package is at the planned version or newer; findings closed | Same. A finding still open is reported, not failed: a feed can list a fix your mirror does not have yet |
 | Undrain hook, end maintenance | Host fails |
 
