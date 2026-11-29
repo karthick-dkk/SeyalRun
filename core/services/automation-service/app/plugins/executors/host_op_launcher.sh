@@ -26,6 +26,16 @@ if [ ! -d "$dir/started" ]; then
 @@WORKER@@
 SEYALRUN_WORKER_EOF
   mv -f "$dir/run.sh.$$" "$dir/run.sh"
+  # Vault logins the operation writes into the host's configuration come inside this
+  # script (stdin), never in argv where every local user could read them. The worker
+  # reads the file once and deletes it.
+  sr_secrets='@@SECRETS@@'
+  case "$sr_secrets" in
+    @@*|'') ;;
+    *) printf '%s' "$sr_secrets" | base64 -d > "$dir/secrets.$$" && chmod 600 "$dir/secrets.$$" &&
+         mv -f "$dir/secrets.$$" "$dir/secrets" || { rm -f "$dir/secrets.$$"; echo "cannot hand over the operation's login"; exit 73; } ;;
+  esac
+  sr_secrets=
   : > "$dir/args.$$"; for a in "$@"; do printf '%s\n' "$a" >> "$dir/args.$$"; done
   mv -f "$dir/args.$$" "$dir/args"
   [ -f "$dir/log" ] || : > "$dir/log"
