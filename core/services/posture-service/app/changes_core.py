@@ -403,6 +403,13 @@ async def approve_linked_rollout(session, cr: ChangeRequest) -> None:
     r = await session.get(PatchRollout, cr.linked_rollout_id)
     if r is None or r.status != "pending_approval":
         return
+    # Defence in depth: the approval only covers hosts the CR names.
+    uncovered = [h.get("hostname") or h.get("host_id") for h in (r.plan or {}).get("hosts") or []
+                 if h.get("host_id") not in set(cr.host_ids or [])]
+    if uncovered:
+        await add_event(session, cr, "rollout_not_approved", by="SeyalRun",
+                        detail=f"patch rollout {r.name} has hosts the CR does not name: {', '.join(map(str, uncovered[:10]))}")
+        return
     last = (await session.execute(select(ChangeDecision).where(
         ChangeDecision.change_id == cr.id, ChangeDecision.revision == cr.revision,
         ChangeDecision.decision == "approve").order_by(ChangeDecision.at.desc()).limit(1))).scalar_one_or_none()

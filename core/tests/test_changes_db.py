@@ -372,4 +372,46 @@ def test_types_objection_and_rollout_link(env, monkeypatch):
         async with engine.SessionLocal() as s:
             assert (await s.get(models.PatchRollout, rid2)).status == "cancelled"
         assert "already used" in (await link(w.link("arun", "Approve"))).lower()
+
+        # Audit CSV: text cells that a spreadsheet would run as a formula are neutralised.
+        pc3 = await api("POST", "", code=201, submit=True, **_cr(start, activity="patching", title="Patch once more"))
+        await api("POST", f"/{pc3['id']}/updates", code=409, message="x")
+        cx = await api("POST", "", code=201, **_cr(start, title="Formula test"))
+        await api("POST", f"/{cx['id']}/cancel", reason="  =HYPERLINK(1)")
+        rows = (await api("GET", f"/{cx['id']}/audit.csv")).text.splitlines()
+        assert any(",'  =HYPERLINK(1)," in r for r in rows), rows
+
+        # A rollout may only use a CR that names all its hosts, under the policy for them.
+        patching = _pkg("api.patching")
+        from types import SimpleNamespace
+        async with engine.SessionLocal() as s:
+            plan = {"hosts": [{"host_id": H[0], "hostname": "prod-db-02"}, {"host_id": H[1], "hostname": "prod-db-03"}]}
+            with pytest.raises(patching.HTTPException) as ex:
+                await patching._change_for_rollout(s, SimpleNamespace(change_id=pc3["id"]), plan)
+            assert ex.value.status_code == 409 and "does not cover prod-db-03" in ex.value.detail
+            plan = {"hosts": [{"host_id": H[0], "hostname": "prod-db-02"}]}
+            assert (await patching._change_for_rollout(s, SimpleNamespace(change_id=pc3["id"]), plan)).id == pc3["id"]
+            assert plan["change_id"] == pc3["id"]
+            (await s.get(models.ChangeRequest, pc3["id"])).policy_id = None
+            with pytest.raises(patching.HTTPException) as ex:
+                await patching._change_for_rollout(s, SimpleNamespace(change_id=pc3["id"]), {"hosts": plan["hosts"]})
+            assert ex.value.status_code == 409 and "Patching prod" in ex.value.detail
+            await s.rollback()
+
+        # While its rollout is open, the CR's hosts cannot change; and an approval never
+        # approves a rollout with hosts the CR does not name.
+        rid3 = str(uuid.uuid4())
+        async with engine.SessionLocal() as s:
+            s.add(models.PatchRollout(id=rid3, name="wider", plan={"hosts": [{"host_id": H[0], "hostname": "prod-db-02"},
+                                                                               {"host_id": H[1], "hostname": "prod-db-03"}],
+                                                                    "waves": [], "config": {}, "change_id": pc3["id"]},
+                                      plan_hash="z", status="pending_approval", created_by="priya", accountable_ids=[]))
+            (await s.get(models.ChangeRequest, pc3["id"])).linked_rollout_id = rid3
+            await s.commit()
+        await api("PUT", f"/{pc3['id']}", code=409, **_cr(start, activity="patching", title="Patch once more",
+                                                          host_ids=[H[0], H[1]]))
+        await link(w.link("arun", "Approve"), "POST")
+        async with engine.SessionLocal() as s:
+            assert (await s.get(models.PatchRollout, rid3)).status == "pending_approval"
+        assert "rollout_not_approved" in [e["event"] for e in (await api("GET", f"/{pc3['id']}"))["events"]]
     run_case(env, monkeypatch, body)

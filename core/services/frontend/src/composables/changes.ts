@@ -46,7 +46,7 @@ export const EVENT_LABEL: Record<string, string> = {
   approved: 'Approved', approved_after: 'Approved afterwards', rejected: 'Rejected', time_proposed: 'New time proposed',
   postponed: 'Postponed', links_resent: 'Links sent again', reminder_sent: 'Reminder sent', started: 'Started',
   update_sent: 'Update sent', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled',
-  rollout_linked: 'Rollout linked', rollout_approved: 'Rollout approved',
+  rollout_linked: 'Rollout linked', rollout_approved: 'Rollout approved', rollout_not_approved: 'Rollout not approved',
 }
 
 export type Spec = { user_ids: string[]; group_ids: string[] }

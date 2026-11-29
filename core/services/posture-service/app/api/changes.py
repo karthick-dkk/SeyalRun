@@ -13,6 +13,7 @@ import csv
 import hashlib
 import html as _html
 import io
+import re
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -468,6 +469,11 @@ async def edit_change(cid: int, body: ChangeIn, caller: Caller = Depends(get_cal
     if cr.status not in ("draft", "review", "approval", "scheduled"):
         raise _bad(f"a change that is {core.STATUS_NAMES.get(cr.status, cr.status).lower()} cannot be edited", 409)
     was_live = cr.status in core.LIVE
+    if cr.linked_rollout_id and (body.activity != cr.activity or set(body.host_ids) != set(cr.host_ids or [])):
+        r = await session.get(PatchRollout, cr.linked_rollout_id)
+        if r is not None and r.status not in ("completed", "cancelled", "rejected"):
+            raise _bad(f"this CR belongs to patch rollout {r.name}: its activity and hosts cannot change "
+                       "while the rollout is open", 409)
     policy = await _apply(session, cr, body, caller)
     if was_live:
         _check_submittable(cr, policy)
@@ -639,6 +645,16 @@ async def get_change(cid: int, caller: Caller = Depends(get_caller), session: As
     }
 
 
+_FORMULA = re.compile(r"^\s*[=+\-@]|^[\t\r]")
+
+
+def _cell(v: str | None) -> str:
+    """A spreadsheet runs a cell starting with = + - @ (also after leading
+    whitespace, tab or CR) as a formula: prefix those with an apostrophe."""
+    v = v or ""
+    return "'" + v if _FORMULA.match(v) else v
+
+
 @router.get("/{cid}/audit.csv")
 async def audit_csv(cid: int, caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
     cr = await _load(session, cid, caller)
@@ -648,9 +664,8 @@ async def audit_csv(cid: int, caller: Caller = Depends(get_caller), session: Asy
     w = csv.writer(buf)
     w.writerow(["cr", "time_utc", f"time_{apptime.abbr().lower()}", "event", "by", "detail", "prev_hash", "hash"])
     for e in events:
-        w.writerow([f"CR-{cr.id}", _iso(e.at), apptime.fmt(e.at, "%Y-%m-%d %H:%M:%S"), e.event, e.by,
-                    # A leading = + - @ would run as a formula in a spreadsheet.
-                    ("'" + e.detail) if e.detail[:1] in ("=", "+", "-", "@") else e.detail, e.prev_hash, e.hash])
+        w.writerow([f"CR-{cr.id}", _iso(e.at), apptime.fmt(e.at, "%Y-%m-%d %H:%M:%S"),
+                    _cell(e.event), _cell(e.by), _cell(e.detail), e.prev_hash, e.hash])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="CR-{cr.id}-audit.csv"'})
 

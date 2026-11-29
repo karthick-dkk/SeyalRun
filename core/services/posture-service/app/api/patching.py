@@ -826,6 +826,16 @@ async def _change_for_rollout(session: AsyncSession, payload: RolloutIn, plan: d
         other = await session.get(PatchRollout, cr.linked_rollout_id)
         if other is not None and other.status not in ("completed", "cancelled", "rejected"):
             raise _bad(f"CR #{cr.id} already belongs to rollout {other.name}", 409)
+    # The CR's approval stands for this rollout, so it must have been about these very
+    # hosts, under the policy that governs them (not a laxer one for other hosts).
+    outside = [h["hostname"] for h in plan["hosts"] if h["host_id"] not in set(cr.host_ids or [])]
+    if outside:
+        more = f" and {len(outside) - 5} more" if len(outside) > 5 else ""
+        raise _bad(f"CR #{cr.id} does not cover {', '.join(outside[:5])}{more}: add them to the CR or raise one for this plan", 409)
+    policy = await changes_core.match_policy(session, "patching", host_ids)
+    if policy is not None and cr.policy_id != policy.id:
+        raise _bad(f"CR #{cr.id} was not raised under CR policy {policy.name}, which governs these hosts: "
+                   "edit the CR so the policy applies, or raise one for this plan", 409)
     plan["change_id"] = cr.id
     return cr
 
