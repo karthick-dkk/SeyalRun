@@ -410,6 +410,8 @@ def test_types_objection_and_rollout_link(env, monkeypatch):
             await s.commit()
         await api("PUT", f"/{pc3['id']}", code=409, **_cr(start, activity="patching", title="Patch once more",
                                                           host_ids=[H[0], H[1]]))
+        await api("PUT", f"/{pc3['id']}", code=409, **_cr(start, activity="patching", title="Patch once more",
+                                                          change_type="standard"))
         await link(w.link("arun", "Approve"), "POST")
         async with engine.SessionLocal() as s:
             assert (await s.get(models.PatchRollout, rid3)).status == "pending_approval"

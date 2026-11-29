@@ -469,10 +469,11 @@ async def edit_change(cid: int, body: ChangeIn, caller: Caller = Depends(get_cal
     if cr.status not in ("draft", "review", "approval", "scheduled"):
         raise _bad(f"a change that is {core.STATUS_NAMES.get(cr.status, cr.status).lower()} cannot be edited", 409)
     was_live = cr.status in core.LIVE
-    if cr.linked_rollout_id and (body.activity != cr.activity or set(body.host_ids) != set(cr.host_ids or [])):
+    if cr.linked_rollout_id and (body.activity != cr.activity or body.change_type != cr.change_type
+                                 or set(body.host_ids) != set(cr.host_ids or [])):
         r = await session.get(PatchRollout, cr.linked_rollout_id)
         if r is not None and r.status not in ("completed", "cancelled", "rejected"):
-            raise _bad(f"this CR belongs to patch rollout {r.name}: its activity and hosts cannot change "
+            raise _bad(f"this CR belongs to patch rollout {r.name}: its activity, type and hosts cannot change "
                        "while the rollout is open", 409)
     policy = await _apply(session, cr, body, caller)
     if was_live:
