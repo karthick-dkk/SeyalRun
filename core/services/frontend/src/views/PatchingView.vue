@@ -7,278 +7,150 @@
           <p class="sub">Plan, approve and run package updates across your Linux hosts in waves.</p>
         </div>
         <div class="acts">
-          <button class="btn ib" type="button" aria-label="Refresh" title="Refresh" @click="loadTab(tab)">↺</button>
-          <button v-if="tab === 'rollouts' && auth.isAdmin && !unavailable" class="btn p" type="button" @click="openRollout()">New rollout</button>
-          <button v-if="tab === 'baselines' && auth.isAdmin && !unavailable" class="btn p" type="button" @click="openBaseline()">New baseline</button>
-          <button v-if="tab === 'windows' && auth.isAdmin && !unavailable" class="btn p" type="button" @click="openWindow()">New window</button>
-          <button v-if="tab === 'mirrors' && auth.isAdmin && !unavailable" class="btn p" type="button" @click="openMirror()">New mirror</button>
+          <button class="btn ib" type="button" aria-label="Refresh" title="Refresh" @click="reload">↺</button>
+          <button class="btn" type="button" :aria-pressed="view === 'packages'" @click="setView(view === 'packages' ? 'rollouts' : 'packages')">Package operations</button>
+          <router-link v-if="auth.isAdmin && !unavailable" class="btn p" to="/patching/new">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            New rollout
+          </router-link>
         </div>
       </div>
 
       <div v-if="unavailable" class="card"><div class="empty-state">
         <b>Posture service is not available</b>
         The posture service is not deployed or not reachable yet.
-        <div style="margin-top:12px"><button class="btn" type="button" @click="loadTab(tab)">Retry</button></div>
+        <div style="margin-top:12px"><button class="btn" type="button" @click="reload">Retry</button></div>
       </div></div>
 
       <div v-else class="stack">
-        <div class="tabs" role="tablist">
-          <button v-for="t in TABS" :key="t.k" role="tab" :aria-selected="tab === t.k" :class="['tab', { on: tab === t.k }]" @click="setTab(t.k)">{{ t.l }}</button>
-        </div>
+        <nav class="tabs" aria-label="Patching sections">
+          <a href="#" class="tab" :class="{ on: view === 'rollouts' }" :aria-current="view === 'rollouts' ? 'page' : undefined" @click.prevent="setView('rollouts')">Rollouts <span class="cnt">{{ rollouts.length }}</span></a>
+          <router-link class="tab" to="/posture/hosts">Hosts</router-link>
+          <router-link class="tab" :to="{ path: '/patching/settings', hash: '#baselines' }">Baselines <span v-if="counts.baselines != null" class="cnt">{{ counts.baselines }}</span></router-link>
+          <router-link class="tab" :to="{ path: '/patching/settings', hash: '#windows' }">Maintenance windows <span class="cnt">{{ windows.length }}</span></router-link>
+          <router-link class="tab" :to="{ path: '/patching/settings', hash: '#mirrors' }">Mirrors <span v-if="counts.mirrors != null" class="cnt">{{ counts.mirrors }}</span></router-link>
+          <router-link class="tab" :to="{ path: '/patching/settings', hash: '#proxies' }">Package proxy <span v-if="counts.proxies != null" class="cnt">{{ counts.proxies }}</span></router-link>
+          <a v-if="view === 'packages'" href="#" class="tab on" aria-current="page" @click.prevent>Package operations</a>
+        </nav>
         <div v-if="error" class="callout" style="--c:var(--bad)" role="alert">{{ error }}</div>
         <div v-if="notice" class="callout" style="--c:var(--ok)" role="status">{{ notice }}</div>
 
-        <!-- Rollouts -->
-        <section v-if="tab === 'rollouts'" class="card">
-          <div class="bar">
-            <label class="vh" for="r-status">Status</label>
-            <select id="r-status" v-model="rStatus" class="in" style="width:auto" @change="loadRollouts"><option value="">All statuses</option><option v-for="s in ROLLOUT_STATUSES" :key="s" :value="s">{{ label(s) }}</option></select>
-          </div>
-          <div class="tw"><table class="t">
-            <thead><tr><th>Name</th><th>Status</th><th class="r">Hosts</th><th>Wave</th><th>Counts</th><th>Waiting</th><th>Requested by</th><th>Approved by</th><th>Created</th></tr></thead>
-            <tbody>
-              <tr v-for="x in rollouts" :key="x.id" style="cursor:pointer" tabindex="0" @click="router.push(`/patching/${x.id}`)" @keydown.enter="router.push(`/patching/${x.id}`)">
-                <td><span class="nm">{{ x.name }}</span></td>
-                <td><span class="b" :class="rolloutKind(x.status)">{{ label(x.status) }}</span></td>
-                <td class="r num">{{ x.hosts }}</td>
-                <td class="num">{{ Math.min(x.current_wave + 1, x.waves) }} / {{ x.waves }}</td>
-                <td><span v-for="(n, k) in x.counts" :key="k" class="tag" style="margin-right:4px">{{ label(String(k)) }} {{ n }}</span><span v-if="!Object.keys(x.counts || {}).length" class="muted">—</span></td>
-                <td style="white-space:normal;max-width:280px"><span v-if="x.waiting">{{ x.waiting }}</span><span v-else-if="x.status_reason" class="muted">{{ x.status_reason }}</span><span v-else class="muted">—</span></td>
-                <td>{{ x.created_by_name || '—' }}</td>
-                <td>{{ x.approved_by_name || '—' }}<span v-if="x.approval && x.approval.startsWith('not required')" class="muted" :title="x.approval"> (no second admin)</span></td>
-                <td class="muted">{{ x.created_at ? ago(x.created_at) : '—' }}</td>
-              </tr>
-            </tbody>
-          </table></div>
-          <div v-if="loading" class="empty-state">Loading…</div>
-          <div v-else-if="!rollouts.length" class="empty-state"><b>No rollouts</b>{{ rStatus ? 'Nothing has this status.' : auth.isAdmin ? 'Create a rollout to patch hosts in waves.' : 'No rollouts have been created yet.' }}</div>
-        </section>
-
-        <!-- Baselines -->
-        <section v-else-if="tab === 'baselines'" class="card">
-          <div class="tw"><table class="t">
-            <thead><tr><th>Name</th><th>Scope</th><th>Reboot</th><th>Waves</th><th>Groups</th><th>Updated</th><th class="r"><span class="vh">Actions</span></th></tr></thead>
-            <tbody>
-              <tr v-for="b in baselines" :key="b.id">
-                <td><span class="nm">{{ b.name }}</span><span v-if="b.description" class="s2" style="white-space:normal;max-width:360px">{{ b.description }}</span></td>
-                <td><span class="tag">{{ b.config?.scope }}</span></td>
-                <td>{{ label(b.config?.reboot || '') }}</td>
-                <td class="muted">canary {{ b.config?.canary_size }}, then {{ b.config?.second_percent }}%, batches of {{ b.config?.batch_size }}</td>
-                <td><span v-for="g in b.group_ids" :key="g" class="tag" style="margin-right:4px">{{ groupName(g) }}</span><span v-if="!b.group_ids.length" class="muted">—</span></td>
-                <td class="muted">{{ b.updated_at ? ago(b.updated_at) : '—' }}</td>
-                <td class="r"><template v-if="auth.isAdmin"><button class="btn sm" type="button" @click="openBaseline(b)">Edit</button> <button class="btn sm d" type="button" @click="removeItem('patch-baselines', b.id, b.name, 'baseline', loadBaselines)">Delete</button></template></td>
-              </tr>
-            </tbody>
-          </table></div>
-          <div v-if="loading" class="empty-state">Loading…</div>
-          <div v-else-if="!baselines.length" class="empty-state"><b>No baselines</b>A baseline is a saved set of patching settings you can reuse for rollouts.</div>
-        </section>
-
-        <!-- Windows -->
-        <section v-else-if="tab === 'windows'" class="card">
-          <div class="tw"><table class="t">
-            <thead><tr><th>Name</th><th>Days</th><th>Start</th><th>Duration</th><th>State</th><th>Next opens</th><th class="r"><span class="vh">Actions</span></th></tr></thead>
-            <tbody>
-              <tr v-for="w in windows" :key="w.id">
-                <td><span class="nm">{{ w.name }}</span></td>
-                <td>{{ dayList(w.days) }}</td>
-                <td class="mono">{{ w.start }} <span class="muted">{{ w.timezone }}</span></td>
-                <td class="num">{{ w.duration_minutes }} min</td>
-                <td><span v-if="w.open_now" class="b ok">Open now</span><span v-else class="b off">Closed</span><span v-if="w.open_now && w.open_until" class="s2">until {{ when(w.open_until) }}</span></td>
-                <td class="muted">{{ when(w.next_open) }}</td>
-                <td class="r"><template v-if="auth.isAdmin"><button class="btn sm" type="button" @click="openWindow(w)">Edit</button> <button class="btn sm d" type="button" @click="removeItem('patch-windows', w.id, w.name, 'window', loadWindows)">Delete</button></template></td>
-              </tr>
-            </tbody>
-          </table></div>
-          <div v-if="loading" class="empty-state">Loading…</div>
-          <div v-else-if="!windows.length" class="empty-state"><b>No maintenance windows</b>A window says when a rollout may touch hosts.</div>
-        </section>
-
-        <!-- Mirrors -->
-        <section v-else-if="tab === 'mirrors'" class="card">
-          <div class="tw"><table class="t">
-            <thead><tr><th>Slug</th><th>Family</th><th>URL</th><th>Suite</th><th>Groups</th><th>State</th><th class="r"><span class="vh">Actions</span></th></tr></thead>
-            <tbody>
-              <tr v-for="m in mirrors" :key="m.id">
-                <td><span class="nm">{{ m.slug }}</span></td>
-                <td><span class="tag">{{ m.family }}</span></td>
-                <td class="mono">{{ m.base_url }}</td>
-                <td class="mono">{{ m.suite || '—' }}<span v-if="m.components" class="muted"> {{ m.components }}</span></td>
-                <td><span v-for="g in m.group_ids" :key="g" class="tag" style="margin-right:4px">{{ groupName(g) }}</span><span v-if="!m.group_ids.length" class="muted">—</span></td>
-                <td><span v-if="m.enabled" class="b ok">Enabled</span><span v-else class="b off">Disabled</span></td>
-                <td class="r"><template v-if="auth.isAdmin"><button class="btn sm" type="button" @click="openMirror(m)">Edit</button> <button class="btn sm d" type="button" @click="removeItem('patch-repos', m.id, m.slug, 'mirror', loadMirrors)">Delete</button></template></td>
-              </tr>
-            </tbody>
-          </table></div>
-          <div v-if="loading" class="empty-state">Loading…</div>
-          <div v-else-if="!mirrors.length" class="empty-state"><b>No mirrors</b>Without a mirror, hosts patch from their own configured repositories.</div>
-        </section>
-
-        <!-- Package operations -->
-        <section v-else class="card">
+        <!-- Package operations (outside a rollout) -->
+        <section v-if="view === 'packages'" class="card" aria-label="Package operations">
+          <div class="card-header">Package operations <span class="muted" style="font-weight:400">Installs, removals and reboots run on single hosts</span></div>
           <PackageOpsTable :ops="pkgOps" :host-names="hostNames" />
           <div v-if="loading" class="empty-state">Loading…</div>
+          <div v-else-if="!pkgOps.length" class="empty-state"><b>No package operations</b>Operations started from a host's page show here.</div>
         </section>
-      </div>
-    </div>
 
-    <!-- New rollout -->
-    <div v-if="ro" class="modal-overlay" @click.self="ro = null">
-      <div class="modal" role="dialog" aria-label="New rollout" style="width:min(760px,96vw)">
-        <div class="modal-header"><span>New rollout</span><button class="btn sm ib g" type="button" aria-label="Close" @click="ro = null">×</button></div>
-        <div class="modal-body stack" style="gap:14px;max-height:72vh;overflow:auto">
-          <template v-if="!roResult">
-            <div><label for="ro-name" class="lbl">Name</label><input id="ro-name" v-model="ro.name" class="in" maxlength="200" style="width:100%" /></div>
-            <div><label for="ro-base" class="lbl">Baseline <span class="muted">(optional)</span></label>
-              <select id="ro-base" v-model="ro.baseline_id" class="in" style="width:100%"><option value="">None (built-in defaults)</option><option v-for="b in baselines" :key="b.id" :value="b.id">{{ b.name }}</option></select></div>
-            <div v-if="ro.finding_ids.length" class="callout" role="status">Only the package behind the chosen finding is updated, on the host it was found on.</div>
-            <div v-if="!ro.finding_ids.length">
-              <span class="lbl">Hosts</span>
-              <input v-model="ro.hostFilter" class="in" placeholder="Filter hosts" aria-label="Filter hosts" style="width:100%;margin-bottom:6px" />
-              <div class="card pick"><label v-for="h in pickHosts" :key="h.host_id" class="row" style="gap:8px;font-size:13px"><input v-model="ro.host_ids" type="checkbox" class="chk" :value="h.host_id" /> {{ h.hostname }}</label><div v-if="!pickHosts.length" class="muted">No hosts.</div></div>
-              <div class="hint">{{ ro.host_ids.length }} selected</div>
+        <template v-else>
+          <!-- Needs attention -->
+          <section class="tiles" aria-label="Needs attention">
+            <button type="button" class="card tile" @click="setFilter('needs')">
+              <span class="tl">Waiting for approval</span>
+              <span class="tv" style="color:var(--pend)">{{ pendingList.length }}</span>
+              <span class="ts">{{ pendingList.length ? `Oldest requested ${ago(oldestPending)}` : 'Nothing to approve' }}</span>
+            </button>
+            <component :is="runningList.length === 1 ? RouterLink : 'button'" v-bind="runningList.length === 1 ? { to: `/patching/${runningList[0].id}` } : { type: 'button' }" class="card tile" @click="runningList.length !== 1 && setFilter('active')">
+              <span class="tl">Running now</span>
+              <span class="tv" style="color:var(--info)">{{ runningList.length }}</span>
+              <span class="ts">{{ runningList.length ? runningSub : 'No rollout is running' }}</span>
+            </component>
+            <component :is="haltedList.length === 1 ? RouterLink : 'button'" v-bind="haltedList.length === 1 ? { to: `/patching/${haltedList[0].id}` } : { type: 'button' }" class="card tile" :class="{ hot: haltedList.length }" @click="haltedList.length !== 1 && setFilter('needs')">
+              <span class="tl">Halted</span>
+              <span class="tv" :style="{ color: haltedList.length ? 'var(--bad)' : undefined }">{{ haltedList.length }}</span>
+              <span class="ts">{{ haltedList.length ? haltedSub : 'Nothing halted' }}</span>
+            </component>
+            <router-link class="card tile" :to="{ path: '/patching/settings', hash: '#windows' }">
+              <span class="tl">Next maintenance window</span>
+              <template v-if="nextWindow">
+                <span class="tv sm">{{ nextWindow.open_now ? 'Open now' : windowTime(nextWindow.next_open, nextWindow.timezone) }}</span>
+                <span class="ts">{{ nextWindow.name }} · {{ nextWindow.open_now ? (nextWindow.open_until || nextWindow.closes_at ? `closes ${inText(nextWindow.open_until || nextWindow.closes_at)}` : 'open') : `opens ${inText(nextWindow.next_open)}` }}</span>
+              </template>
+              <template v-else>
+                <span class="tv sm">—</span>
+                <span class="ts">{{ windows.length ? 'No window opens soon' : 'No maintenance windows yet' }}</span>
+              </template>
+            </router-link>
+          </section>
+
+          <!-- Halted alerts -->
+          <div v-for="a in haltAlerts" :key="a.rollout.id + (a.host?.host_id || '')" class="card halt" role="alert">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
+            <div class="halt-text">
+              <router-link class="nm-l" :to="`/patching/${a.rollout.id}`">{{ a.rollout.name }} · halted at wave {{ Math.min(a.rollout.current_wave + 1, waveCount(a.rollout)) }}</router-link>
+              <span class="muted">
+                <template v-if="a.host"><b class="mono" style="color:var(--text)">{{ a.host.hostname }}</b>: {{ a.host.error || 'failed' }}.<template v-if="a.host.drained || a.host.in_maintenance"> The host is still {{ [a.host.drained && 'drained', a.host.in_maintenance && 'in Zabbix maintenance'].filter(Boolean).join(' and ') }}.</template></template>
+                <template v-else>{{ a.rollout.status_reason || 'The rollout stopped. Open it to see why.' }}</template>
+              </span>
             </div>
-            <div v-if="!ro.finding_ids.length">
-              <span class="lbl">Host groups <span class="muted">(adds every host in the group)</span></span>
-              <div class="card pick"><label v-for="g in groups" :key="g.id" class="row" style="gap:8px;font-size:13px"><input v-model="ro.group_ids" type="checkbox" class="chk" :value="g.id" /> {{ g.name }}</label><div v-if="!groups.length" class="muted">No groups.</div></div>
+            <div class="acts">
+              <router-link v-if="a.host" class="btn sm" :to="`/posture/hosts/${a.host.host_id}`">Open host</router-link>
+              <router-link v-else class="btn sm" :to="`/patching/${a.rollout.id}`">Open rollout</router-link>
+              <template v-if="auth.isAdmin && a.host">
+                <button v-if="canRetry(a)" class="btn sm" type="button" :disabled="busy" @click="askHost(a, 'retry', 'Retry host')">Retry host</button>
+                <button v-if="canRelease(a)" class="btn sm" type="button" :disabled="busy" @click="askHost(a, 'release', 'Release host')">Release host</button>
+              </template>
             </div>
-            <div>
-              <label for="ro-win" class="lbl">Maintenance window</label>
-              <select id="ro-win" v-model="ro.window_id" class="in" style="width:100%" :disabled="ro.ignore_window"><option value="">Select a window…</option><option v-for="w in windows" :key="w.id" :value="w.id">{{ w.name }} ({{ dayList(w.days) }} {{ w.start }} {{ w.timezone }})</option></select>
-              <label class="row" style="gap:8px;margin-top:8px;font-size:13.5px"><input v-model="ro.ignore_window" type="checkbox" class="chk" /> Run as soon as approved (no maintenance window)</label>
-            </div>
-            <fieldset class="fs">
-              <legend>Override baseline settings (optional)</legend>
-              <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
-                <div v-if="!ro.finding_ids.length"><label for="ro-scope" class="lbl">Scope</label><select id="ro-scope" v-model="ro.scope" class="in" style="width:100%"><option value="">From baseline</option><option v-for="s in SCOPES.filter((x) => x !== 'findings')" :key="s" :value="s">{{ label(s) }}</option></select></div>
-                <div><label for="ro-reboot" class="lbl">Reboot</label><select id="ro-reboot" v-model="ro.reboot" class="in" style="width:100%"><option value="">From baseline</option><option v-for="s in REBOOTS" :key="s" :value="s">{{ label(s) }}</option></select></div>
+          </div>
+
+          <!-- Rollouts -->
+          <section class="card" aria-label="Rollouts">
+            <div class="bar">
+              <label class="vh" for="r-q">Search rollouts</label>
+              <input id="r-q" v-model="q" type="search" class="in" placeholder="Search rollouts, targets or people" style="flex:1 1 260px;min-width:0" />
+              <div class="pills" role="group" aria-label="Status filter">
+                <button v-for="p in FILTERS" :key="p.k" type="button" class="pill" :aria-pressed="filter === p.k" @click="setFilter(p.k)">{{ p.l }} <span class="cnt">{{ filterCount(p.k) }}</span></button>
               </div>
-              <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px">
-                <div><label for="ro-inc" class="lbl">Include (one pattern per line)</label><textarea id="ro-inc" v-model="ro.include" class="in mono" rows="3" style="height:auto;padding:8px 10px;width:100%"></textarea></div>
-                <div><label for="ro-exc" class="lbl">Exclude (one pattern per line)</label><textarea id="ro-exc" v-model="ro.exclude" class="in mono" rows="3" style="height:auto;padding:8px 10px;width:100%"></textarea></div>
-              </div>
-              <div class="hint">Include and exclude replace the baseline's lists when filled in. The scope "Named packages" needs at least one include pattern.</div>
-            </fieldset>
-            <div v-if="roError" class="callout" style="--c:var(--bad)" role="alert">{{ roError }}</div>
-          </template>
-          <template v-else>
-            <div class="callout" style="--c:var(--ok)" role="status">Rollout "{{ roResult.name }}" created with {{ roResult.hosts }} hosts and {{ roResult.packages }} package updates. Status: {{ label(roResult.status) }}.</div>
-            <div v-if="roResult.skipped?.length" class="callout" style="--c:var(--warn)" role="status">
-              <div><b>{{ roResult.skipped.length }} host{{ roResult.skipped.length === 1 ? ' was' : 's were' }} left out</b>
-                <ul style="margin:6px 0 0;padding-left:18px"><li v-for="(s, i) in roResult.skipped" :key="i">{{ s }}</li></ul></div>
             </div>
-          </template>
-        </div>
-        <div class="modal-footer">
-          <template v-if="!roResult"><button class="btn" type="button" @click="ro = null">Cancel</button><button class="btn p" type="button" :disabled="!roValid || roBusy" @click="submitRollout">{{ roBusy ? 'Creating…' : 'Create rollout' }}</button></template>
-          <template v-else><button class="btn" type="button" @click="ro = null">Close</button><button class="btn p" type="button" @click="router.push(`/patching/${roResult.id}`)">Open rollout</button></template>
-        </div>
+            <div class="tw"><table class="t" style="min-width:980px">
+              <thead><tr><th>Rollout</th><th>Status</th><th style="width:240px">Progress</th><th class="r">Hosts</th><th>Window</th><th>Requested · approved</th><th>Updated</th></tr></thead>
+              <tbody>
+                <tr v-for="x in shown" :key="x.id" class="clk" @click="open(x.id, $event)">
+                  <td style="white-space:normal;min-width:200px">
+                    <router-link class="nm" :to="`/patching/${x.id}`">{{ x.name }}</router-link>
+                    <span class="s2">{{ subline(x) }}</span>
+                  </td>
+                  <td style="white-space:normal">
+                    <span class="b" :class="kindOf(x)">{{ statusText(x) }}</span>
+                    <span v-if="why(x)" class="s2" style="max-width:240px;margin-top:4px">{{ why(x) }}</span>
+                  </td>
+                  <td>
+                    <div class="pbar" role="img" :aria-label="progressText(x)">
+                      <span :style="{ width: pct(progressOf(x).done, progressOf(x).total) + '%', background: 'var(--ok)' }"></span>
+                      <span :style="{ width: pct(progressOf(x).running, progressOf(x).total) + '%', background: 'var(--info)' }"></span>
+                      <span :style="{ width: pct(progressOf(x).failed, progressOf(x).total) + '%', background: 'var(--bad)' }"></span>
+                    </div>
+                    <span class="s2" style="margin-top:6px">{{ progressText(x) }}</span>
+                  </td>
+                  <td class="r num">{{ x.hosts }}</td>
+                  <td>{{ windowCol(x) }}</td>
+                  <td>{{ x.created_by_name || '—' }} · <span :class="{ muted: !x.approved_by_name }">{{ approvedCol(x) }}</span></td>
+                  <td class="muted" :title="when(updatedAt(x))">{{ updatedAt(x) ? ago(updatedAt(x)!) : '—' }}</td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div v-if="loading && !rollouts.length" class="empty-state">Loading…</div>
+            <div v-else-if="!shown.length" class="empty-state">
+              <b>No rollouts</b>
+              {{ rollouts.length ? 'Nothing matches the search or filter.' : auth.isAdmin ? 'Create a rollout to patch hosts in waves.' : 'No rollouts have been created yet.' }}
+            </div>
+          </section>
+        </template>
       </div>
     </div>
 
-    <!-- Baseline editor -->
-    <div v-if="bl" class="modal-overlay" @click.self="bl = null">
-      <div class="modal" role="dialog" :aria-label="bl.id ? 'Edit baseline' : 'New baseline'" style="width:min(820px,96vw)">
-        <div class="modal-header"><span>{{ bl.id ? 'Edit baseline' : 'New baseline' }}</span><button class="btn sm ib g" type="button" aria-label="Close" @click="bl = null">×</button></div>
-        <div class="modal-body stack" style="gap:16px;max-height:72vh;overflow:auto">
-          <div><label for="bl-name" class="lbl">Name</label><input id="bl-name" v-model="bl.name" class="in" maxlength="200" style="width:100%" /></div>
-          <div><label for="bl-desc" class="lbl">Description</label><textarea id="bl-desc" v-model="bl.description" class="in" rows="2" maxlength="2000" style="height:auto;padding:8px 10px;width:100%"></textarea></div>
-          <div><span class="lbl">Default host groups <span class="muted">(used when a rollout names no hosts)</span></span>
-            <div class="card pick"><label v-for="g in groups" :key="g.id" class="row" style="gap:8px;font-size:13px"><input v-model="bl.group_ids" type="checkbox" class="chk" :value="g.id" /> {{ g.name }}</label><div v-if="!groups.length" class="muted">No groups.</div></div></div>
-
-          <fieldset class="fs"><legend>What to patch</legend>
-            <div style="max-width:320px"><label for="bc-scope" class="lbl">Scope</label>
-              <select id="bc-scope" v-model="bl.cfg.scope" class="in" style="width:100%"><option v-for="s in SCOPES" :key="s" :value="s">{{ SCOPE_TEXT[s] }}</option></select></div>
-            <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px">
-              <div><label for="bc-inc" class="lbl">Include (one pattern per line)</label><textarea id="bc-inc" v-model="bl.text.include" class="in mono" rows="3" style="height:auto;padding:8px 10px;width:100%"></textarea></div>
-              <div><label for="bc-exc" class="lbl">Exclude (one pattern per line)</label><textarea id="bc-exc" v-model="bl.text.exclude" class="in mono" rows="3" style="height:auto;padding:8px 10px;width:100%"></textarea></div>
-            </div>
-            <div class="hint">Patterns may use * and ?. "Named packages" needs at least one include pattern. "Findings" only works for rollouts started from findings.</div>
-          </fieldset>
-
-          <fieldset class="fs"><legend>Waves</legend>
-            <div class="nums"><div v-for="k in WAVE_KEYS" :key="k"><label :for="'bc-' + k" class="lbl">{{ NUM[k].l }}</label><input :id="'bc-' + k" v-model.number="bl.cfg[k]" type="number" class="in" style="width:100%" :min="RANGES[k][0]" :max="RANGES[k][1]" /><div class="hint">{{ RANGES[k][0] }} to {{ RANGES[k][1] }}. {{ NUM[k].h }}</div></div></div>
-            <div style="margin-top:12px"><span class="lbl">Cluster groups <span class="muted">(two hosts of one cluster never share a wave)</span></span>
-              <div class="card pick"><label v-for="g in groups" :key="g.id" class="row" style="gap:8px;font-size:13px"><input v-model="bl.cfg.cluster_group_ids" type="checkbox" class="chk" :value="g.id" /> {{ g.name }}</label><div v-if="!groups.length" class="muted">No groups.</div></div></div>
-          </fieldset>
-
-          <fieldset class="fs"><legend>Checks</legend>
-            <div class="nums"><div v-for="k in CHECK_KEYS" :key="k"><label :for="'bc-' + k" class="lbl">{{ NUM[k].l }}</label><input :id="'bc-' + k" v-model.number="bl.cfg[k]" type="number" class="in" style="width:100%" :min="RANGES[k][0]" :max="RANGES[k][1]" /><div class="hint">{{ RANGES[k][0] }} to {{ RANGES[k][1] }}. {{ NUM[k].h }}</div></div></div>
-            <label class="row" style="gap:8px;margin-top:12px;font-size:13.5px"><input v-model="bl.cfg.block_on_sessions" type="checkbox" class="chk" /> Stop if someone has an open session on the host</label>
-            <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px">
-              <div><label for="bc-health" class="lbl">Health check URLs (one per line)</label><textarea id="bc-health" v-model="bl.text.health_urls" class="in mono" rows="3" style="height:auto;padding:8px 10px;width:100%" placeholder="https://host.example/health"></textarea></div>
-              <div><label for="bc-ign" class="lbl">Services to ignore (one per line)</label><textarea id="bc-ign" v-model="bl.text.ignore_services" class="in mono" rows="3" style="height:auto;padding:8px 10px;width:100%"></textarea></div>
-            </div>
-          </fieldset>
-
-          <fieldset class="fs"><legend>Reboot</legend>
-            <div class="nums">
-              <div><label for="bc-ver" class="lbl">Versions</label><select id="bc-ver" v-model="bl.cfg.versions" class="in" style="width:100%"><option value="exact">Exactly the approved versions</option><option value="at_least">The approved versions or newer</option></select></div>
-              <div><label for="bc-reboot" class="lbl">Reboot policy</label><select id="bc-reboot" v-model="bl.cfg.reboot" class="in" style="width:100%"><option v-for="s in REBOOTS" :key="s" :value="s">{{ REBOOT_TEXT[s] }}</option></select></div>
-              <div><label for="bc-rbw" class="lbl">{{ NUM.reboot_wait_seconds.l }}</label><input id="bc-rbw" v-model.number="bl.cfg.reboot_wait_seconds" type="number" class="in" style="width:100%" :min="RANGES.reboot_wait_seconds[0]" :max="RANGES.reboot_wait_seconds[1]" /><div class="hint">{{ RANGES.reboot_wait_seconds[0] }} to {{ RANGES.reboot_wait_seconds[1] }}. {{ NUM.reboot_wait_seconds.h }}</div></div>
-            </div>
-          </fieldset>
-
-          <fieldset class="fs"><legend>Zabbix</legend>
-            <div class="nums">
-              <div><label for="bc-zbx" class="lbl">Zabbix maintenance</label><select id="bc-zbx" v-model="bl.cfg.zabbix" class="in" style="width:100%"><option v-for="s in ZABBIX" :key="s" :value="s">{{ ZABBIX_TEXT[s] }}</option></select></div>
-              <div><label for="bc-zsev" class="lbl">{{ NUM.zabbix_min_severity.l }}</label><input id="bc-zsev" v-model.number="bl.cfg.zabbix_min_severity" type="number" class="in" style="width:100%" min="0" max="5" /><div class="hint">0 to 5. {{ NUM.zabbix_min_severity.h }}</div></div>
-            </div>
-          </fieldset>
-
-          <fieldset class="fs"><legend>Drain and failure</legend>
-            <div class="nums">
-              <div><label for="bc-drain" class="lbl">Drain template</label><select id="bc-drain" v-model="bl.cfg.drain_template_id" class="in" style="width:100%"><option :value="null">None</option><option v-for="t in tplOptions" :key="t.id" :value="t.id">{{ t.name }}</option></select></div>
-              <div><label for="bc-undrain" class="lbl">Undrain template</label><select id="bc-undrain" v-model="bl.cfg.undrain_template_id" class="in" style="width:100%"><option :value="null">None</option><option v-for="t in tplOptions" :key="t.id" :value="t.id">{{ t.name }}</option></select></div>
-            </div>
-            <div class="hint">Set both or neither. Templates must be enabled, must not need their own approval, and must be bash or ansible.</div>
-            <label class="row" style="gap:8px;margin-top:12px;font-size:13.5px"><input v-model="bl.cfg.rollback_on_failure" type="checkbox" class="chk" /> Roll back a host's packages when it fails</label>
-          </fieldset>
-          <div v-if="blError" class="callout" style="--c:var(--bad)" role="alert">{{ blError }}</div>
-        </div>
-        <div class="modal-footer"><button class="btn" type="button" @click="bl = null">Cancel</button><button class="btn p" type="button" :disabled="!bl.name.trim() || blBusy" @click="submitBaseline">{{ blBusy ? 'Saving…' : 'Save' }}</button></div>
-      </div>
-    </div>
-
-    <!-- Window editor -->
-    <div v-if="wn" class="modal-overlay" @click.self="wn = null">
-      <div class="modal" role="dialog" :aria-label="wn.id ? 'Edit window' : 'New window'" style="width:min(520px,96vw)">
-        <div class="modal-header"><span>{{ wn.id ? 'Edit window' : 'New window' }}</span><button class="btn sm ib g" type="button" aria-label="Close" @click="wn = null">×</button></div>
+    <!-- Reason dialog for a host action -->
+    <div v-if="dlg" class="modal-overlay" @click.self="dlg = null">
+      <div class="modal" role="dialog" aria-modal="true" :aria-label="dlg.label" style="width:min(480px,96vw)">
+        <div class="modal-header"><span>{{ dlg.label }}<span class="muted" style="font-weight:400;margin-left:8px">{{ dlg.hostname }}</span></span><button class="btn sm ib g" type="button" aria-label="Close" @click="dlg = null">×</button></div>
         <div class="modal-body stack" style="gap:12px">
-          <div><label for="wn-name" class="lbl">Name</label><input id="wn-name" v-model="wn.name" class="in" maxlength="200" style="width:100%" /></div>
-          <div><label for="wn-tz" class="lbl">Timezone</label><input id="wn-tz" v-model="wn.timezone" class="in" maxlength="64" style="width:100%" placeholder="UTC or Europe/Berlin" /></div>
-          <div><span class="lbl">Days</span><div class="row" style="flex-wrap:wrap;gap:6px 14px"><label v-for="(d, i) in DAYS" :key="d" class="row" style="gap:6px;font-size:13.5px"><input v-model="wn.days" type="checkbox" class="chk" :value="i" /> {{ d }}</label></div></div>
-          <div class="row" style="gap:12px;align-items:flex-end">
-            <div><label for="wn-start" class="lbl">Start (HH:MM)</label><input id="wn-start" v-model="wn.start" class="in" type="time" /></div>
-            <div><label for="wn-dur" class="lbl">Duration (minutes)</label><input id="wn-dur" v-model.number="wn.duration_minutes" class="in" type="number" min="15" max="1440" /><div class="hint">15 to 1440</div></div>
-          </div>
-          <div v-if="wnError" class="callout" style="--c:var(--bad)" role="alert">{{ wnError }}</div>
+          <p class="muted" style="margin:0">{{ dlg.action === 'retry' ? 'Run this host again from its pre-checks.' : 'Undrain the host and end its Zabbix maintenance. The rollout keeps the failure in its evidence.' }}</p>
+          <label for="pv-reason" class="lbl">Reason (at least 3 characters)</label>
+          <textarea id="pv-reason" v-model="reason" class="in" rows="3" maxlength="1000" style="height:auto;padding:8px 10px"></textarea>
+          <div v-if="dlgError" class="callout" style="--c:var(--bad)" role="alert">{{ dlgError }}</div>
         </div>
-        <div class="modal-footer"><button class="btn" type="button" @click="wn = null">Cancel</button><button class="btn p" type="button" :disabled="!wn.name.trim() || !wn.days.length || !wn.start || wnBusy" @click="submitWindow">{{ wnBusy ? 'Saving…' : 'Save' }}</button></div>
-      </div>
-    </div>
-
-    <!-- Mirror editor -->
-    <div v-if="mr" class="modal-overlay" @click.self="mr = null">
-      <div class="modal" role="dialog" :aria-label="mr.id ? 'Edit mirror' : 'New mirror'" style="width:min(640px,96vw)">
-        <div class="modal-header"><span>{{ mr.id ? 'Edit mirror' : 'New mirror' }}</span><button class="btn sm ib g" type="button" aria-label="Close" @click="mr = null">×</button></div>
-        <div class="modal-body stack" style="gap:12px;max-height:72vh;overflow:auto">
-          <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap">
-            <div style="flex:1 1 200px"><label for="mr-slug" class="lbl">Slug</label><input id="mr-slug" v-model="mr.slug" class="in" maxlength="40" style="width:100%" placeholder="internal-main" /><div class="hint">Lower-case letters, digits and hyphens.</div></div>
-            <div><label for="mr-fam" class="lbl">Family</label><select id="mr-fam" v-model="mr.family" class="in"><option value="deb">deb (Debian, Ubuntu)</option><option value="rpm">rpm (RHEL family)</option><option value="zypp">zypp (SUSE)</option></select></div>
-          </div>
-          <div><label for="mr-url" class="lbl">Base URL</label><input id="mr-url" v-model="mr.base_url" class="in mono" maxlength="500" style="width:100%" placeholder="https://mirror.example/debian" /><div class="hint">Plain http(s) URL without credentials.</div></div>
-          <div v-if="mr.family === 'deb'" class="row" style="gap:12px;flex-wrap:wrap">
-            <div style="flex:1 1 200px"><label for="mr-suite" class="lbl">Suite</label><input id="mr-suite" v-model="mr.suite" class="in mono" maxlength="80" style="width:100%" placeholder="bookworm" /></div>
-            <div style="flex:1 1 200px"><label for="mr-comp" class="lbl">Components</label><input id="mr-comp" v-model="mr.components" class="in mono" maxlength="200" style="width:100%" placeholder="main contrib" /></div>
-          </div>
-          <div><label for="mr-key" class="lbl">GPG public key (ASCII-armoured)</label><textarea id="mr-key" v-model="mr.gpg_key" class="in mono" rows="6" maxlength="32768" style="height:auto;padding:8px 10px;width:100%" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea><div class="hint">Required. Unsigned mirrors are not supported.</div></div>
-          <div><span class="lbl">Host groups that use this mirror</span>
-            <div class="card pick"><label v-for="g in groups" :key="g.id" class="row" style="gap:8px;font-size:13px"><input v-model="mr.group_ids" type="checkbox" class="chk" :value="g.id" /> {{ g.name }}</label><div v-if="!groups.length" class="muted">No groups.</div></div></div>
-          <label class="row" style="gap:8px;font-size:13.5px"><input v-model="mr.enabled" type="checkbox" class="chk" /> Enabled</label>
-          <div v-if="mrError" class="callout" style="--c:var(--bad)" role="alert">{{ mrError }}</div>
-        </div>
-        <div class="modal-footer"><button class="btn" type="button" @click="mr = null">Cancel</button><button class="btn p" type="button" :disabled="!mr.slug.trim() || !mr.base_url.trim() || !mr.gpg_key.trim() || mrBusy" @click="submitMirror">{{ mrBusy ? 'Saving…' : 'Save' }}</button></div>
+        <div class="modal-footer"><button class="btn" type="button" @click="dlg = null">Cancel</button><button class="btn p" type="button" :disabled="reason.trim().length < 3 || busy" @click="submitHost">{{ busy ? 'Working…' : dlg.label }}</button></div>
       </div>
     </div>
   </AppShell>
@@ -286,233 +158,208 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import PackageOpsTable from '@/components/patching/PackageOpsTable.vue'
 import api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
-import { useConfirm } from '@/composables/useConfirm'
-import { ago, dayList, DAYS, detailOf, isDown, label, rolloutKind, when } from '@/composables/patchingUtil'
+import { ago, detailOf, isDown, rolloutKind, when } from '@/composables/patchingUtil'
+import { inText, pct, progressOf, progressText, SCOPE_SHORT, statusText, windowTime } from '@/composables/rolloutUtil'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const { confirm } = useConfirm()
 
-type Tab = 'rollouts' | 'baselines' | 'windows' | 'mirrors' | 'packages'
-const TABS: { k: Tab; l: string }[] = [
-  { k: 'rollouts', l: 'Rollouts' }, { k: 'baselines', l: 'Baselines' }, { k: 'windows', l: 'Windows' },
-  { k: 'mirrors', l: 'Mirrors' }, { k: 'packages', l: 'Package operations' },
-]
-const isTab = (v: string): v is Tab => TABS.some((t) => t.k === v)
-const initTab = String(route.query.tab || 'rollouts')
-const tab = ref<Tab>(isTab(initTab) ? initTab : 'rollouts')
-function setTab(t: Tab) {
-  tab.value = t
-  const q = { ...route.query }
-  if (t === 'rollouts') delete q.tab; else q.tab = t
-  router.replace({ query: q })
-}
-watch(() => route.query.tab, (t) => { const v = String(t || 'rollouts'); if (isTab(v) && v !== tab.value) tab.value = v })
-watch(tab, (t) => loadTab(t))
+// Old links: ?tab=baselines|windows|mirrors moved to the settings page; ?finding= opens the wizard.
+const MOVED: Record<string, string> = { baselines: '#baselines', windows: '#windows', mirrors: '#mirrors', proxies: '#proxies' }
 
-// Values mirror rollout_core.py (SCOPES, REBOOT_POLICIES, ZABBIX_MODES, _INT_RANGES).
-const SCOPES = ['security', 'all', 'findings', 'packages']
-const SCOPE_TEXT: Record<string, string> = { security: 'Security updates only', all: 'All updates', findings: 'Packages named by findings', packages: 'Named packages only' }
-const REBOOTS = ['never', 'if_required', 'always']
-const REBOOT_TEXT: Record<string, string> = { never: 'Never reboot', if_required: 'Reboot if required', always: 'Always reboot' }
-const ZABBIX = ['off', 'optional', 'required']
-const ZABBIX_TEXT: Record<string, string> = { off: 'Off', optional: 'Optional (continue if Zabbix is unreachable)', required: 'Required (stop if Zabbix fails)' }
-const RANGES: Record<string, [number, number]> = {
-  canary_size: [1, 100], second_percent: [1, 100], batch_size: [1, 500], concurrency: [1, 100], max_failures: [0, 1000],
-  soak_minutes: [0, 1440], reboot_wait_seconds: [60, 3000], min_free_mb_root: [0, 1_000_000], min_free_mb_boot: [0, 1_000_000], zabbix_min_severity: [0, 5],
+type View = 'rollouts' | 'packages'
+const view = ref<View>(route.query.tab === 'packages' ? 'packages' : 'rollouts')
+function setView(v: View) {
+  view.value = v
+  const qy = { ...route.query }
+  if (v === 'rollouts') delete qy.tab; else qy.tab = v
+  router.replace({ query: qy })
 }
-const NUM: Record<string, { l: string; h: string }> = {
-  canary_size: { l: 'Canary hosts', h: 'Hosts in the first wave.' },
-  second_percent: { l: 'Second wave (%)', h: 'Share of hosts in the second wave.' },
-  batch_size: { l: 'Batch size', h: 'Hosts per wave after that.' },
-  concurrency: { l: 'Hosts at once', h: 'Hosts patched in parallel in a wave.' },
-  max_failures: { l: 'Failures allowed', h: 'The rollout halts when more hosts fail.' },
-  soak_minutes: { l: 'Soak (minutes)', h: 'Wait after a wave before the next.' },
-  min_free_mb_root: { l: 'Free space on / (MB)', h: 'Minimum before patching.' },
-  min_free_mb_boot: { l: 'Free space on /boot (MB)', h: 'Minimum before patching.' },
-  reboot_wait_seconds: { l: 'Reboot wait (seconds)', h: 'How long to wait for the host to return.' },
-  zabbix_min_severity: { l: 'Minimum problem severity', h: 'Open Zabbix problems at or above this block patching.' },
-}
-const WAVE_KEYS = ['canary_size', 'second_percent', 'batch_size', 'concurrency', 'max_failures', 'soak_minutes']
-const CHECK_KEYS = ['min_free_mb_root', 'min_free_mb_boot']
-const LIST_KEYS = ['include', 'exclude', 'health_urls', 'ignore_services']
-const ROLLOUT_STATUSES = ['pending_approval', 'approved', 'running', 'paused', 'halted', 'completed', 'rejected', 'cancelled']
+watch(() => route.query.tab, (t) => { const v: View = t === 'packages' ? 'packages' : 'rollouts'; if (v !== view.value) view.value = v })
+watch(view, (v) => { if (v === 'packages') loadPkgOps() })
 
 const loading = ref(false)
 const unavailable = ref(false)
 const error = ref('')
 const notice = ref('')
+const busy = ref(false)
 
 const rollouts = ref<any[]>([])
-const rStatus = ref('')
-const baselines = ref<any[]>([])
-const defaults = ref<Record<string, any>>({})
 const windows = ref<any[]>([])
-const mirrors = ref<any[]>([])
+const counts = reactive<{ baselines: number | null; mirrors: number | null; proxies: number | null }>({ baselines: null, mirrors: null, proxies: null })
+const halted = ref<Record<string, any>>({})   // rollout id -> detail, for the halted alerts
 const pkgOps = ref<any[]>([])
-const hostList = ref<{ host_id: string; hostname: string }[]>([])
-const groups = ref<{ id: string; name: string }[]>([])
-const templates = ref<any[]>([])
-const groupName = (id: string) => groups.value.find((g) => g.id === id)?.name || id
-const hostNames = computed(() => Object.fromEntries(hostList.value.map((h) => [h.host_id, h.hostname])))
-// Only bash and ansible templates can drain or undrain a host.
-const tplOptions = computed(() => templates.value.filter((t) => ['bash_script', 'ansible_playbook'].includes(t.action_type) && t.enabled !== false))
+const hostNames = ref<Record<string, string>>({})
 
-async function guard(fn: () => Promise<void>, what: string) {
-  loading.value = true; error.value = ''; unavailable.value = false
-  try { await fn() } catch (e: any) { if (isDown(e)) unavailable.value = true; else error.value = detailOf(e, `Could not load ${what}.`) } finally { loading.value = false }
+async function loadRollouts() {
+  loading.value = true; error.value = ''
+  try {
+    rollouts.value = (await api.get('/posture/patches', { params: { limit: 200 } })).data?.items || []
+    unavailable.value = false
+    await loadHalted()
+  } catch (e: any) {
+    if (isDown(e)) unavailable.value = true; else error.value = detailOf(e, 'Could not load rollouts.')
+  } finally { loading.value = false }
 }
-const loadRollouts = () => guard(async () => { rollouts.value = (await api.get('/posture/patches', { params: rStatus.value ? { status: rStatus.value } : {} })).data?.items || [] }, 'rollouts')
-const loadBaselines = () => guard(async () => { const d = (await api.get('/posture/patch-baselines')).data; baselines.value = d?.items || []; defaults.value = d?.defaults || {} }, 'baselines')
-const loadWindows = () => guard(async () => { windows.value = (await api.get('/posture/patch-windows')).data || [] }, 'windows')
-const loadMirrors = () => guard(async () => { mirrors.value = (await api.get('/posture/patch-repos')).data || [] }, 'mirrors')
-const loadPkgOps = () => guard(async () => { pkgOps.value = (await api.get('/posture/package-ops', { params: { limit: 50 } })).data || [] }, 'package operations')
-function loadTab(t: Tab) {
-  if (t === 'rollouts') return loadRollouts()
-  if (t === 'baselines') return loadBaselines()
-  if (t === 'windows') return loadWindows()
-  if (t === 'mirrors') return loadMirrors()
-  return loadPkgOps()
+// The list has no host rows, so read the detail of each halted rollout (a handful at most).
+async function loadHalted() {
+  const ids = rollouts.value.filter((r) => r.status === 'halted').slice(0, 5).map((r) => r.id)
+  const out: Record<string, any> = {}
+  await Promise.all(ids.map(async (id) => { try { out[id] = (await api.get(`/posture/patches/${id}`)).data } catch { /* the alert falls back to the reason */ } }))
+  halted.value = out
 }
 async function loadRefs() {
-  try { hostList.value = (await api.get('/posture/hosts')).data || [] } catch { hostList.value = [] }
-  try { groups.value = ((await api.get('/host-groups')).data || []).map((g: any) => ({ id: g.id, name: g.name || g.id })) } catch { groups.value = [] }
-  if (auth.isAdmin) { try { templates.value = (await api.get('/job-templates')).data || [] } catch { templates.value = [] } }
+  try { windows.value = (await api.get('/posture/patch-windows')).data || [] } catch { windows.value = [] }
+  try { counts.baselines = ((await api.get('/posture/patch-baselines')).data?.items || []).length } catch { counts.baselines = null }
+  try { counts.mirrors = ((await api.get('/posture/patch-repos')).data || []).length } catch { counts.mirrors = null }
+  if (auth.isAdmin) { try { counts.proxies = ((await api.get('/posture/patch-proxies')).data || []).length } catch { counts.proxies = null } }
 }
+async function loadPkgOps() {
+  loading.value = true; error.value = ''
+  try {
+    pkgOps.value = (await api.get('/posture/package-ops', { params: { limit: 50 } })).data || []
+    unavailable.value = false
+  } catch (e: any) {
+    if (isDown(e)) unavailable.value = true; else error.value = detailOf(e, 'Could not load package operations.')
+  } finally { loading.value = false }
+  if (!Object.keys(hostNames.value).length) {
+    try { hostNames.value = Object.fromEntries(((await api.get('/posture/hosts')).data || []).map((h: any) => [h.host_id, h.hostname])) } catch { /* ids are shown instead */ }
+  }
+}
+function reload() { loadRollouts(); loadRefs(); if (view.value === 'packages') loadPkgOps() }
+
 onMounted(() => {
-  loadTab(tab.value); loadRefs()
-  // "Patch" on a finding lands here with the form open for that finding only.
-  if (auth.isAdmin && typeof route.query.finding === 'string' && route.query.finding) {
-    openRollout({ id: route.query.finding, label: String(route.query.label || '').slice(0, 150) })
-    const { finding: _f, label: _l, ...q } = route.query
-    router.replace({ query: q })
+  const tab = String(route.query.tab || '')
+  if (MOVED[tab]) { router.replace({ path: '/patching/settings', hash: MOVED[tab] }); return }
+  if (typeof route.query.finding === 'string' && route.query.finding) {
+    const qy: Record<string, string> = { finding_ids: route.query.finding }
+    if (typeof route.query.label === 'string' && route.query.label) qy.name = route.query.label.slice(0, 150)
+    router.replace({ path: '/patching/new', query: qy }); return
   }
+  reload()
 })
 
-async function removeItem(path: string, id: string, name: string, what: string, reload: () => void) {
-  if (!(await confirm(`Delete ${what} "${name}"?`, { title: `Delete ${what}`, confirmLabel: 'Delete', danger: true }))) return
-  error.value = ''; notice.value = ''
-  try { await api.delete(`/posture/${path}/${id}`); notice.value = `Deleted ${what} "${name}".`; await reload() }
-  catch (e: any) { error.value = detailOf(e, `Could not delete the ${what}.`) }
-}
-const lines = (s: string) => [...new Set((s || '').split('\n').map((x) => x.trim()).filter(Boolean))]
-
-// ---- New rollout ------------------------------------------------------------
-const ro = ref<any>(null)
-const roBusy = ref(false); const roError = ref(''); const roResult = ref<any>(null)
-const pickHosts = computed(() => {
-  const s = (ro.value?.hostFilter || '').trim().toLowerCase()
-  return s ? hostList.value.filter((h) => h.hostname.toLowerCase().includes(s)) : hostList.value
+// ---- tiles -------------------------------------------------------------------
+const pendingList = computed(() => rollouts.value.filter((r) => r.status === 'pending_approval'))
+const runningList = computed(() => rollouts.value.filter((r) => r.status === 'running'))
+const haltedList = computed(() => rollouts.value.filter((r) => r.status === 'halted'))
+const oldestPending = computed(() => pendingList.value.map((r) => r.created_at).filter(Boolean).sort()[0] || '')
+const waveCount = (r: any) => (Array.isArray(r?.waves) ? r.waves.length : Number(r?.waves || 0)) || 1
+const runningSub = computed(() => {
+  if (runningList.value.length > 1) return `${runningList.value.length} rollouts are moving`
+  const r = runningList.value[0], p = progressOf(r)
+  return `Wave ${Math.min(r.current_wave + 1, waveCount(r))} of ${waveCount(r)} · ${p.done} of ${p.total} hosts done`
 })
-function openRollout(fromFinding?: { id: string; label: string }) {
-  ro.value = { finding_ids: fromFinding ? [fromFinding.id] : [] as string[], name: fromFinding?.label || '', baseline_id: '', host_ids: [] as string[], group_ids: [] as string[], window_id: '', ignore_window: false, hostFilter: '', scope: '', reboot: '', include: '', exclude: '' }
-  roError.value = ''; roResult.value = null
-  if (!baselines.value.length) loadBaselinesQuiet()
-  if (!windows.value.length) loadWindowsQuiet()
+const haltedSub = computed(() => {
+  const r = haltedList.value[0]
+  const a = haltAlerts.value.find((x) => x.rollout.id === r.id)
+  if (a?.host) return `${a.host.hostname} ${a.host.drained ? 'failed, left drained' : 'failed'}`
+  return r.status_reason || `${r.name} stopped`
+})
+const nextWindow = computed(() => {
+  const open = windows.value.find((w) => w.open_now)
+  if (open) return open
+  return [...windows.value].filter((w) => w.next_open).sort((a, b) => String(a.next_open).localeCompare(String(b.next_open)))[0] || null
+})
+
+// ---- halted alerts -------------------------------------------------------------
+interface Alert { rollout: any; detail: any; host: any | null }
+const haltAlerts = computed<Alert[]>(() => haltedList.value.map((r) => {
+  const d = halted.value[r.id]
+  const rows: any[] = d ? (Array.isArray(d.host_rows) ? d.host_rows : Array.isArray(d.hosts) ? d.hosts : []) : []
+  const host = rows.find((h) => h.status === 'failed') || rows.find((h) => h.status === 'rolled_back') || null
+  return { rollout: r, detail: d, host }
+}))
+// Same rules as the API (HOST_ACTIONS in patching.py).
+const canRetry = (a: Alert) => a.host?.status === 'failed' && ['running', 'paused', 'halted'].includes(a.rollout.status)
+const canRelease = (a: Alert) => ['failed', 'rolled_back', 'skipped', 'cancelled'].includes(a.host?.status) && !!a.rollout.started_at
+
+const dlg = ref<{ rid: string; hostId: string; hostname: string; action: string; label: string } | null>(null)
+const reason = ref('')
+const dlgError = ref('')
+function askHost(a: Alert, action: string, lbl: string) {
+  dlg.value = { rid: a.rollout.id, hostId: a.host.host_id, hostname: a.host.hostname, action, label: lbl }
+  reason.value = ''; dlgError.value = ''
 }
-async function loadBaselinesQuiet() { try { const d = (await api.get('/posture/patch-baselines')).data; baselines.value = d?.items || []; defaults.value = d?.defaults || {} } catch { /* shown empty */ } }
-async function loadWindowsQuiet() { try { windows.value = (await api.get('/posture/patch-windows')).data || [] } catch { /* shown empty */ } }
-const roValid = computed(() => !!ro.value && !!ro.value.name.trim() && (ro.value.finding_ids.length > 0 || ro.value.host_ids.length > 0 || ro.value.group_ids.length > 0) && (ro.value.ignore_window || !!ro.value.window_id))
-async function submitRollout() {
-  const f = ro.value
-  if (!f || !roValid.value) return
-  const config: Record<string, any> = {}
-  if (f.scope) config.scope = f.scope
-  if (f.reboot) config.reboot = f.reboot
-  if (lines(f.include).length) config.include = lines(f.include)
-  if (lines(f.exclude).length) config.exclude = lines(f.exclude)
-  roBusy.value = true; roError.value = ''
+async function submitHost() {
+  const d = dlg.value
+  if (!d || reason.value.trim().length < 3) return
+  busy.value = true; dlgError.value = ''
   try {
-    const body: Record<string, any> = { name: f.name.trim(), host_ids: f.host_ids, group_ids: f.group_ids, config, ignore_window: !!f.ignore_window }
-    if (f.finding_ids.length) { body.finding_ids = f.finding_ids; body.host_ids = []; body.group_ids = []; delete config.scope }
-    if (f.baseline_id) body.baseline_id = f.baseline_id
-    if (!f.ignore_window) body.window_id = f.window_id
-    roResult.value = (await api.post('/posture/patches', body)).data
+    await api.post(`/posture/patches/${d.rid}/hosts/${d.hostId}/${d.action}`, { reason: reason.value.trim() })
+    dlg.value = null; notice.value = `${d.label} requested for ${d.hostname}.`; error.value = ''
     await loadRollouts()
-  } catch (e: any) { roError.value = detailOf(e, 'Could not create the rollout.') } finally { roBusy.value = false }
+  } catch (e: any) { dlgError.value = detailOf(e, `${d.label} failed.`) } finally { busy.value = false }
 }
 
-// ---- Baselines --------------------------------------------------------------
-const bl = ref<any>(null)
-const blBusy = ref(false); const blError = ref('')
-function openBaseline(b?: any) {
-  const cfg: Record<string, any> = JSON.parse(JSON.stringify({ ...defaults.value, ...(b?.config || {}) }))
-  const text: Record<string, string> = {}
-  for (const k of LIST_KEYS) { text[k] = (cfg[k] || []).join('\n'); delete cfg[k] }
-  bl.value = { id: b?.id || '', name: b?.name || '', description: b?.description || '', group_ids: [...(b?.group_ids || [])], cfg, text }
-  blError.value = ''
+// ---- table -------------------------------------------------------------------
+type Filter = 'all' | 'active' | 'needs' | 'finished'
+const FILTERS: { k: Filter; l: string }[] = [{ k: 'all', l: 'All' }, { k: 'active', l: 'Active' }, { k: 'needs', l: 'Needs me' }, { k: 'finished', l: 'Finished' }]
+const IN: Record<Filter, string[] | null> = {
+  all: null,
+  active: ['approved', 'running', 'paused', 'halted'],
+  needs: ['pending_approval', 'halted', 'paused'],
+  finished: ['completed', 'rejected', 'cancelled', 'failed'],
 }
-function baselineProblem(f: any): string {
-  for (const [k, [lo, hi]] of Object.entries(RANGES)) {
-    const v = f.cfg[k]
-    if (!Number.isInteger(v) || v < lo || v > hi) return `${NUM[k]?.l || k} must be a whole number from ${lo} to ${hi}.`
-  }
-  if (!!f.cfg.drain_template_id !== !!f.cfg.undrain_template_id) return 'Set both the drain and the undrain template, or neither.'
-  if (f.cfg.scope === 'packages' && !lines(f.text.include).length) return 'The scope "Named packages only" needs at least one include pattern.'
-  return ''
+const filter = ref<Filter>('all')
+const q = ref('')
+function setFilter(f: Filter) { filter.value = f }
+const filterCount = (f: Filter) => (IN[f] ? rollouts.value.filter((r) => IN[f]!.includes(r.status)).length : rollouts.value.length)
+const shown = computed(() => {
+  const s = q.value.trim().toLowerCase()
+  return rollouts.value.filter((r) => (!IN[filter.value] || IN[filter.value]!.includes(r.status))
+    && (!s || [r.name, r.targets, r.created_by_name, r.approved_by_name, statusText(r), r.window?.name].some((v) => String(v || '').toLowerCase().includes(s))))
+})
+function kindOf(r: any) { return r.status === 'approved' && /window/i.test(r.waiting || '') ? 'warn' : rolloutKind(r.status) }
+function subline(r: any) {
+  const scope = SCOPE_SHORT[r.scope || r.config?.scope] || ''
+  return [scope, r.targets].filter(Boolean).join(' · ') || `${r.packages ?? 0} package updates`
 }
-async function submitBaseline() {
-  const f = bl.value
-  if (!f) return
-  const problem = baselineProblem(f)
-  if (problem) { blError.value = problem; return }
-  const config: Record<string, any> = { ...f.cfg, drain_template_id: f.cfg.drain_template_id || null, undrain_template_id: f.cfg.undrain_template_id || null }
-  for (const k of LIST_KEYS) config[k] = lines(f.text[k])
-  blBusy.value = true; blError.value = ''
-  try {
-    const body = { name: f.name.trim(), description: f.description, group_ids: f.group_ids, config }
-    if (f.id) await api.put(`/posture/patch-baselines/${f.id}`, body); else await api.post('/posture/patch-baselines', body)
-    bl.value = null; notice.value = 'Baseline saved.'; await loadBaselines()
-  } catch (e: any) { blError.value = detailOf(e, 'Could not save the baseline.') } finally { blBusy.value = false }
+const why = (r: any) => r.waiting || r.status_reason || ''
+function windowCol(r: any) {
+  if (!r.window) return 'As soon as approved'
+  const w = windows.value.find((x) => x.id === r.window.id)
+  return w?.open_now && ['approved', 'running'].includes(r.status) ? `${r.window.name} (open now)` : r.window.name
 }
-
-// ---- Windows ----------------------------------------------------------------
-const wn = ref<any>(null)
-const wnBusy = ref(false); const wnError = ref('')
-function openWindow(w?: any) {
-  wn.value = { id: w?.id || '', name: w?.name || '', timezone: w?.timezone || 'UTC', days: [...(w?.days || [])], start: w?.start || '02:00', duration_minutes: w?.duration_minutes || 120 }
-  wnError.value = ''
+function approvedCol(r: any) {
+  if (r.approved_by_name) return r.approved_by_name
+  if (String(r.approval || '').startsWith('not required')) return 'not required'
+  return r.status === 'pending_approval' ? 'waiting' : '—'
 }
-async function submitWindow() {
-  const f = wn.value
-  if (!f) return
-  wnBusy.value = true; wnError.value = ''
-  try {
-    const body = { name: f.name.trim(), timezone: f.timezone.trim() || 'UTC', days: [...f.days].sort(), start: f.start, duration_minutes: f.duration_minutes }
-    if (f.id) await api.put(`/posture/patch-windows/${f.id}`, body); else await api.post('/posture/patch-windows', body)
-    wn.value = null; notice.value = 'Window saved.'; await loadWindows()
-  } catch (e: any) { wnError.value = detailOf(e, 'Could not save the window.') } finally { wnBusy.value = false }
-}
-
-// ---- Mirrors ----------------------------------------------------------------
-const mr = ref<any>(null)
-const mrBusy = ref(false); const mrError = ref('')
-function openMirror(m?: any) {
-  mr.value = { id: m?.id || '', slug: m?.slug || '', family: m?.family || 'deb', base_url: m?.base_url || '', suite: m?.suite || '', components: m?.components || '', gpg_key: m?.gpg_key || '', group_ids: [...(m?.group_ids || [])], enabled: m ? !!m.enabled : true }
-  mrError.value = ''
-}
-async function submitMirror() {
-  const f = mr.value
-  if (!f) return
-  mrBusy.value = true; mrError.value = ''
-  try {
-    const body = { slug: f.slug.trim(), family: f.family, base_url: f.base_url.trim(), suite: f.family === 'deb' ? f.suite.trim() : '', components: f.family === 'deb' ? f.components.trim() : '', gpg_key: f.gpg_key.trim(), group_ids: f.group_ids, enabled: f.enabled }
-    if (f.id) await api.put(`/posture/patch-repos/${f.id}`, body); else await api.post('/posture/patch-repos', body)
-    mr.value = null; notice.value = 'Mirror saved.'; await loadMirrors()
-  } catch (e: any) { mrError.value = detailOf(e, 'Could not save the mirror.') } finally { mrBusy.value = false }
+const updatedAt = (r: any): string | null => [r.finished_at, r.started_at, r.approved_at, r.created_at].filter(Boolean).sort().pop() || null
+function open(id: string, ev: MouseEvent) {
+  if ((ev.target as HTMLElement).closest('a,button')) return
+  router.push(`/patching/${id}`)
 }
 </script>
 
 <style scoped>
-.pick { max-height: 160px; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.fs { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 14px; margin: 0; min-width: 0; }
-.fs legend { padding: 0 6px; font-weight: 600; font-size: 13px; }
-.nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-tr[tabindex]:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+.tile { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; text-align: left; color: inherit; text-decoration: none; font: inherit; cursor: pointer; }
+.tile:hover { border-color: var(--border2); background: var(--hover); }
+.tile.hot { border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: color-mix(in srgb, var(--bad) 5%, var(--surface)); }
+.tile.hot .tl { color: var(--bad); font-weight: 600; }
+.tl { font-size: 13px; color: var(--muted); font-weight: 500; }
+.tv { font-size: 28px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.tv.sm { font-size: 20px; padding: 4px 0; }
+.ts { font-size: 13px; color: var(--muted); }
+.halt { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 18px; border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.halt > svg { color: var(--bad); flex: none; }
+.halt-text { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
+.nm-l { font-weight: 600; color: var(--text); text-decoration: none; }
+.nm-l:hover { text-decoration: underline; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill { min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border2); background: var(--surface); color: var(--text); font: 500 13px var(--font); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.pill[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); font-weight: 600; }
+.pill:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.pbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface2); border: 1px solid var(--border); }
+.pbar > span { display: block; height: 100%; }
+tr.clk { cursor: pointer; }
+tr.clk:hover td { background: var(--hover); }
 </style>
