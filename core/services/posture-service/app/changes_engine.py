@@ -30,8 +30,8 @@ async def remind(session, cr: ChangeRequest) -> None:
     cr.reminded_at = core.now()
     start = apptime.fmt(cr.planned_start, "%H:%M")
     base = await core.app_url()
-    links = [("Open CR", f"{base}/changes/{cr.id}", "primary"),
-             ("Postpone", f"{base}/changes/{cr.id}?postpone=1", "plain")] if base else []
+    links = [("Open CR", f"{base}/#/changes/{cr.id}", "primary"),
+             ("Postpone", f"{base}/#/changes/{cr.id}?postpone=1", "plain")] if base else []
     await core.add_event(session, cr, "reminder_sent", by="SeyalRun", detail=f"30 min before start ({start})")
     await core.send(session, cr, "reminder", base=base, links=links,
                     status_line=f"Reminder: your change starts in 30 min ({start}).",

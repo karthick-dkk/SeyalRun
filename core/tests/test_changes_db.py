@@ -204,8 +204,8 @@ def test_full_lifecycle_by_mail_links(env, monkeypatch):
         # Mail format: subject, first line #id linking to the CR, the seven fields.
         sub = w.mails_to("priya")[0]
         assert sub["subject"] == cr["mail_subject"]
-        assert sub["body"].splitlines()[0].startswith(f"#{cid} Reboot prod-db-02") and f"https://sr.test/changes/{cid}" in sub["body"]
-        assert f'<a href="https://sr.test/changes/{cid}"' in sub["html"]
+        assert sub["body"].splitlines()[0].startswith(f"#{cid} Reboot prod-db-02") and f"https://sr.test/#/changes/{cid}" in sub["body"]
+        assert f'<a href="https://sr.test/#/changes/{cid}"' in sub["html"]
         for label in ("Purpose:", "Downtime:", "Risk:", "Activity Time:", "Plan:", "Rollback:", "Owner: Ravi"):
             assert label in sub["body"]
 
@@ -265,7 +265,7 @@ def test_full_lifecycle_by_mail_links(env, monkeypatch):
         await engine.tick()
         await engine.tick()
         reminders = [m for m in w.mails_to("priya")[before:] if "Reminder:" in m["body"]]
-        assert len(reminders) == 1 and f"https://sr.test/changes/{cid}?postpone=1" in reminders[0]["body"]
+        assert len(reminders) == 1 and f"https://sr.test/#/changes/{cid}?postpone=1" in reminders[0]["body"]
 
         # Run it: start, an update to the team, complete.
         await api("POST", f"/{cid}/start", uid="ravi")

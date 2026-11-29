@@ -229,7 +229,7 @@ _E = _html.escape
 def render(cr: ChangeRequest, base: str, *, status_line: str, extra_html: str = "", extra_text: str = "",
            links: list[tuple[str, str, str]] | None = None, footer: str = "") -> tuple[str, str]:
     """(text, html). First line: '#<id> <name>' with #<id> linking to the CR."""
-    url = f"{base}/changes/{cr.id}" if base else ""
+    url = f"{base}/#/changes/{cr.id}" if base else ""  # the console uses hash routes
     rows = fields(cr)
     text = [f"#{cr.id} {cr.title}" + (f"  <{url}>" if url else ""), "", status_line, ""]
     for k, v in rows:
