@@ -7,6 +7,7 @@ writes a critical audit row first, so an unrecordable change is refused.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import re
@@ -20,13 +21,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, clients, facts, rollout_core as core, rollout_engine as engine, scanning
+from .. import audit, clients, credgate, facts, proxy_core, rollout_core as core, rollout_engine as engine, scanning
 from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_admin, require_fleet_admin
 from ..models import (
     PackageOp,
     PatchBaseline,
+    PatchProxy,
     PatchRepo,
     PatchRollout,
     PatchWindow,
@@ -37,7 +39,7 @@ from ..models import (
     RolloutEvent,
     RolloutHost,
 )
-from .hosts import _visible_inventory_host
+from .hosts import GroupIndex, _visible_inventory_host, window_members
 
 router = APIRouter(prefix="/posture", tags=["posture-patching"])
 
@@ -103,12 +105,25 @@ class RepoIn(BaseModel):
     gpg_key: str = Field(max_length=32768)
     group_ids: list[str] = Field(default_factory=list, max_length=200)
     enabled: bool = True
+    # The package proxy this mirror is reached through; None = no proxy of its own.
+    proxy_id: str | None = Field(default=None, max_length=36)
 
 
 def _repo_out(r: PatchRepo) -> dict:
     return {"id": r.id, "slug": r.slug, "family": r.family, "base_url": r.base_url, "suite": r.suite,
             "components": r.components, "gpg_key": r.gpg_key, "group_ids": list(r.group_ids or []),
-            "enabled": bool(r.enabled), "updated_at": _iso(r.updated_at)}
+            "enabled": bool(r.enabled), "proxy_id": r.proxy_id, "updated_at": _iso(r.updated_at)}
+
+
+async def _check_repo_proxy(session: AsyncSession, p: RepoIn, caller: Caller, request: Request) -> None:
+    if p.proxy_id is None:
+        return
+    px = await session.get(PatchProxy, p.proxy_id)
+    if px is None:
+        raise _bad("proxy_id: no such package proxy")
+    # The mirror's files carry the proxy login onto the mirror's hosts.
+    if px.credential_id:
+        await credgate.require_use(caller, request, px.credential_id)
 
 
 def _check_repo(p: RepoIn) -> None:
@@ -134,9 +149,10 @@ async def list_repos(caller: Caller = Depends(get_caller), session: AsyncSession
 async def create_repo(payload: RepoIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                       session: AsyncSession = Depends(get_session)):
     _check_repo(payload)
+    await _check_repo_proxy(session, payload, caller, request)
     row = PatchRepo(id=str(uuid.uuid4()), **payload.model_dump(), editor_ids=[caller.user_id])
     await _audit_critical(request, caller, "posture.patch_repo.create", "patch_repo", row.id,
-                          {"slug": row.slug, "base_url": row.base_url, "group_ids": row.group_ids})
+                          {"slug": row.slug, "base_url": row.base_url, "group_ids": row.group_ids, "proxy_id": row.proxy_id})
     session.add(row)
     await _commit_unique(session, "a repo with this slug")
     return _repo_out(row)
@@ -147,8 +163,10 @@ async def update_repo(repo_id: str, payload: RepoIn, request: Request, caller: C
                       session: AsyncSession = Depends(get_session)):
     row = await _get(session, PatchRepo, repo_id, "repo")
     _check_repo(payload)
+    await _check_repo_proxy(session, payload, caller, request)
     await _audit_critical(request, caller, "posture.patch_repo.update", "patch_repo", row.id,
-                          {"slug": payload.slug, "base_url": payload.base_url, "group_ids": payload.group_ids})
+                          {"slug": payload.slug, "base_url": payload.base_url, "group_ids": payload.group_ids,
+                           "proxy_id": payload.proxy_id})
     for k, v in payload.model_dump().items():
         setattr(row, k, v)
     row.editor_ids = _editors(row.editor_ids, caller.user_id)
@@ -174,8 +192,38 @@ async def repos_for(session: AsyncSession, inv: dict, host: PostureHost | None) 
     rows = (await session.execute(select(PatchRepo).where(PatchRepo.enabled.is_(True), PatchRepo.family == fam)
                                   .order_by(PatchRepo.slug))).scalars().all()
     hit = [r for r in rows if groups & set(r.group_ids or [])]
-    return ([{"slug": r.slug, "family": r.family, "base_url": r.base_url, "suite": r.suite, "components": r.components,
-              "gpg_key": r.gpg_key} for r in hit], sorted({e for r in hit for e in r.editor_ids or []}))
+    # A mirror reached through a proxy carries it (url and vault credential id, never
+    # the secret); automation-service writes it into that mirror's own definition.
+    pids = sorted({r.proxy_id for r in hit if r.proxy_id})
+    px = {p.id: p for p in (await session.execute(select(PatchProxy).where(PatchProxy.id.in_(pids)))).scalars().all()} if pids else {}
+    out, editors = [], {e for r in hit for e in r.editor_ids or []}
+    for r in hit:
+        d = {"slug": r.slug, "family": r.family, "base_url": r.base_url, "suite": r.suite, "components": r.components,
+             "gpg_key": r.gpg_key}
+        via = proxy_core.repo_proxy(px.get(r.proxy_id)) if r.proxy_id else None
+        if via:
+            d["proxy"] = via
+            editors |= set(px[r.proxy_id].editor_ids or [])
+        out.append(d)
+    return out, sorted(editors)
+
+
+async def freeze_proxies(session: AsyncSession, cfg: dict, hosts: list[dict]) -> list[str]:
+    """Freeze each planned host's effective package proxy into its plan entry (never
+    the secret). Returns the ids of everyone who edited a proxy in use.
+
+    On an install with no package proxy at all there is nothing to apply and nothing
+    SeyalRun could have left on a host, so the hosts get no proxy entry and the
+    engine skips the step (one SSH job less per host)."""
+    if cfg["proxy"] in ("host", "none") and (await session.execute(select(PatchProxy.id).limit(1))).first() is None:
+        return []
+    try:
+        chosen, _, editors = await proxy_core.rollout_proxies(session, cfg, [h["host_id"] for h in hosts])
+    except proxy_core.ProxyError as exc:
+        raise _bad(str(exc)) from exc
+    for h in hosts:
+        h["proxy"] = chosen[h["host_id"]]
+    return editors
 
 
 # ── package operations on one host ───────────────────────────────────────────
@@ -187,7 +235,7 @@ class PackageRef(BaseModel):
 
 
 class PackageOpIn(BaseModel):
-    op: str = Field(pattern="^(plan|refresh|install|upgrade|remove|purge|hold|unhold|pin|repo_apply)$")
+    op: str = Field(pattern="^(plan|refresh|install|upgrade|remove|purge|hold|unhold|pin|repo_apply|proxy_apply|proxy_remove)$")
     packages: list[PackageRef] = Field(default_factory=list, max_length=500)
 
 
@@ -214,6 +262,8 @@ async def package_op(host_id: str, payload: PackageOpIn, request: Request, calle
     repos, editors = await repos_for(session, full, host)
     args: dict = {"repos": repos} if payload.op == "repo_apply" else {
         "packages": [p.model_dump() for p in payload.packages], "repo_mode": "managed" if repos else "host"}
+    if payload.op in ("proxy_apply", "proxy_remove"):
+        args, editors = await _proxy_op_args(session, payload.op, host_id)
     op = PackageOp(id=str(uuid.uuid4()), host_id=host_id, op=payload.op, args=args, status="queued",
                    result={"accountable": editors},
                    requested_by=caller.user_id, requested_by_name=caller.username)
@@ -229,6 +279,20 @@ async def package_op(host_id: str, payload: PackageOpIn, request: Request, calle
     session.add(op)
     await session.commit()
     return _op_out(op)
+
+
+async def _proxy_op_args(session: AsyncSession, op: str, host_id: str) -> tuple[dict, list[str]]:
+    """From the host page: apply the host's own default proxy, or remove whatever
+    proxy setting SeyalRun wrote."""
+    if op == "proxy_remove":
+        return {"only": "any"}, []
+    proxies = await proxy_core.all_proxies(session)
+    chosen, _ = await proxy_core.defaults(session, proxies)
+    p = proxy_core.frozen(chosen[host_id], {"proxy_families": list(proxy_core.FAMILIES)}) if host_id in chosen else None
+    if p is None:
+        raise _bad("no package proxy applies to this host")
+    editors = next((list(x.editor_ids or []) for x in proxies if x.id == p["id"]), [])
+    return {"proxy": {k: p[k] for k in ("url", "families", "no_proxy", "credential_id", "scope")}}, editors
 
 
 class RebootIn(BaseModel):
@@ -290,22 +354,56 @@ class WindowIn(BaseModel):
     days: list[int] = Field(min_length=1, max_length=7)
     start: str = Field(max_length=5)
     duration_minutes: int
+    # The servers it covers (child groups included). A server is in at most one window.
+    group_ids: list[str] = Field(default_factory=list, max_length=200)
 
 
 def _win_dict(w: PatchWindow) -> dict:
+    """What a rollout plan freezes (and the audit records) of a window."""
     return {"id": w.id, "name": w.name, "timezone": w.timezone, "days": list(w.days or []), "start": w.start,
             "duration_minutes": w.duration_minutes}
 
 
-def _win_out(w: PatchWindow) -> dict:
-    at, d = datetime.now(UTC), _win_dict(w)
+class _WinCtx:
+    """Group tree and the caller's visible hosts, read once per request. ``hosts``
+    None: inventory could not answer (servers is then unknown, never 0)."""
+
+    def __init__(self, index: GroupIndex, hosts: list[dict] | None):
+        self.index, self.hosts = index, hosts
+
+    def hosts_of(self, w: PatchWindow) -> list[dict]:
+        groups = self.index.descendants(w.group_ids or [])
+        return [h for h in self.hosts or [] if groups & set(h.get("group_ids") or [])] if groups else []
+
+
+async def _win_ctx(caller: Caller, *, soft: bool = False) -> _WinCtx:
+    """``soft``: for display only, so an inventory outage does not hide the windows."""
+    try:
+        return _WinCtx(GroupIndex(await clients.host_groups()), await clients.visible_hosts(caller))
+    except HTTPException:
+        if not soft:
+            raise
+        return _WinCtx(GroupIndex([]), None)
+
+
+def _win_state(d: dict, at: datetime | None = None) -> dict:
+    at = at or datetime.now(UTC)
     end = core.window_end(d, at)
-    return {**d, "open_now": end is not None, "open_until": _iso(end), "next_open": _iso(core.next_open(d, at))}
+    return {"open_now": end is not None, "next_open": _iso(core.next_open(d, at)), "closes_at": _iso(end)}
+
+
+def _win_out(w: PatchWindow, ctx: _WinCtx) -> dict:
+    d = _win_dict(w)
+    state = _win_state(d)
+    return {**d, **state, "open_until": state["closes_at"], "group_ids": list(w.group_ids or []),
+            "group_names": [ctx.index.names.get(g, g) for g in w.group_ids or []],
+            "servers": len(ctx.hosts_of(w)) if ctx.hosts is not None else None}
 
 
 def _check_win(p: WindowIn) -> dict:
     d = p.model_dump()
     d["days"] = sorted(set(d["days"]))
+    d["group_ids"] = list(dict.fromkeys(g for g in d["group_ids"] if g))
     try:
         core.check_window(d)
     except core.PlanError as exc:
@@ -313,19 +411,56 @@ def _check_win(p: WindowIn) -> dict:
     return d
 
 
+# Window saves are checked against each other: one at a time (single-process service).
+_WINDOW_SAVE = asyncio.Lock()
+
+
+async def _exclusive(session: AsyncSession, window_id: str | None, name: str, group_ids: list[str],
+                     caller: Caller) -> None:
+    """409 if a server would then be in two windows. Checked on EVERY host, not only the
+    ones the caller sees, and fails closed (502) when inventory cannot answer."""
+    if not group_ids:
+        return
+    others = [w for w in (await session.execute(select(PatchWindow).order_by(PatchWindow.name))).scalars().all()
+              if w.id != window_id and w.group_ids]
+    if not others:
+        return
+    index = GroupIndex(await clients.host_groups())
+    mine = index.descendants(group_ids)
+    members = window_members(others, index)
+    for h in sorted(await clients.inventory_hosts(), key=lambda x: x.get("name") or x["id"]):
+        hg = set(h.get("group_ids") or [])
+        if not hg & mine:
+            continue
+        other = next((w for w in others if hg & members[w.id]), None)
+        if other is not None:
+            # Every host is checked, but only one the caller may see is named.
+            allowed = await clients.visible_host_ids(caller)
+            who = f"server {h.get('name') or h['id']}" if allowed is None or h["id"] in allowed else \
+                "a server outside the hosts you can see"
+            raise _bad(f"{who} would be in two maintenance windows: "
+                       f"{name!r} and {other.name!r}; a server belongs to at most one", 409)
+
+
 @router.get("/patch-windows")
 async def list_windows(caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
-    return [_win_out(w) for w in (await session.execute(select(PatchWindow).order_by(PatchWindow.name))).scalars().all()]
+    rows = (await session.execute(select(PatchWindow).order_by(PatchWindow.name))).scalars().all()
+    ctx = await _win_ctx(caller, soft=True)
+    return [_win_out(w, ctx) for w in rows]
 
 
 @router.post("/patch-windows", status_code=201)
 async def create_window(payload: WindowIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                         session: AsyncSession = Depends(get_session)):
-    row = PatchWindow(id=str(uuid.uuid4()), **_check_win(payload), editor_ids=[caller.user_id])
-    await _audit_critical(request, caller, "posture.patch_window.create", "patch_window", row.id, _win_dict(row))
-    session.add(row)
-    await _commit_unique(session, "a window with this name")
-    return _win_out(row)
+    d = _check_win(payload)
+    async with _WINDOW_SAVE:
+        await _exclusive(session, None, d["name"], d["group_ids"], caller)
+        row = PatchWindow(id=str(uuid.uuid4()), **d, editor_ids=[caller.user_id])
+        await _audit_critical(request, caller, "posture.patch_window.create", "patch_window", row.id,
+                              {**_win_dict(row), "group_ids": row.group_ids})
+        session.add(row)
+        await _commit_unique(session, "a window with this name")
+    return _win_out(row, await _win_ctx(caller, soft=True))
 
 
 @router.put("/patch-windows/{window_id}")
@@ -333,12 +468,28 @@ async def update_window(window_id: str, payload: WindowIn, request: Request, cal
                         session: AsyncSession = Depends(get_session)):
     row = await _get(session, PatchWindow, window_id, "window")
     d = _check_win(payload)
-    await _audit_critical(request, caller, "posture.patch_window.update", "patch_window", row.id, d)
-    for k, v in d.items():
-        setattr(row, k, v)
-    row.editor_ids = _editors(row.editor_ids, caller.user_id)
-    await _commit_unique(session, "a window with this name")
-    return _win_out(row)
+    async with _WINDOW_SAVE:
+        await _exclusive(session, row.id, d["name"], d["group_ids"], caller)
+        await _audit_critical(request, caller, "posture.patch_window.update", "patch_window", row.id, d)
+        for k, v in d.items():
+            setattr(row, k, v)
+        row.editor_ids = _editors(row.editor_ids, caller.user_id)
+        await _commit_unique(session, "a window with this name")
+    return _win_out(row, await _win_ctx(caller, soft=True))
+
+
+@router.get("/patch-windows/{window_id}/hosts")
+async def window_hosts(window_id: str, caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
+    """The servers in this window that the caller may see."""
+    row = await _get(session, PatchWindow, window_id, "window")
+    hosts = (await _win_ctx(caller)).hosts_of(row)
+    names: dict[str, str] = {}
+    if hosts:
+        names = {r.host_id: r.hostname for r in (await session.execute(select(PostureHost).where(
+            PostureHost.host_id.in_([h["id"] for h in hosts])))).scalars().all() if r.hostname}
+    out = [{"host_id": h["id"], "hostname": names.get(h["id"]) or h.get("name") or "", "ip": h.get("ip") or ""}
+           for h in hosts]
+    return sorted(out, key=lambda x: (x["hostname"], x["host_id"]))
 
 
 @router.delete("/patch-windows/{window_id}", status_code=204)
@@ -421,17 +572,46 @@ class RolloutIn(BaseModel):
     config: dict = Field(default_factory=dict)          # overrides on top of the baseline
     host_ids: list[str] = Field(default_factory=list, max_length=MAX_ROLLOUT_HOSTS)
     group_ids: list[str] = Field(default_factory=list, max_length=200)
+    # OR of selectors such as "env=prod,app=db", on effective tags (inventory decides).
+    tag_selectors: list[str] = Field(default_factory=list, max_length=50)
     finding_ids: list[str] = Field(default_factory=list, max_length=5000)
     window_id: str | None = Field(default=None, max_length=36)
     # Running outside a window is a choice someone makes, never a missing field.
     ignore_window: bool = False
 
 
+# Host statuses as the progress bar groups them.
+_PROGRESS = {"done": "done", "running": "running", "failed": "failed", "rolled_back": "failed",
+             "skipped": "skipped", "cancelled": "skipped", "pending": "pending"}
+
+
+def _progress(counts: dict[str, int]) -> dict[str, int]:
+    out = dict.fromkeys(("done", "running", "failed", "skipped", "pending"), 0)
+    for st, n in counts.items():
+        out[_PROGRESS.get(st, "pending")] += n
+    return {**out, "total": sum(out.values())}
+
+
+def _targets(r: PatchRollout, hosts: int) -> str:
+    """A short label of what the rollout was aimed at."""
+    t = r.plan.get("targets") or {}
+    if t.get("findings") or (not t and r.plan["config"].get("scope") == "findings"):
+        return f"From findings · {hosts} hosts"
+    parts = [*(t.get("group_names") or []), *(f"tag {x}" for x in t.get("tag_selectors") or [])]
+    if not parts:
+        return f"{hosts} hosts"
+    label = ", ".join(parts[:3]) + (f" +{len(parts) - 3}" if len(parts) > 3 else "")
+    return label + (f" + {t['hosts']} hosts" if t.get("hosts") else "")
+
+
 def _rollout_out(r: PatchRollout, counts: dict[str, int] | None = None, allowed: set[str] | None = None) -> dict:
     mine = [h for h in r.plan.get("hosts") or [] if allowed is None or h["host_id"] in allowed]
     return {"id": r.id, "name": r.name, "status": r.status, "status_reason": r.status_reason, "waiting": r.waiting,
             "baseline_id": r.baseline_id, "plan_hash": r.plan_hash, "current_wave": r.current_wave,
-            "waves": len(r.plan.get("waves") or []), "hosts": len(mine), "packages": sum(len(h["packages"]) for h in mine),
+            "waves": len(r.plan.get("waves") or []), "wave_count": len(r.plan.get("waves") or []),
+            "hosts": len(mine), "packages": sum(len(h["packages"]) for h in mine),
+            "progress": _progress(counts or {}), "targets": _targets(r, len(mine)),
+            "scope": r.plan["config"].get("scope"),
             "window": r.plan.get("window"), "soak_until": _iso(r.soak_until), "feed_version": r.feed_version,
             "created_by": r.created_by, "created_by_name": r.created_by_name, "approved_by": r.approved_by,
             "approved_by_name": r.approved_by_name, "approved_at": _iso(r.approved_at), "approval": engine.approval_note(r),
@@ -464,8 +644,15 @@ async def _hook_ref(template_id: str | None, what: str, accountable: list[str]) 
     return {"id": t["id"], "name": t["name"], "updated_at": t["updated_at"]}
 
 
-async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller) -> tuple[dict, list[str], list[tuple[str, str, str]]]:
-    """(plan, accountable ids, reasons hosts were left out)."""
+class Built:
+    """A plan and what was learnt making it; create stores it, preview only shows it."""
+
+    def __init__(self, plan: dict, accountable: list[str], skipped: list[tuple[str, str, str]], kev: set[str]):
+        self.plan, self.accountable, self.skipped, self.kev = plan, accountable, skipped, kev
+
+
+async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller) -> Built:
+    """Validate the request and make the plan. Reads only: nothing is stored here."""
     accountable = [caller.user_id]
     base = None
     if payload.baseline_id:
@@ -483,20 +670,27 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
         accountable += win.editor_ids or []
     elif not payload.ignore_window:
         raise _bad("choose a maintenance window, or set ignore_window to run as soon as it is approved")
+    selectors = list(dict.fromkeys(x.strip() for x in payload.tag_selectors if x.strip()))
+    if any(len(x) > 500 for x in selectors):
+        raise _bad("a tag selector is too long")
 
     inventory = {h["id"]: h for h in await clients.visible_hosts(caller)}
-    groups = set(payload.group_ids or (base.group_ids if base and not payload.host_ids else []) or [])
+    explicit = bool(payload.host_ids or payload.group_ids or selectors)
+    groups = set(payload.group_ids or (base.group_ids if base and not explicit else []) or [])
     wanted = list(dict.fromkeys(payload.host_ids))
     # A group target covers its child groups too (host tree), like an access rule on it.
     members = await clients.hosts_in_groups(groups)
     wanted += [hid for hid in inventory if hid in members and hid not in wanted]
+    # Tag targets: effective tags, matched by inventory (fails closed, 502).
+    tagged = await clients.hosts_with_tags(selectors)
+    wanted += [hid for hid in inventory if hid in tagged and hid not in wanted]
     by_host: dict[str, list[PostureFinding]] = {}
     if payload.finding_ids:
         rows = (await session.execute(select(PostureFinding).where(
             PostureFinding.id.in_(payload.finding_ids), PostureFinding.status == "open"))).scalars().all()
         for f in rows:
             by_host.setdefault(f.host_id, []).append(f)
-        wanted = [h for h in wanted if h in by_host] if wanted else sorted(by_host)
+        wanted = [h for h in wanted if h in by_host] if wanted or explicit else sorted(by_host)
     unknown = [h for h in wanted if h not in inventory]
     if unknown:
         raise _bad(f"{len(unknown)} host(s) not found", 404)
@@ -506,7 +700,7 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
         raise _bad(f"at most {MAX_ROLLOUT_HOSTS} hosts per rollout")
 
     clusters = set(cfg["cluster_group_ids"])
-    hosts, skipped = [], []
+    hosts, skipped, kev = [], [], set()
     for hid in wanted:
         inv = inventory[hid]
         name = inv.get("name") or hid
@@ -538,6 +732,7 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
         covered = {p["name"] for p in pkgs} | {src.get(p["name"], p["name"]) for p in pkgs}
         repos, editors = await repos_for(session, inv, row)
         accountable += editors
+        kev |= {f.cve_id for f in found if f.package in covered and getattr(f, "kev", False)}
         hosts.append({"host_id": hid, "hostname": row.hostname or name, "family": row.distro_family or row.pkg_manager,
                       "production": bool(inv.get("is_production")), "clusters": sorted(clusters & set(inv.get("group_ids") or [])),
                       "packages": pkgs, "repos": repos,
@@ -545,16 +740,75 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
                                     "fixed": f.fixed_version} for f in found if f.package in covered]})
     if not hosts:
         raise _bad("no host to patch: " + "; ".join(f"{n}: {w}" for _, n, w in skipped[:5]))
+    accountable += await freeze_proxies(session, cfg, hosts)
+    names = {}
+    if groups:
+        try:
+            names = GroupIndex(await clients.host_groups()).names
+        except HTTPException:
+            names = {}      # only the label: never a reason to refuse the plan
     plan = {"config": cfg, "window": window, "hosts": hosts, "waves": core.plan_waves(hosts, cfg),
+            "targets": {"group_ids": sorted(groups), "group_names": [names.get(g, g) for g in sorted(groups)],
+                        "tag_selectors": selectors, "hosts": len(payload.host_ids), "findings": bool(payload.finding_ids)},
             "drain_hook": await _hook_ref(cfg["drain_template_id"], "drain", accountable),
             "undrain_hook": await _hook_ref(cfg["undrain_template_id"], "undrain", accountable)}
-    return plan, list(dict.fromkeys(accountable)), skipped
+    # Health-check playbooks, frozen like the hooks: a template edited after approval does not run.
+    pre_id = cfg["pre_playbook_id"]
+    post_id = pre_id if cfg["post_playbook_id"] == "same" else cfg["post_playbook_id"]
+    pre = await _hook_ref(pre_id, "pre-check playbook", accountable) if cfg["pre_checks"] or (
+        cfg["post_checks"] and post_id == pre_id) else None
+    plan["pre_playbook"] = pre if cfg["pre_checks"] else None
+    if cfg["post_checks"] and post_id:
+        plan["post_playbook"] = pre if post_id == pre_id and pre else await _hook_ref(post_id, "post-check playbook", accountable)
+    else:
+        plan["post_playbook"] = None
+    return Built(plan, list(dict.fromkeys(accountable)), skipped, kev)
+
+
+def _preview_out(b: Built) -> dict:
+    plan, w = b.plan, b.plan["window"]
+    state = _win_state(w) if w else None
+    return {"hosts": len(plan["hosts"]), "packages": sum(len(h["packages"]) for h in plan["hosts"]),
+            "security_updates": sum(1 for h in plan["hosts"] for p in h["packages"] if p["security"]),
+            "kev": len(b.kev),
+            "waves": [{"index": i, "hosts": len(x)} for i, x in enumerate(plan["waves"])],
+            "skipped": [{"host_id": hid, "hostname": n, "reason": why} for hid, n, why in b.skipped],
+            "proxy": None,      # filled in by preview_rollout
+            "window": {"id": w["id"], "name": w["name"], "next_open": state["next_open"], "open_now": state["open_now"]}
+            if w else None,
+            "config": plan["config"]}
+
+
+@router.post("/patches/preview")
+async def preview_rollout(payload: RolloutIn, caller: Caller = Depends(require_fleet_admin),
+                          session: AsyncSession = Depends(get_session)):
+    """What POST /patches would plan, with the same validation. Nothing is stored."""
+    try:
+        b = await _build_plan(session, payload, caller)
+        out = _preview_out(b)
+        try:
+            out["proxy"] = await proxy_core.rollout_proxy_summary(
+                session, b.plan["config"], [h["host_id"] for h in b.plan["hosts"]],
+                {h["host_id"]: h["hostname"] for h in b.plan["hosts"]})
+        except proxy_core.ProxyError as exc:
+            raise _bad(str(exc)) from exc
+        return out
+    finally:
+        await session.rollback()
 
 
 @router.post("/patches", status_code=201)
 async def create_rollout(payload: RolloutIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                          session: AsyncSession = Depends(get_session)):
-    plan, accountable, skipped = await _build_plan(session, payload, caller)
+    built = await _build_plan(session, payload, caller)
+    plan, accountable, skipped = built.plan, built.accountable, built.skipped
+    # Overriding the proxy puts its login onto hosts the caller picked: the same rule
+    # as binding the login (credgate). A host's own default proxy was bound by
+    # someone allowed to, for those hosts.
+    if plan["config"]["proxy"] not in ("host", "none"):
+        px = await session.get(PatchProxy, plan["config"]["proxy"])
+        if px is not None and px.credential_id:
+            await credgate.require_use(caller, request, px.credential_id)
     # An admin's rollout is approved as it is created, bound to this plan hash. approved_by is the creator, which the approve endpoint
     # never allows, so it reads as "not required" (engine.approval_note), never as
     # an independent approver.
@@ -627,6 +881,34 @@ async def _hosts(session: AsyncSession, rid: str) -> list[RolloutHost]:
                                        .order_by(RolloutHost.wave, RolloutHost.hostname))).scalars().all())
 
 
+async def _host_facts(session: AsyncSession, ids: list[str]) -> tuple[dict, dict, GroupIndex]:
+    """(inventory rows, posture rows, group tree) of these hosts, for display only:
+    an inventory outage leaves the IP and groups empty rather than failing the page."""
+    inv: dict = {}
+    index = GroupIndex([])
+    if ids:
+        try:
+            want = set(ids)
+            inv = {h["id"]: h for h in await clients.inventory_hosts() if h["id"] in want}
+            index = GroupIndex(await clients.host_groups())
+        except HTTPException:
+            pass
+    rows = {r.host_id: r for r in (await session.execute(select(PostureHost).where(
+        PostureHost.host_id.in_(ids or [""])))).scalars().all()}
+    return inv, rows, index
+
+
+def _waves_out(r: PatchRollout, hosts: list[RolloutHost], groups_of: dict[str, list[str]]) -> list[dict]:
+    out = []
+    for i in range(len(r.plan.get("waves") or [])):
+        mine = [h for h in hosts if h.wave == i]
+        p = _progress({st: sum(1 for h in mine if h.status == st) for st in {h.status for h in mine}})
+        names = sorted({g for h in mine for g in groups_of.get(h.host_id, [])})
+        out.append({"index": i, "total": p["total"], "done": p["done"], "running": p["running"],
+                    "failed": p["failed"], "pending": p["pending"], "skipped": p["skipped"], "groups": names})
+    return out
+
+
 @router.get("/patches/{rollout_id}")
 async def get_rollout(rollout_id: str, caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
     r = await _get(session, PatchRollout, rollout_id, "rollout")
@@ -635,16 +917,29 @@ async def get_rollout(rollout_id: str, caller: Caller = Depends(get_caller), ses
     plan_by = {h["host_id"]: h for h in r.plan["hosts"]}
     events = (await session.execute(select(RolloutEvent).where(RolloutEvent.rollout_id == r.id)
                                     .order_by(RolloutEvent.id.desc()).limit(300))).scalars().all()
+    events = [e for e in events if allowed is None or e.host_id is None or e.host_id in allowed]
+    # Event hosts too: a host left out of the plan has events but no row.
+    ids = list(dict.fromkeys([h.host_id for h in hosts] + [e.host_id for e in events if e.host_id]))
+    inv, prow, index = await _host_facts(session, ids)
+    groups_of = {hid: [index.names.get(g, g) for g in sorted(x.get("group_ids") or [])] for hid, x in inv.items()}
+    name_of = {hid: x.get("name") or "" for hid, x in inv.items()}
     blocked = caller.user_id in set(r.accountable_ids or [])
     return {**_rollout_out(r, (await _counts(session, [r.id], allowed))[r.id], allowed), "config": r.plan["config"],
+            "effective_config": engine.config_of(r), "waves": _waves_out(r, hosts, groups_of),
             "drain_hook": (r.plan.get("drain_hook") or {}).get("name"), "undrain_hook": (r.plan.get("undrain_hook") or {}).get("name"),
+            "pre_playbook": (r.plan.get("pre_playbook") or {}).get("name"),
+            "post_playbook": (r.plan.get("post_playbook") or {}).get("name"),
             "can_approve": caller.is_admin and not caller.kiosk_host_id and r.status == "pending_approval" and not blocked,
             "approve_blocked_reason": "you created this rollout or edited something it uses" if blocked else "",
             "host_rows": [{**_host_out(h), "production": plan_by[h.host_id]["production"],
+                           "name": name_of.get(h.host_id) or h.hostname,
+                           "fqdn": (prow[h.host_id].hostname if h.host_id in prow and prow[h.host_id].hostname else h.hostname),
+                           "ip": (inv.get(h.host_id) or {}).get("ip") or "", "group_names": groups_of.get(h.host_id, []),
                            "packages": plan_by[h.host_id]["packages"], "findings": plan_by[h.host_id]["findings"],
                            "repos": [x["slug"] for x in plan_by[h.host_id]["repos"]]} for h in hosts],
-            "events": [{"at": _iso(e.at), "event": e.event, "host_id": e.host_id, "by": e.by, "detail": e.detail}
-                       for e in events if allowed is None or e.host_id is None or e.host_id in allowed]}
+            "events": [{"at": _iso(e.at), "event": e.event, "host_id": e.host_id,
+                        "host_name": name_of.get(e.host_id, "") if e.host_id else "", "by": e.by, "detail": e.detail}
+                       for e in events]}
 
 
 class ApproveIn(BaseModel):
@@ -840,4 +1135,7 @@ async def evidence(rollout_id: str, format: str = Query(default="json", pattern=
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="patch-evidence-{r.id[:8]}.csv"'})
     return {**head, "rows": rows, "hosts": [{"host": h.hostname, "status": h.status, "error": h.error,
-                                             "checks": list(h.checks or []), "reboot": (h.data or {}).get("reboot")} for h in hosts]}
+                                             "checks": list(h.checks or []), "reboot": (h.data or {}).get("reboot"),
+                                             "playbooks": {ph: (h.data or {}).get(f"{ph}_playbook_output")
+                                                           for ph in ("pre", "post") if (h.data or {}).get(f"{ph}_playbook_output")}}
+                                            for h in hosts]}

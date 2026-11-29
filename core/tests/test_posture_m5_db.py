@@ -30,7 +30,7 @@ CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/posture-service"
 SECRET = "m5-test-secret-" + "y" * 32
 H = [f"{i:08d}-0000-4000-8000-00000000005{i}" for i in range(4)]
-DB = "posture_m5_policy_test"
+DB = "posture_m5_policy_test" + os.environ.get("POSTURE_TEST_DB_SUFFIX", "")    # suffix: parallel checkouts, one server
 sys.path.insert(0, str(CORE))
 from libs import serverpolicy as sp  # noqa: E402
 

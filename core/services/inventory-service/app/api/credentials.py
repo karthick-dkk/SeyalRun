@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import jwt
 import pydantic
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -600,6 +600,23 @@ async def internal_credential_meta(
     if cred is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="credential not found")
     return await _credential_out(session, cred)
+
+
+@router.get("/internal/credentials/{credential_id}/reveal-authorized")
+async def credential_reveal_authorized(
+    credential_id: str,
+    user_id: str = Query(min_length=1, max_length=36),
+    session: AsyncSession = Depends(get_session),
+):
+    """Whether this user passes the reveal gate's authorization check for this
+    credential (the za_authorization half of /credentials/{id}/reveal). A service
+    that would place a credential's plaintext somewhere the user can read it (a
+    package proxy login written onto hosts) asks this first, so binding a
+    credential is never a way around the reveal gate."""
+    exists = await session.execute(select(ZACredential.id).where(ZACredential.id == credential_id))
+    if exists.scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="credential not found")
+    return {"authorized": await _credential_authorized_for_reveal(session, credential_id, user_id, get_settings())}
 
 
 @router.get("/internal/credentials/{credential_id}/secret", response_model=CredentialSecretOut)

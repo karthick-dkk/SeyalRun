@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 from libs.pluginbase import ActionExecutor, RunRequest, RunResult
+from libs.servicetoken import mint
 
-from app._host_ops import HOST_OP_PARAM, OP_TOKEN_PARAM, PACKAGE_ACTION, HostOpError, argv_for, check_token
+from app import _masking
+from app._host_ops import (
+    HOST_OP_PARAM,
+    OP_TOKEN_PARAM,
+    PACKAGE_ACTION,
+    HostOpError,
+    argv_for,
+    check_token,
+    credential_ids,
+    secrets_blob,
+)
 from app._host_session import LOST_ERRORS, HostSession, HostSessionError
+from app.config import get_settings
 
 _DIR = Path(__file__).parent
 LAUNCHER = (_DIR / "host_op_launcher.sh").read_text()
@@ -19,8 +33,41 @@ RECONNECT_DELAY = 10
 MAX_RECONNECTS = 60
 
 
-def launcher_script(worker: str) -> str:
-    return LAUNCHER.replace("@@WORKER@@", worker)
+def launcher_script(worker: str, secrets: str = "") -> str:
+    """The launcher with the worker inside. ``secrets`` (vault logins the operation
+    writes into the host's configuration) travel in the script on stdin, never in
+    argv, and land in a root-only file the worker reads once and deletes."""
+    blob = base64.b64encode(secrets.encode()).decode() if secrets else ""
+    return LAUNCHER.replace("@@SECRETS@@", blob).replace("@@WORKER@@", worker)
+
+
+async def operation_secrets(op: str, args: dict, request: RunRequest) -> str:
+    """Resolve the proxy logins this operation needs, as late as possible: here, while
+    the job is being built, through the same audited inventory path host logins take.
+    Registered for masking before anything else can print them."""
+    ids = credential_ids(op, args)
+    if not ids:
+        return ""
+    s = get_settings()
+    who = (request.triggered_by or "")
+    tok = mint("automation-service", "inventory-service", s.service_jwt_secret,
+               subject=who.split(":", 1)[1] if who.startswith("user:") else None)
+    logins: dict[str, tuple[str, str]] = {}
+    async with httpx.AsyncClient(base_url=s.inventory_service_url, timeout=10, headers={"X-Service-Token": tok}) as c:
+        for cid in ids:
+            try:
+                cred = await HostSession._secret_of(c, cid)
+            except httpx.HTTPError as exc:
+                raise HostSessionError(f"the proxy credential could not be read: {type(exc).__name__}") from exc
+            if cred.get("secret_type") != "password":
+                raise HostOpError("a proxy login must be a username/password credential")
+            pw = (cred.get("secret") or {}).get("password") or ""
+            _masking.register(pw)
+            logins[cid] = (cred.get("username") or "", pw)
+    blob = secrets_blob(logins)
+    for line in blob.splitlines():
+        _masking.register(*line.split("\t")[2::2])     # the encoded passwords too
+    return blob
 
 
 class _Tail:
@@ -43,9 +90,9 @@ class _Tail:
 
 
 async def run_detached(session: HostSession, worker: str, token: str, argv: list[str], label: str,
-                       publish: Callable) -> tuple[int, list[str]]:
+                       publish: Callable, secrets: str = "") -> tuple[int, list[str]]:
     """Launch (or re-attach to) the operation and follow it to its exit code."""
-    tail, script = _Tail(publish, label), launcher_script(worker)
+    tail, script = _Tail(publish, label), launcher_script(worker, secrets)
     for attempt in range(MAX_RECONNECTS + 1):
         tail.in_log = False
         try:
@@ -87,7 +134,8 @@ class PackageOpsExecutor(ActionExecutor):
             op, args, token, host_id = host_op_of(request)
             argv = argv_for(PACKAGE_ACTION, op, args)
             session = await HostSession.resolve(host_id, request)
-            rc, _ = await run_detached(session, PACKAGE_WORKER, token, argv, host_id, publish_line)
+            secrets = await operation_secrets(op, args, request)
+            rc, _ = await run_detached(session, PACKAGE_WORKER, token, argv, host_id, publish_line, secrets)
         except (HostOpError, HostSessionError) as exc:
             return RunResult(ok=False, output=f"[refused] {exc}", exit_code=1)
         return RunResult(ok=rc == 0, output="", exit_code=rc)

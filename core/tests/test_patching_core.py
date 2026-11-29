@@ -126,7 +126,9 @@ def test_post_checks():
     assert bad(core.postcheck(snap(), ok, cfg(), rebooted=True)) == set()
     assert bad(core.postcheck(snap(), snap(), cfg(), rebooted=True)) == {"rebooted"}
     assert bad(core.postcheck(snap(), snap(services=[]), cfg(), rebooted=False)) == {"services running"}
-    assert bad(core.postcheck(snap(), snap(services=[]), cfg(ignore_services=["a"]), rebooted=False)) == set()
+    # Ignored services are an optional post-check setting: off, nothing is ignored.
+    assert bad(core.postcheck(snap(), snap(services=[]), cfg(ignore_services=["a"], post_checks=True), rebooted=False)) == set()
+    assert bad(core.postcheck(snap(), snap(services=[]), cfg(ignore_services=["a"]), rebooted=False)) == {"services running"}
     assert bad(core.postcheck(snap(), snap(failed=["x.service"]), cfg(), rebooted=False)) == {"no newly failed services"}
     assert bad(core.postcheck(snap(failed=["x.service"]), snap(failed=["x.service"]), cfg(), rebooted=False)) == set()
     assert bad(core.postcheck(snap(), snap(ports=["*:22"]), cfg(), rebooted=False)) == {"ports listening"}
@@ -134,8 +136,14 @@ def test_post_checks():
     assert bad(core.postcheck(snap(mounts=["/", "/data"]), snap(), cfg(), rebooted=False)) == {"mounts present"}
     assert bad(core.postcheck(snap(), snap(problems=["half-configured"]), cfg(), rebooted=False)) == {"package database"}
     u = "http://127.0.0.1/h"
-    assert bad(core.postcheck(snap(), snap(health={u: "500"}), cfg(health_urls=[u]), rebooted=False)) == {f"health {u}"}
-    assert bad(core.postcheck(snap(), snap(), cfg(health_urls=[u]), rebooted=False)) == {f"health {u}"}, "no answer is not healthy"
+    on = {"health_urls": [u], "post_checks": True}
+    assert bad(core.postcheck(snap(), snap(health={u: "500"}), cfg(**on), rebooted=False)) == {f"health {u}"}
+    assert bad(core.postcheck(snap(), snap(), cfg(**on), rebooted=False)) == {f"health {u}"}, "no answer is not healthy"
+    assert bad(core.postcheck(snap(), snap(health={u: "204"}), cfg(**on, health_status=204), rebooted=False)) == set()
+    assert bad(core.postcheck(snap(), snap(health={u: "200"}), cfg(**on, health_status=204), rebooted=False)) == {f"health {u}"}
+    # Off (the default), or post_health off: only the basic checks run.
+    assert bad(core.postcheck(snap(), snap(health={u: "500"}), cfg(health_urls=[u]), rebooted=False)) == set()
+    assert bad(core.postcheck(snap(), snap(health={u: "500"}), cfg(**on, post_health=False), rebooted=False)) == set()
 
 
 def test_pre_checks():
@@ -143,7 +151,55 @@ def test_pre_checks():
     assert bad(core.precheck(snap(free_kb={"/": 1000}), cfg())) == {"disk /"}
     assert bad(core.precheck(snap(free_kb={}), cfg())) == {"disk /"}, "unknown free space is not enough space"
     assert bad(core.precheck(snap(problems=["x"]), cfg())) == {"package database"}
-    assert bad(core.precheck(snap(sessions=1), cfg(block_on_sessions=True))) == {"no interactive sessions"}
+    assert bad(core.precheck(snap(sessions=1), cfg(block_on_sessions=True, pre_checks=True))) == {"no interactive sessions"}
+    u = "http://127.0.0.1/h"
+    assert bad(core.precheck(snap(health={u: "503"}), cfg(health_urls=[u], pre_checks=True))) == {f"health {u}"}
+    assert bad(core.precheck(snap(health={u: "503"}), cfg(health_urls=[u], pre_checks=True, health_status=503))) == set()
+    assert bad(core.precheck(snap(health={u: "503"}), cfg(health_urls=[u], pre_checks=True, pre_health=False))) == set()
+
+
+def test_optional_pre_checks_are_off_by_default():
+    """Off = only the basic checks: disk space and the package database."""
+    u = "http://127.0.0.1/h"
+    off = core.precheck(snap(sessions=3, health={u: "500"}), cfg(block_on_sessions=True, health_urls=[u]))
+    assert {c["name"] for c in off} == {"disk /", "disk /boot", "disk /var", "package database"} and not bad(off)
+    assert not core.DEFAULTS["pre_checks"] and not core.DEFAULTS["post_checks"]
+
+
+def test_old_frozen_plan_reads_the_switches_as_on():
+    """A plan frozen before the switches ran every check it configured, and none of the new ones."""
+    old = {k: v for k, v in cfg(block_on_sessions=True, soak_minutes=15).items()
+           if k not in ("pre_checks", "post_checks", "pre_health", "post_health", "health_status", "health_retries",
+                        "pre_cluster", "pre_repo_reachable", "pre_playbook_id", "pre_playbook_timeout", "post_playbook_id",
+                        "post_playbook_timeout", "proxy", "proxy_families", "proxy_remove_after")}
+    frozen = dict(old)
+    eff = core.effective_config(old)
+    assert eff["pre_checks"] is True and eff["post_checks"] is True
+    assert eff["pre_repo_reachable"] is False and eff["health_retries"] == 0 and eff["health_status"] == 200
+    assert core.soak_minutes(eff) == 15
+    assert bad(core.precheck(snap(sessions=1), eff)) == {"no interactive sessions"}
+    assert old == frozen, "the frozen plan is not changed"
+    # One switch missing reads as on; one present is respected.
+    assert core.effective_config({**old, "pre_checks": False})["post_checks"] is True
+    assert core.effective_config({**old, "pre_checks": False})["pre_checks"] is False
+    new = cfg()
+    assert core.effective_config(new) == new and core.soak_minutes(new) == 0, "no soak without post-checks"
+    assert core.soak_minutes(cfg(post_checks=True, soak_minutes=7)) == 7
+
+
+def test_snapshot_arguments_follow_the_switches():
+    u = "http://127.0.0.1/h"
+    assert core.snapshot_args(cfg(health_urls=[u]), "pre") == {"health_urls": []}
+    on = cfg(health_urls=[u], pre_checks=True, health_status=204, health_retries=5)
+    assert core.snapshot_args(on, "pre") == {"health_urls": [u], "health_status": 204, "health_retries": 5}
+    assert core.snapshot_args(on, "post") == {"health_urls": []}
+
+
+@pytest.mark.parametrize("bad_", [{"health_status": 99}, {"health_status": 600}, {"health_retries": 11}, {"pre_checks": "yes"},
+                                  {"pre_playbook_timeout": 0}, {"post_playbook_id": "same"}, {"pre_playbook_id": "a b"}])
+def test_bad_check_settings_are_refused(bad_):
+    with pytest.raises(core.PlanError):
+        core.normalise_config(bad_)
 
 
 def verify(installed, target="2.0", scheme="deb", held=()):

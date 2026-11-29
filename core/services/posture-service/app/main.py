@@ -28,6 +28,7 @@ from .api.findings import router as findings_router
 from .api.hosts import router as hosts_router
 from .api.patching import router as patching_router
 from .api.policies import router as policies_router
+from .api.proxies import router as proxies_router
 from .config import get_settings
 from .database import engine
 from .deps import require_service_token
@@ -104,6 +105,10 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("POST", re.compile(r"^/api/v1/posture/patch-repos/?$"), "posture.patch_repo.create", "patch_repo"),
     ("PUT", re.compile(r"^/api/v1/posture/patch-repos/([^/]+)/?$"), "posture.patch_repo.update", "patch_repo"),
     ("DELETE", re.compile(r"^/api/v1/posture/patch-repos/([^/]+)/?$"), "posture.patch_repo.delete", "patch_repo"),
+    ("GET", re.compile(r"^/api/v1/posture/patch-proxies/?$"), "posture.patch_proxy.list", "patch_proxy"),
+    ("POST", re.compile(r"^/api/v1/posture/patch-proxies/?$"), "posture.patch_proxy.create", "patch_proxy"),
+    ("PUT", re.compile(r"^/api/v1/posture/patch-proxies/([^/]+)/?$"), "posture.patch_proxy.update", "patch_proxy"),
+    ("DELETE", re.compile(r"^/api/v1/posture/patch-proxies/([^/]+)/?$"), "posture.patch_proxy.delete", "patch_proxy"),
     ("GET", re.compile(r"^/api/v1/posture/patch-windows/?$"), "posture.patch_window.list", "patch_window"),
     ("POST", re.compile(r"^/api/v1/posture/patch-windows/?$"), "posture.patch_window.create", "patch_window"),
     ("PUT", re.compile(r"^/api/v1/posture/patch-windows/([^/]+)/?$"), "posture.patch_window.update", "patch_window"),
@@ -112,8 +117,11 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("POST", re.compile(r"^/api/v1/posture/patch-baselines/?$"), "posture.patch_baseline.create", "patch_baseline"),
     ("PUT", re.compile(r"^/api/v1/posture/patch-baselines/([^/]+)/?$"), "posture.patch_baseline.update", "patch_baseline"),
     ("DELETE", re.compile(r"^/api/v1/posture/patch-baselines/([^/]+)/?$"), "posture.patch_baseline.delete", "patch_baseline"),
+    ("GET", re.compile(r"^/api/v1/posture/patch-windows/([^/]+)/hosts/?$"), "posture.patch_window.hosts", "patch_window"),
+    ("GET", re.compile(r"^/api/v1/posture/hosts/([^/]+)/patch-history/?$"), "posture.host.patch_history", "host"),
     ("GET", re.compile(r"^/api/v1/posture/patches/?$"), "posture.patch.list", "patch_rollout"),
     ("POST", re.compile(r"^/api/v1/posture/patches/?$"), "posture.patch.create", "patch_rollout"),
+    ("POST", re.compile(r"^/api/v1/posture/patches/preview/?$"), "posture.patch.preview", "patch_rollout"),
     ("GET", re.compile(r"^/api/v1/posture/patches/([^/]+)/?$"), "posture.patch.view", "patch_rollout"),
     ("GET", re.compile(r"^/api/v1/posture/patches/([^/]+)/evidence/?$"), "posture.patch.evidence", "patch_rollout"),
     ("POST", re.compile(r"^/api/v1/posture/patches/([^/]+)/approve/?$"), "posture.patch.approve", "patch_rollout"),
@@ -202,6 +210,7 @@ app.include_router(feeds_router, prefix="/api/v1")
 app.include_router(findings_router, prefix="/api/v1")
 app.include_router(patching_router, prefix="/api/v1")
 app.include_router(policies_router, prefix="/api/v1")
+app.include_router(proxies_router, prefix="/api/v1")
 
 
 @app.get("/api/v1/internal/plugins", dependencies=[Depends(require_service_token)])

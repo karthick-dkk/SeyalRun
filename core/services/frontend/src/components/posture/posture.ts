@@ -18,6 +18,33 @@ export interface PostureHost {
   collected_at?: string | null
   status: 'ok' | 'stale' | 'failed' | 'never'
   last_error?: string | null
+  // Patching redesign (docs/PATCHING-REDESIGN-CONTRACT.md). Optional: an older
+  // posture-service does not send them, and the views must still render.
+  ip?: string
+  ips?: string[]
+  group_ids?: string[]
+  groups?: { id: string; name: string; path: string }[]
+  tags?: Record<string, string>
+  findings?: { critical: number; high: number; medium: number; low: number }
+  kev?: boolean
+  last_patched?: { rollout_id: string; name: string; at: string } | null
+  rollout?: { id: string; name: string; status: string } | null
+  window?: { id: string; name: string } | null
+}
+
+export const SEV4 = ['critical', 'high', 'medium', 'low'] as const
+export type Sev4 = typeof SEV4[number]
+export const findingCounts = (h: any): Record<Sev4, number> => ({
+  critical: h?.findings?.critical || 0, high: h?.findings?.high || 0,
+  medium: h?.findings?.medium || 0, low: h?.findings?.low || 0,
+})
+/** "Production › prod-web" -> "prod-web". */
+export const leafOf = (path: string) => (path || '').split('›').map((s) => s.trim()).filter(Boolean).pop() || path
+/** Days since the last patch, or Infinity when never patched. */
+export function daysSincePatched(h: any): number {
+  const at = h?.last_patched?.at
+  if (!at) return Infinity
+  return Math.max(0, Math.floor((Date.now() - new Date(at).getTime()) / 86400000))
 }
 
 // Older API versions do not send the flag: a missing one counts as known.

@@ -187,6 +187,16 @@ const router = createRouter({
       component: () => import('@/views/PatchingView.vue'),
     },
     {
+      path: '/patching/new',
+      name: 'patch-new',
+      component: () => import('@/views/PatchNewRolloutView.vue'),
+    },
+    {
+      path: '/patching/settings',
+      name: 'patch-settings',
+      component: () => import('@/views/PatchSettingsView.vue'),
+    },
+    {
       path: '/patching/:id',
       name: 'patch-rollout',
       component: () => import('@/views/PatchRolloutView.vue'),

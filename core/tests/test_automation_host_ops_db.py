@@ -24,7 +24,7 @@ for _mod in ("fastapi", "sqlalchemy", "asyncpg", "httpx", "redis"):
 CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/automation-service"
 SECRET = "auto-test-secret-" + "x" * 32
-DB = "automation_hostops_test"
+DB = "automation_hostops_test" + os.environ.get("POSTURE_TEST_DB_SUFFIX", "")    # suffix: parallel checkouts, one server
 H1, H2 = "00000001-0000-4000-8000-000000000000", "00000002-0000-4000-8000-000000000000"
 
 
@@ -63,13 +63,14 @@ def run_case(svc, monkeypatch, body):
     from libs.servicetoken import mint
 
     svc.runner.LIVE_RUNS.clear()
-    w = SimpleNamespace(production={H2}, executed=[], block=asyncio.Event(), audit=[])
+    w = SimpleNamespace(production={H2}, executed=[], block=asyncio.Event(), audit=[], kw={})
 
     async def prod(ids):
         return bool(set(ids) & w.production)
 
     async def execute(run_id, executor, request, settings=None, **kw):
         w.executed.append(run_id)
+        w.kw[run_id] = {**kw, "params": dict(request.params)}
         await w.block.wait()
 
     async def log_action(**kw):
@@ -931,4 +932,40 @@ def test_an_approved_run_never_also_claims_approval_was_not_required(svc, monkey
         await call("POST", f"/job-runs/{r['run_id']}/approve", uid="bob", code=202)
         params = (await get(svc, r["run_id"])).params
         assert params["_approved_by"] == "bob" and no_marker(svc, params)
+    run_case(svc, monkeypatch, body)
+
+
+def test_health_check_playbook_run_gets_its_extra_vars_and_time_limit(svc, monkeypatch):
+    async def body(call, w):
+        t = await template(call, name="pb", script_content="check-app", timeout_seconds=3600)
+        got = await call("GET", f"/internal/posture/hook-templates/{t['id']}")
+        base = {"job_template_id": t["id"], "expect_updated_at": got["updated_at"], "host_id": H1, "requested_by": "erin"}
+        extra = {"seyalrun_phase": "post", "seyalrun_rollout_id": "r-1",
+                 "seyalrun_changes": [{"name": "openssl", "arch": "amd64", "old": "1", "new": "2"}]}
+        r = await call("POST", "/internal/posture/hook-runs", code=202, extra_vars=extra, timeout_minutes=10, **base)
+        await asyncio.sleep(0.02)
+        sent = w.kw[r["run_id"]]
+        assert sent["timeout_seconds"] == 600, "tightens the template's hour"
+        assert {k: sent["params"][k] for k in extra} == extra and sent["params"]["script_content"] == "check-app"
+        stored = (await get(svc, r["run_id"])).params
+        assert stored["seyalrun_phase"] == "post"
+        # never extends the template's own limit
+        await call("PUT", f"/job-templates/{t['id']}", code=200, timeout_seconds=120)
+        got = await call("GET", f"/internal/posture/hook-templates/{t['id']}")
+        base["expect_updated_at"] = got["updated_at"]
+        r = await call("POST", "/internal/posture/hook-runs", code=202, extra_vars=extra, timeout_minutes=60, **base)
+        await asyncio.sleep(0.02)
+        assert w.kw[r["run_id"]]["timeout_seconds"] == 120
+        # only the seyalrun_* variables: anything else could change what the template runs
+        n = len(w.executed)
+        for bad in ({"script_content": "id"}, {"use_sudo": True}, {"_credential_id": "x"}, {"seyalrun_phase": "x"}):
+            await call("POST", "/internal/posture/hook-runs", code=400, extra_vars=bad, **base)
+        for minutes in (0, 121):
+            await call("POST", "/internal/posture/hook-runs", code=422, timeout_minutes=minutes, **base)
+        await asyncio.sleep(0.02)
+        assert len(w.executed) == n
+        # without them, a drain hook is built exactly as before
+        r = await call("POST", "/internal/posture/hook-runs", code=202, **base)
+        await asyncio.sleep(0.02)
+        assert not any(k.startswith("seyalrun_") for k in w.kw[r["run_id"]]["params"]) and w.kw[r["run_id"]]["timeout_seconds"] == 120
     run_case(svc, monkeypatch, body)

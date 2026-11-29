@@ -88,6 +88,52 @@ async def hosts_in_groups(group_ids: set[str]) -> set[str]:
         raise _upstream_error("inventory-service", exc) from exc
 
 
+async def hosts_with_tags(selectors: list[str]) -> set[str]:
+    """Hosts whose EFFECTIVE tags match any of the selectors (inventory's
+    /internal/host-tag-members, the matcher tag grants use). Fails closed with 502,
+    and a selector inventory calls malformed is a 400: a rollout must never target
+    fewer, or other, hosts than the operator picked."""
+    if not selectors:
+        return set()
+    s = get_settings()
+    try:
+        r = await client().get(f"{s.inventory_service_url}/api/v1/internal/host-tag-members",
+                               params=[("selectors", x) for x in selectors], headers=_token("inventory-service"))
+        r.raise_for_status()
+        data = r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise _upstream_error("inventory-service", exc) from exc
+    if data.get("invalid"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="invalid tag selector: " + ", ".join(str(x)[:80] for x in data["invalid"][:5]))
+    return set(data.get("host_ids") or [])
+
+
+async def host_groups() -> list[dict]:
+    """Every host group as [{id, name, parent_id}] — one call, for group names and
+    paths. Raises 502 when inventory cannot answer."""
+    s = get_settings()
+    try:
+        r = await client().get(f"{s.inventory_service_url}/api/v1/host-groups", headers=_token("inventory-service"))
+        r.raise_for_status()
+        return r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise _upstream_error("inventory-service", exc) from exc
+
+
+async def inventory_host_full(host_id: str) -> dict | None:
+    """One host as the list returns it (group_ids, effective_tags), or None."""
+    s = get_settings()
+    try:
+        r = await client().get(f"{s.inventory_service_url}/api/v1/hosts/{host_id}", headers=_token("inventory-service"))
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise _upstream_error("inventory-service", exc) from exc
+
+
 async def visible_host_ids(caller: Caller) -> set[str] | None:
     """None = every host. Otherwise the ids this caller may see — the same
     resolution api-gateway's PAM host filter uses (identity-service authz,
@@ -229,13 +275,20 @@ async def hook_template(template_id: str) -> dict:
 
 
 async def hook_run(*, template_id: str, expect_updated_at: str, host_id: str, requested_by: str, approval: dict | None,
-                   accountable: list[str] | None = None) -> dict:
+                   accountable: list[str] | None = None, extra_vars: dict | None = None,
+                   timeout_minutes: int | None = None) -> dict:
+    """A drain/undrain hook or a health-check playbook. ``extra_vars``: only the
+    seyalrun_* variables automation-service accepts."""
     s = get_settings()
+    body = {"job_template_id": template_id, "expect_updated_at": expect_updated_at,
+            "host_id": host_id, "requested_by": requested_by, "approval": approval,
+            "accountable_user_ids": accountable or []}
+    if extra_vars:
+        body["extra_vars"] = extra_vars
+    if timeout_minutes:
+        body["timeout_minutes"] = timeout_minutes
     return await _call("POST", s.automation_service_url, "automation-service", "/api/v1/internal/posture/hook-runs",
-                       subject=requested_by, json_body={
-                           "job_template_id": template_id, "expect_updated_at": expect_updated_at,
-                           "host_id": host_id, "requested_by": requested_by, "approval": approval,
-                           "accountable_user_ids": accountable or []})
+                       subject=requested_by, json_body=body)
 
 
 async def notify(*, user_id: str | None, severity: str, title: str, message: str = "", source_id: str | None = None) -> None:

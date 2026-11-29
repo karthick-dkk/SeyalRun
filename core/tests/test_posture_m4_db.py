@@ -29,7 +29,7 @@ CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/posture-service"
 SECRET = "m4-test-secret-" + "x" * 32
 H = [f"{i:08d}-0000-4000-8000-000000000000" for i in range(6)]
-DB = "posture_m4_test"
+DB = "posture_m4_test" + os.environ.get("POSTURE_TEST_DB_SUFFIX", "")    # suffix: parallel checkouts, one server
 
 
 def payload(kind: str, recs: list[str]) -> list[str]:
@@ -58,6 +58,11 @@ class World:
         self.undrain_broken = False
         self.posts = 0
         self.actions: list[tuple] = []           # (automation action, op) per host-op request
+        self.playbook_fails: set[str] = set()    # template ids whose run fails
+        self.playbook_runs: list[dict] = []      # health-check playbook requests
+        self.repo_down: set[str] = set()         # hosts whose metadata refresh fails
+        self.health: dict[str, str] = {}         # url -> status code the hosts answer
+        self.playbook_hang = False               # a playbook run that never finishes
 
     def _finish(self, rid, lines, rc=0):
         self.runs[rid] = {"status": "success" if rc == 0 else "failed", "exit_code": rc, "output_lines": lines, "live": False}
@@ -77,8 +82,12 @@ class World:
         if op == "snapshot":
             free = 10 if host_id in self.low_disk else 5_000_000
             recs = ["V\t1", f"B\tboot{self.boot[host_id]}", "K\tk", "I\tsystemd", f"A\t/\t{free}", "L\ttcp:0.0.0.0:22",
-                    "D\t/", "U\t0", *[f"S\t{s}" for s in sorted(self.services[host_id])]]
+                    "D\t/", "U\t0", *[f"S\t{s}" for s in sorted(self.services[host_id])],
+                    *[f"H\t{u}\t{self.health.get(u, '000')}" for u in args.get("health_urls") or []]]
             self._finish(rid, payload("SNAP", recs))
+        elif op == "refresh":
+            self._finish(rid, ["E: Failed to fetch http://m/d"] if host_id in self.repo_down else ["ok"],
+                         100 if host_id in self.repo_down else 0)
         elif op == "upgrade":
             recs = applied.get("recs")
             if recs is None:
@@ -102,8 +111,21 @@ class World:
             self._finish(rid, payload("PKG", ["M\tapt"]))
         return {"run_id": rid, "status": "pending"}
 
-    async def hook_run(self, *, template_id, expect_updated_at, host_id, requested_by, approval, accountable=None):
+    async def hook_run(self, *, template_id, expect_updated_at, host_id, requested_by, approval, accountable=None,
+                       extra_vars=None, timeout_minutes=None):
         self.args.append((template_id, host_id, {}, accountable))
+        if extra_vars is not None:
+            self.playbook_runs.append({"template": template_id, "host": host_id, "vars": extra_vars,
+                                       "timeout": timeout_minutes, "updated_at": expect_updated_at})
+            rid = str(uuid.uuid4())
+            self.calls.append((template_id, host_id, "", approval))
+            if self.playbook_hang:
+                self.runs[rid] = {"status": "running", "live": True, "output_lines": []}
+                return {"run_id": rid, "status": "pending"}
+            ok = template_id not in self.playbook_fails
+            self._finish(rid, [f"[host:{host_id}] TASK [check app] ok={int(ok)}", f"[host:{host_id}] PLAY RECAP failed={int(not ok)}"],
+                         0 if ok else 2)
+            return {"run_id": rid, "status": "pending"}
         if self.undrain_broken and template_id == "undrain-1":
             raise self.upstream(409, "hook template changed")
         rid = str(uuid.uuid4())
@@ -200,18 +222,47 @@ def run_case(env, monkeypatch, body):
     async def fake_log(**kw):
         w.audit.append(kw)
 
+    w.inventory = inventory
+    w.ups: dict[str, int] = {}
+    # Effective tags as inventory computes them.
+    w.tags = {h: ({"env": "prod", "app": "db"} if i in (1, 3) else {"env": "dev"}) for i, h in enumerate(H)}
+    for h in inventory:
+        h["effective_tags"] = w.tags[h["id"]]
+    groups = [{"id": "g1", "name": "Production", "parent_id": None}, {"id": "g1-web", "name": "prod-web", "parent_id": "g1"},
+              {"id": "clu", "name": "cluster-a", "parent_id": None}]
+
     async def inv_hosts():
-        return inventory
+        w.ups["inventory_hosts"] = w.ups.get("inventory_hosts", 0) + 1
+        return w.inventory
+
+    async def host_groups():
+        w.ups["host_groups"] = w.ups.get("host_groups", 0) + 1
+        return groups
+
+    async def inv_host_full(hid):
+        return next((h for h in w.inventory if h["id"] == hid), None)
+
+    async def hosts_with_tags(selectors):
+        """inventory's /internal/host-tag-members: OR of selectors, AND within one."""
+        out = set()
+        for sel in selectors:
+            pairs = [x.split("=", 1) for x in sel.split(",")]
+            if not all(len(pr) == 2 and pr[0] for pr in pairs):
+                from fastapi import HTTPException
+                raise HTTPException(status_code=400, detail=f"invalid tag selector: {sel}")
+            out |= {h for h, t in w.tags.items() if all(t.get(k) == v for k, v in pairs)}
+        return out
 
     async def inv_host(hid):
         return next((h for h in inventory if h["id"] == hid), None)
 
     async def visible_ids(caller):
+        w.ups["visible_host_ids"] = w.ups.get("visible_host_ids", 0) + 1
         return None if caller.sees_all_hosts else {H[5]}
 
     async def visible_hosts(caller):
         ids = await visible_ids(caller)
-        return [h for h in inventory if ids is None or h["id"] in ids]
+        return [h for h in await inv_hosts() if ids is None or h["id"] in ids]
 
     async def hosts_in_groups(group_ids):
         """inventory's /internal/host-group-members: the groups and their descendants."""
@@ -224,7 +275,8 @@ def run_case(env, monkeypatch, body):
         return {h["id"] for h in inventory if any(under(g) for g in h["group_ids"])}
 
     monkeypatch.setattr(audit, "log_action", fake_log)
-    for name, fn in (("hosts_in_groups", hosts_in_groups), ("inventory_hosts", inv_hosts), ("inventory_host", inv_host), ("visible_host_ids", visible_ids),
+    for name, fn in (("hosts_with_tags", hosts_with_tags), ("host_groups", host_groups), ("inventory_host_full", inv_host_full),
+                     ("hosts_in_groups", hosts_in_groups), ("inventory_hosts", inv_hosts), ("inventory_host", inv_host), ("visible_host_ids", visible_ids),
                      ("visible_hosts", visible_hosts), ("host_op_run", w.host_op_run), ("hook_run", w.hook_run),
                      ("hook_template", w.hook_template), ("job_run", w.job_run), ("notify", w.notify), ("zabbix", w.zabbix)):
         monkeypatch.setattr(clients, name, fn)
@@ -323,7 +375,7 @@ def test_rollout_patches_reboots_rescans_and_closes(env, monkeypatch):
     async def body(w, api, drive, engine, models, scanning):
         d = await drive(await make(api))
         assert d["status"] == "completed", [d["waiting"], d["counts"], *[(h["wave"], h["status"], h["step"], h["error"]) for h in d["host_rows"]]]
-        assert d["counts"] == {"done": 6} and d["waves"] >= 3
+        assert d["counts"] == {"done": 6} and d["wave_count"] >= 3 and len(d["waves"]) == d["wave_count"]
         waves = {h["host_id"]: h["wave"] for h in d["host_rows"]}
         assert waves[H[0]] != waves[H[1]], "cluster peers in one wave"
         assert all(v == "2.0" for v in w.version.values()) and all(v == 2 for v in w.boot.values())
@@ -414,7 +466,7 @@ def test_lost_run_is_restarted_with_the_same_token(env, monkeypatch):
 
 def test_new_zabbix_problem_during_soak_halts(env, monkeypatch):
     async def body(w, api, drive, engine, models, scanning):
-        rid = await make(api)
+        rid = await make(api, post_checks=True)     # the soak is an optional post-check
         orig = w.host_op_run
 
         async def op_run(**kw):
@@ -874,4 +926,368 @@ def test_hook_that_needs_its_own_approval_is_planned(env, monkeypatch):
             return {**await w.hook_template(tid), "requires_approval": True}
         monkeypatch.setattr(_pkg("clients"), "hook_template", gated)
         await api("POST", "/patches", code=201, name="r", group_ids=["g1"], ignore_window=True, config=CFG)
+    run_case(env, monkeypatch, body)
+
+
+# ── patching redesign (3.0.0-alpha.11) ───────────────────────────────────────
+
+def test_switches_off_run_only_the_basic_checks_and_no_soak(env, monkeypatch):
+    """Off (the default): no session/Zabbix/cluster/repository/health/playbook pre-check,
+    no ignored services or health post-check, and no soak even with soak_minutes set."""
+    async def body(w, api, drive, engine, models, scanning):
+        w.problems = {h: [{"trigger_id": "7", "name": "old problem"}] for h in H}
+        u = "http://127.0.0.1:8080/health"
+        rid = await make(api, soak_minutes=30, block_on_sessions=True, health_urls=[u],
+                         pre_playbook_id="pb-1", post_playbook_id="same")
+        d = await drive(rid)
+        assert d["status"] == "completed" and not any(e["event"] == "wave_soaking" for e in d["events"])
+        names = {c["name"] for h in d["host_rows"] for c in h["checks"]}
+        assert not names & {"no interactive sessions", "no open Zabbix problems", "cluster peers healthy",
+                            "repositories reachable", f"health {u}"}
+        assert not any("playbook" in n for n in names) and w.playbook_runs == []
+        assert not any(op == "refresh" for op, *_ in w.calls)
+        assert all(a.get("health_urls") == [] for op, _, a, _ in w.args if op == "snapshot")
+        assert d["effective_config"]["pre_checks"] is False and d["config"]["pre_checks"] is False
+    run_case(env, monkeypatch, body)
+
+
+def test_switches_on_run_the_optional_checks_and_playbooks_in_order(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        u = "http://127.0.0.1:8080/health"
+        w.health = {u: "204"}
+        rid = await make(api, pre_checks=True, post_checks=True, health_urls=[u], health_status=204, health_retries=4,
+                         pre_playbook_id="pb-1", pre_playbook_timeout=7, post_playbook_id="same")
+        d = await drive(rid)
+        assert d["status"] == "completed", [(h["status"], h["error"]) for h in d["host_rows"]]
+        order = [op for op, h, _, _ in w.calls if h == H[0]]
+        assert order == ["repo_apply", "snapshot", "refresh", "pb-1", "drain-1", "upgrade", "facts", "reboot", "snapshot",
+                         "pb-1", "facts", "undrain-1"], order
+        snaps = [a for op, h, a, _ in w.args if op == "snapshot" and h == H[0]]
+        assert all(a == {"health_urls": [u], "health_status": 204, "health_retries": 4} for a in snaps)
+        runs = [x for x in w.playbook_runs if x["host"] == H[0]]
+        assert [x["vars"]["seyalrun_phase"] for x in runs] == ["pre", "post"]
+        assert all(x["vars"]["seyalrun_rollout_id"] == rid and x["updated_at"] == "t1" for x in runs)
+        assert "seyalrun_changes" not in runs[0]["vars"] and runs[1]["vars"]["seyalrun_changes"][0]["new"] == "2.0"
+        assert runs[0]["timeout"] == 7 and runs[1]["timeout"] == 10
+        row = next(h for h in d["host_rows"] if h["host_id"] == H[0])
+        names = {(c["phase"], c["name"]) for c in row["checks"]}
+        assert {("pre", "repositories reachable"), ("pre", "pre-check playbook pb-1"), ("post", "post-check playbook pb-1"),
+                ("pre", f"health {u}"), ("post", f"health {u}"), ("pre", "no open Zabbix problems")} <= names
+        assert d["pre_playbook"] == "pb-1" and d["post_playbook"] == "pb-1"
+        ev = await api("GET", f"/patches/{rid}/evidence")
+        assert all("PLAY RECAP" in " ".join(h["playbooks"]["pre"]) and h["playbooks"]["post"] for h in ev["hosts"])
+        # Everyone who edited the playbook is accountable for the rollout's runs.
+        assert all("hook-editor" in (acc or []) for *_, acc in w.args)
+    run_case(env, monkeypatch, body)
+
+
+def test_failed_pre_check_playbook_or_repository_fails_the_host_untouched(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        w.playbook_fails = {"pb-1"}
+        d = await drive(await make(api, pre_checks=True, pre_playbook_id="pb-1"))
+        assert d["status"] == "halted" and "pre-check playbook pb-1" in d["host_rows"][0]["error"]
+        assert not any(op in ("upgrade", "drain-1") for op, *_ in w.calls) and w.maintenance == {}
+    run_case(env, monkeypatch, body)
+
+    async def body2(w, api, drive, engine, models, scanning):
+        w.repo_down = set(H)
+        d = await drive(await make(api, pre_checks=True))
+        assert d["status"] == "halted" and "repositories reachable" in d["host_rows"][0]["error"]
+        assert not any(op == "upgrade" for op, *_ in w.calls)
+    run_case(env, monkeypatch, body2)
+
+    async def body3(w, api, drive, engine, models, scanning):
+        # pre_repo_reachable off: no refresh even with the optional pre-checks on.
+        d = await drive(await make(api, pre_checks=True, pre_repo_reachable=False, pre_cluster=False))
+        assert d["status"] == "completed" and not any(op == "refresh" for op, *_ in w.calls)
+        assert not any(c["name"] == "cluster peers healthy" for h in d["host_rows"] for c in h["checks"])
+    run_case(env, monkeypatch, body3)
+
+
+def test_failed_post_check_playbook_runs_before_undrain_and_leaves_the_host_drained(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        w.playbook_fails = {"pb-2"}
+        d = await drive(await make(api, post_checks=True, post_playbook_id="pb-2"))
+        row = next(h for h in d["host_rows"] if h["status"] == "failed")
+        assert d["status"] == "halted" and "post-check playbook pb-2" in row["error"] and row["drained"]
+        assert not any(op == "undrain-1" and h == row["host_id"] for op, h, *_ in w.calls)
+    run_case(env, monkeypatch, body)
+
+
+def test_old_frozen_plan_keeps_every_check_it_had(env, monkeypatch):
+    """A plan frozen before the switches has no pre_checks/post_checks: read as on."""
+    async def body(w, api, drive, engine, models, scanning):
+        new = ("pre_checks", "post_checks", "pre_health", "post_health", "health_status", "health_retries", "pre_cluster",
+               "pre_repo_reachable", "pre_playbook_id", "pre_playbook_timeout", "post_playbook_id", "post_playbook_timeout",
+               "proxy", "proxy_families", "proxy_remove_after")
+        rid = await make(api)
+        async with scanning.SessionLocal() as s:
+            row = await s.get(models.PatchRollout, rid)
+            plan = {k: v for k, v in row.plan.items() if k not in ("pre_playbook", "post_playbook", "targets")}
+            plan["config"] = {k: v for k, v in plan["config"].items() if k not in new}
+            row.plan = plan
+            await s.commit()
+        orig = w.host_op_run
+
+        async def op_run(**kw):
+            if kw["op"] == "reboot":
+                w.problems[kw["host_id"]] = [{"trigger_id": "9", "name": "disk latency"}]
+            return await orig(**kw)
+        monkeypatch.setattr(_pkg("clients"), "host_op_run", op_run)
+        d = await drive(rid)
+        # the new-problem check after the wave ran, as it always did
+        assert d["status"] == "halted" and "Zabbix problem" in d["status_reason"]
+        assert any(c["name"] == "no open Zabbix problems" for h in d["host_rows"] for c in h["checks"])
+        assert not any(op == "refresh" for op, *_ in w.calls), "no check the old plan did not have"
+        assert d["effective_config"]["pre_checks"] is True and "pre_checks" not in d["config"]
+    run_case(env, monkeypatch, body)
+
+    async def body2(w, api, drive, engine, models, scanning):
+        # The same problem with a new plan and post-checks off: no soak, no check.
+        orig = w.host_op_run
+
+        async def op_run(**kw):
+            if kw["op"] == "reboot":
+                w.problems[kw["host_id"]] = [{"trigger_id": "9", "name": "disk latency"}]
+            return await orig(**kw)
+        monkeypatch.setattr(_pkg("clients"), "host_op_run", op_run)
+        d = await drive(await make(api))
+        assert d["status"] == "completed"
+    run_case(env, monkeypatch, body2)
+
+
+def test_preview_stores_nothing_and_validates_like_create(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        from sqlalchemy import func, select
+
+        async def count():
+            async with scanning.SessionLocal() as s:
+                return [(await s.execute(select(func.count()).select_from(m))).scalar_one()
+                        for m in (models.PatchRollout, models.RolloutHost, models.RolloutEvent)]
+        win = await api("POST", "/patch-windows", code=201, name="w", timezone="UTC", days=[0], start="02:00", duration_minutes=60)
+        n = len(w.audit)
+        body_ = {"name": "r", "group_ids": ["g1"], "window_id": win["id"], "config": CFG}
+        p = await api("POST", "/patches/preview", **body_)
+        assert await count() == [0, 0, 0] and not any(a.get("critical") for a in w.audit[n:])
+        assert p["hosts"] == 6 and p["packages"] == 6 and p["security_updates"] == 6 and p["kev"] == 0
+        assert sum(x["hosts"] for x in p["waves"]) == 6 and [x["index"] for x in p["waves"]] == list(range(len(p["waves"])))
+        assert p["proxy"] == {"host_setting": {"direct": p["hosts"]}, "conflicts": []} and p["skipped"] == [] and p["config"]["pre_checks"] is False
+        assert p["window"]["id"] == win["id"] and p["window"]["name"] == "w" and "open_now" in p["window"] and p["window"]["next_open"]
+        r = await api("POST", "/patches", code=201, **body_)
+        assert r["hosts"] == p["hosts"] and r["wave_count"] == len(p["waves"])
+        # the same refusals as create
+        for bad, code in (({"config": {"max_failuers": 1}}, 400), ({"window_id": None}, 400), ({"host_ids": ["nope"], "group_ids": []}, 404),
+                          ({"config": {**CFG, "post_playbook_id": "same"}}, 400)):
+            await api("POST", "/patches/preview", code=code, **{**body_, **bad})
+            await api("POST", "/patches", code=code, **{**body_, **bad})
+        await api("POST", "/patches/preview", uid="v", role="operator", code=403, **body_)
+        await api("POST", "/patches/preview", kiosk=H[0], code=403, **body_)
+        # a skipped host is named, with why
+        w.inventory[2]["os_type"] = "windows"
+        p = await api("POST", "/patches/preview", **{**body_, "window_id": None, "ignore_window": True})
+        assert p["skipped"] == [{"host_id": H[2], "hostname": "h2", "reason": "not an enabled Linux host"}] and p["window"] is None
+    run_case(env, monkeypatch, body)
+
+
+def test_tag_targets_are_resolved_by_inventory(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        from fastapi import HTTPException
+
+        r = await api("POST", "/patches", code=201, name="t", tag_selectors=["env=prod,app=db"], ignore_window=True, config=CFG)
+        d = await api("GET", f"/patches/{r['id']}")
+        assert sorted(h["host_id"] for h in d["host_rows"]) == [H[1], H[3]]
+        await api("POST", f"/patches/{r['id']}/cancel", reason="next")
+        # OR of selectors, union with hosts
+        p = await api("POST", "/patches/preview", name="t", tag_selectors=["app=db", "env=nope"], host_ids=[H[5]],
+                      ignore_window=True, config=CFG)
+        assert p["hosts"] == 3
+        listed = (await api("GET", "/patches"))["items"][0]
+        assert listed["targets"] == "tag env=prod,app=db" and listed["scope"] == "security"
+        await api("POST", "/patches/preview", code=400, name="t", tag_selectors=["no-equals"], ignore_window=True, config=CFG)
+
+        async def down(selectors):
+            raise HTTPException(status_code=502, detail="inventory-service unreachable")
+        monkeypatch.setattr(_pkg("clients"), "hosts_with_tags", down)
+        await api("POST", "/patches", code=502, name="t", tag_selectors=["env=prod"], ignore_window=True, config=CFG)
+        # a scoped admin's tag target never reaches a host it cannot see
+    run_case(env, monkeypatch, body)
+
+
+def test_tag_client_fails_closed(env):
+    import httpx
+
+    _pkg("config").get_settings.cache_clear()
+    clients = _pkg("clients")
+    from fastapi import HTTPException
+
+    async def go(handler):
+        old = clients._client
+        clients._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            return await clients.hosts_with_tags(["env=prod", "app=db"])
+        finally:
+            await clients._client.aclose()
+            clients._client = old
+
+    seen = []
+
+    def ok(req):
+        seen.append(req.url.params.get_list("selectors"))
+        return httpx.Response(200, json={"selectors": {}, "host_ids": ["a", "b"], "invalid": []})
+    assert asyncio.run(go(ok)) == {"a", "b"} and seen == [["env=prod", "app=db"]]
+    for handler, code in ((lambda r: httpx.Response(500), 502), (lambda r: httpx.Response(200, content=b"<html>"), 502),
+                          (lambda r: httpx.Response(200, json={"host_ids": ["a"], "invalid": ["app=db"]}), 400)):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(go(handler))
+        assert exc.value.status_code == code
+
+
+def test_rollout_list_and_detail_fields(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        rid = await make(api)
+        item = (await api("GET", "/patches"))["items"][0]
+        assert item["progress"] == {"done": 0, "running": 0, "failed": 0, "skipped": 0, "pending": 6, "total": 6}
+        assert item["targets"] == "Production" and item["scope"] == "security"
+        d = await drive(rid)
+        item = (await api("GET", "/patches"))["items"][0]
+        assert item["progress"]["done"] == 6 and item["progress"]["total"] == 6
+        row = next(h for h in d["host_rows"] if h["host_id"] == H[4])
+        assert row["fqdn"] == "h4" and row["ip"] == "10.0.0.1" and row["group_names"] == ["prod-web"] and row["production"] is False
+        assert next(h for h in d["host_rows"] if h["host_id"] == H[0])["production"] is True
+        assert sum(x["total"] for x in d["waves"]) == 6 and all(x["done"] == x["total"] for x in d["waves"])
+        assert {g for x in d["waves"] for g in x["groups"]} == {"Production", "prod-web", "cluster-a"}
+        kinds = [e["event"] for e in d["events"]]     # newest first
+        assert kinds[0] == "completed" and kinds[-1] == "created" and {"at", "event", "by", "detail", "host_id"} <= set(d["events"][0])
+        seen = await api("GET", f"/patches/{rid}", uid="v", role="viewer")
+        assert [x["total"] for x in seen["waves"] if x["total"]] == [1] and seen["progress"]["total"] == 1
+    run_case(env, monkeypatch, body)
+
+    async def body2(w, api, drive, engine, models, scanning):
+        r = await api("POST", "/patches", code=201, name="f", finding_ids=[f"f-{H[5]}"[:36]], ignore_window=True, config=CFG)
+        assert r["targets"] == "From findings · 1 hosts"
+        r = await api("POST", "/patches", code=201, name="h", host_ids=[H[0], H[1]], ignore_window=True, config=CFG)
+        assert r["targets"] == "2 hosts"
+    run_case(env, monkeypatch, body2)
+
+
+def test_a_server_is_in_at_most_one_window(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        base = {"timezone": "UTC", "days": [0, 3], "start": "02:00", "duration_minutes": 120}
+        a = await api("POST", "/patch-windows", code=201, name="a", group_ids=["g1-web"], **base)
+        assert a["group_ids"] == ["g1-web"] and a["group_names"] == ["prod-web"] and a["servers"] == 1
+        assert {"open_now", "next_open", "closes_at"} <= set(a) and a["next_open"]
+        # g1 covers its child g1-web, so H[4] would be in both
+        r = await api("POST", "/patch-windows", code=409, name="b", group_ids=["g1"], **base)
+        assert "h4" in r["detail"] and "'a'" in r["detail"] and "'b'" in r["detail"]
+        b = await api("POST", "/patch-windows", code=201, name="b", group_ids=["clu"], **base)
+        assert b["servers"] == 2
+        await api("PUT", f"/patch-windows/{b['id']}", code=409, name="b", group_ids=["clu", "g1-web"], **base)
+        await api("PUT", f"/patch-windows/{a['id']}", name="a", group_ids=["g1-web"], **{**base, "start": "03:00"})  # itself is fine
+        assert {x["name"]: x["servers"] for x in await api("GET", "/patch-windows")} == {"a": 1, "b": 2}
+        hosts = await api("GET", f"/patch-windows/{b['id']}/hosts")
+        assert hosts == [{"host_id": H[0], "hostname": "h0", "ip": "10.0.0.1"}, {"host_id": H[1], "hostname": "h1", "ip": "10.0.0.1"}]
+        # a scoped reader counts and lists only what it may see
+        assert (await api("GET", f"/patch-windows/{b['id']}/hosts", uid="v", role="viewer")) == []
+        assert {x["name"]: x["servers"] for x in await api("GET", "/patch-windows", uid="v", role="viewer")} == {"a": 0, "b": 0}
+        await api("GET", "/patch-windows/nope/hosts", code=404)
+        await api("POST", "/patch-windows", uid="v", role="operator", code=403, name="c", group_ids=[], **base)
+
+        async def down():
+            from fastapi import HTTPException
+            raise HTTPException(status_code=502, detail="inventory-service unreachable")
+        monkeypatch.setattr(_pkg("clients"), "host_groups", down)
+        await api("POST", "/patch-windows", code=502, name="c", group_ids=["g1"], **base)
+        # reading (and a save that needs no check) does not depend on inventory: servers is unknown, not 0
+        assert [x["servers"] for x in await api("GET", "/patch-windows")] == [None, None]
+        assert (await api("POST", "/patch-windows", code=201, name="d", group_ids=[], **base))["servers"] is None
+        async with scanning.SessionLocal() as s:
+            from sqlalchemy import func, select
+            assert (await s.execute(select(func.count()).select_from(models.PatchWindow))).scalar_one() == 3
+    run_case(env, monkeypatch, body)
+
+
+def test_hosts_list_fields_in_a_fixed_number_of_calls(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        from sqlalchemy import event
+
+        win = await api("POST", "/patch-windows", code=201, name="nightly", group_ids=["g1-web"], timezone="UTC", days=[0],
+                        start="02:00", duration_minutes=60)
+        async with scanning.SessionLocal() as s:
+            f = await s.get(models.PostureFinding, f"f-{H[0]}"[:36])
+            f.severity, f.kev = "critical", True
+            await s.commit()
+        await drive(await make(api, cluster_group_ids=[]))
+        rid = await make(api, cluster_group_ids=[])           # still pending: holds every host
+        rows = {h["host_id"]: h for h in await api("GET", "/hosts")}
+        h0, h4 = rows[H[0]], rows[H[4]]
+        assert h0["ip"] == "10.0.0.1" and h0["group_ids"] == ["clu", "g1"]
+        assert h0["groups"] == [{"id": "clu", "name": "cluster-a", "path": "cluster-a"}, {"id": "g1", "name": "Production", "path": "Production"}]
+        assert h4["groups"] == [{"id": "g1-web", "name": "prod-web", "path": "Production › prod-web"}]
+        assert rows[H[1]]["tags"] == {"env": "prod", "app": "db"}
+        assert h4["window"] == {"id": win["id"], "name": "nightly"} and h0["window"] is None
+        assert h0["last_patched"]["name"] == "r" and h0["last_patched"]["at"]
+        assert h0["rollout"] == {"id": rid, "name": "r", "status": "approved"}
+        # findings were fixed by the first rollout: reopen two to count them
+        async with scanning.SessionLocal() as s:
+            for hid, sev, kev in ((H[0], "critical", True), (H[1], "medium", False)):
+                f = await s.get(models.PostureFinding, f"f-{hid}"[:36])
+                f.status, f.severity, f.kev = "open", sev, kev
+            await s.commit()
+        rows = {h["host_id"]: h for h in await api("GET", "/hosts")}
+        assert rows[H[0]]["findings"] == {"critical": 1, "high": 0, "medium": 0, "low": 0} and rows[H[0]]["kev"] is True
+        assert rows[H[1]]["findings"]["medium"] == 1 and rows[H[1]]["kev"] is False
+
+        # fixed cost: the same number of statements and upstream calls for 2 hosts as for 6
+        stmts = []
+        bind = scanning.SessionLocal.kw["bind"].sync_engine
+        listener = lambda *a, **k: stmts.append(1)  # noqa: E731
+        event.listen(bind, "before_cursor_execute", listener)
+        try:
+            costs = []
+            for inv in (w.inventory[:2], w.inventory):
+                keep, w.inventory = w.inventory, inv
+                stmts.clear()
+                w.ups.clear()
+                assert len(await api("GET", "/hosts")) == len(inv)
+                costs.append((len(stmts), dict(w.ups)))
+                w.inventory = keep
+        finally:
+            event.remove(bind, "before_cursor_execute", listener)
+        assert costs[0] == costs[1], costs
+        assert costs[1][1] == {"inventory_hosts": 1, "visible_host_ids": 1, "host_groups": 1}
+
+        # a scoped reader gets only its host
+        seen = await api("GET", "/hosts", uid="v", role="viewer")
+        assert [h["host_id"] for h in seen] == [H[5]]
+        one = await api("GET", f"/hosts/{H[4]}")
+        assert one["groups"] == h4["groups"] and one["window"]["name"] == "nightly" and "ips" not in one
+    run_case(env, monkeypatch, body)
+
+
+def test_patch_history_has_the_host_visibility(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        await drive(await make(api, cluster_group_ids=[]))
+        r2 = await make(api, cluster_group_ids=[])
+        hist = await api("GET", f"/hosts/{H[5]}/patch-history")
+        assert [x["rollout_id"] for x in hist][0] == r2 and len(hist) == 2
+        assert hist[1]["status"] == "completed" and hist[1]["host_status"] == "done" and hist[1]["packages"] == 1
+        assert hist[0]["host_status"] == "pending" and hist[0]["packages"] == 1 and hist[0]["name"] == "r"
+        assert len(await api("GET", f"/hosts/{H[5]}/patch-history", uid="v", role="viewer")) == 2
+        # outside the caller's scope it does not exist, the same as GET /hosts/{id}
+        for path in (f"/hosts/{H[0]}", f"/hosts/{H[0]}/patch-history"):
+            r = await api("GET", path, uid="v", role="viewer", code=404)
+            assert r == {"detail": "host not found"}
+        await api("GET", f"/hosts/{H[5]}/patch-history", uid="k", kiosk=H[5])
+        await api("GET", f"/hosts/{H[0]}/patch-history", uid="k", kiosk=H[5], code=404)
+        await api("GET", "/hosts/00000009-0000-4000-8000-000000000000/patch-history", code=404)
+    run_case(env, monkeypatch, body)
+
+
+def test_playbook_that_overruns_its_time_limit_fails_the_check(env, monkeypatch):
+    async def body(w, api, drive, engine, models, scanning):
+        w.playbook_hang = True
+        monkeypatch.setattr(engine, "PLAYBOOK_GRACE", engine.timedelta(minutes=-1))
+        d = await drive(await make(api, pre_checks=True, pre_playbook_id="pb-1", pre_playbook_timeout=1))
+        assert d["status"] == "halted" and "did not finish within 1 min" in d["host_rows"][0]["error"]
+        assert not any(op == "upgrade" for op, *_ in w.calls)
     run_case(env, monkeypatch, body)
