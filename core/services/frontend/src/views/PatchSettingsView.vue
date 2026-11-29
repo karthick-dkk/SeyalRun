@@ -727,6 +727,9 @@ async function submitProxy() {
 
 <style scoped>
 .sect { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 12px; }
+/* Flex and grid children default to min-width: auto, so a wide table would widen the
+   page instead of scrolling inside its .tw box. */
+.stack, .stack > *, .sect > * { min-width: 0; }
 .sect > .sh { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .cardp { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }

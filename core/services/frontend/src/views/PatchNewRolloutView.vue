@@ -456,7 +456,7 @@ async function loadAll() {
   hosts.value = ((ph || []) as any[]).map((h) => {
     const i = invById.get(h.host_id) || {}
     return {
-      host_id: h.host_id, hostname: h.hostname || h.name || i.name || h.host_id, ip: h.ip || i.ip || '',
+      host_id: h.host_id, hostname: h.name || i.name || h.hostname || h.host_id, ip: h.ip || i.ip || '',
       group_ids: h.group_ids || i.group_ids || [], tags: h.tags || i.effective_tags || i.tags || {}, os_family: h.os_family,
     }
   }).sort((a, b) => a.hostname.localeCompare(b.hostname))

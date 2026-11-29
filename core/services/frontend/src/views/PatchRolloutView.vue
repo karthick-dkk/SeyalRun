@@ -71,8 +71,8 @@
               <tbody>
                 <tr v-for="h in selRows" :key="h.host_id" :class="{ sel: selHost?.host_id === h.host_id }">
                   <td style="white-space:normal;min-width:180px">
-                    <router-link class="nm mono" :to="`/posture/hosts/${h.host_id}`">{{ h.hostname }}</router-link>
-                    <span v-if="h.fqdn && h.fqdn !== h.hostname" class="s2 mono">{{ h.fqdn }}</span>
+                    <router-link class="nm mono" :to="`/posture/hosts/${h.host_id}`">{{ h.name || h.hostname }}</router-link>
+                    <span v-if="h.fqdn && h.fqdn !== (h.name || h.hostname)" class="s2 mono">{{ h.fqdn }}</span>
                     <span v-if="metaOf(h)" class="s2">{{ metaOf(h) }}</span>
                   </td>
                   <td>
@@ -94,7 +94,7 @@
                     <span :style="{ color: h.status === 'failed' ? 'var(--bad)' : undefined }">{{ nowOf(h) }}</span>
                     <span v-if="h.drained || h.in_maintenance" class="s2">{{ [h.drained && 'Drained', h.in_maintenance && 'In maintenance'].filter(Boolean).join(' · ') }}</span>
                   </td>
-                  <td class="r"><button class="btn sm" type="button" :aria-pressed="selHost?.host_id === h.host_id" :aria-label="`Log and checks for ${h.hostname}`" @click="selHostId = h.host_id">Log</button></td>
+                  <td class="r"><button class="btn sm" type="button" :aria-pressed="selHost?.host_id === h.host_id" :aria-label="`Log and checks for ${h.name || h.hostname}`" @click="selHostId = h.host_id">Log</button></td>
                 </tr>
               </tbody>
             </table></div>
@@ -103,7 +103,7 @@
             <!-- Selected host: checks, changes, runs, actions -->
             <div v-if="selHost" class="panel" aria-live="polite">
               <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
-                <b>{{ selHost.hostname }} · {{ panelTitle }}</b>
+                <b>{{ selHost.name || selHost.hostname }} · {{ panelTitle }}</b>
                 <span class="b" :class="panelState.kind">{{ panelState.text }}</span>
               </div>
               <div v-if="selHost.error" class="callout" style="--c:var(--bad)" role="status">{{ selHost.error }}</div>
@@ -170,7 +170,7 @@
     <!-- Reason dialog -->
     <div v-if="dlg" class="modal-overlay" @click.self="dlg = null">
       <div class="modal" role="dialog" aria-modal="true" :aria-label="dlg.label" style="width:min(480px,96vw)">
-        <div class="modal-header"><span>{{ dlg.label }}<span v-if="dlg.host" class="muted" style="font-weight:400;margin-left:8px">{{ dlg.host.hostname }}</span></span><button class="btn sm ib g" type="button" aria-label="Close" @click="dlg = null">×</button></div>
+        <div class="modal-header"><span>{{ dlg.label }}<span v-if="dlg.host" class="muted" style="font-weight:400;margin-left:8px">{{ dlg.host.name || dlg.host.hostname }}</span></span><button class="btn sm ib g" type="button" aria-label="Close" @click="dlg = null">×</button></div>
         <div class="modal-body stack" style="gap:12px">
           <p v-if="dlg.hint" class="muted" style="margin:0">{{ dlg.hint }}</p>
           <label for="pr-reason" class="lbl">Reason (at least 3 characters)</label>
@@ -301,19 +301,21 @@ const waveCards = computed<WaveCard[]>(() => {
     const running = hs.length ? n('running') : a.running || 0
     const failed = hs.length ? n('failed') + n('rolled_back') : a.failed || 0
     const pending = hs.length ? n('pending') : a.pending || 0
-    const skipped = hs.length ? n('skipped') + n('cancelled') : 0
+    const cancelled = hs.length ? n('cancelled') : 0
+    const skipped = hs.length ? n('skipped') + cancelled : 0
     const name = waveName(i, waveTotal.value)
     const groups: string[] = a.groups || [...new Set(hs.flatMap((h) => h.group_names || []))]
     const st = r.value?.status
     let state = 'Waiting', kind = 'off'
-    if (failed) { state = 'Failed'; kind = 'bad' }
+    if (total && cancelled === total) { state = st === 'rejected' ? 'Not run' : 'Cancelled'; kind = 'off' }
+    else if (failed) { state = 'Failed'; kind = 'bad' }
     else if (running) { state = 'Running'; kind = 'info' }
     else if (total && done + skipped === total) { state = 'Done'; kind = 'ok' }
     else if (i === curWave.value && r.value?.soak_until && done) { state = 'Soaking'; kind = 'info' }
     else if (i < curWave.value) { state = 'Done'; kind = 'ok' }
     else if (st === 'cancelled' || st === 'rejected') { state = 'Not run'; kind = 'off' }
     let detail: string
-    if (state === 'Waiting' || state === 'Not run') detail = `${total} host${total === 1 ? '' : 's'}${groups.length ? ' · ' + groups.slice(0, 3).join(', ') : ''}`
+    if (state === 'Waiting' || state === 'Not run' || state === 'Cancelled') detail = `${total} host${total === 1 ? '' : 's'}${groups.length ? ' · ' + groups.slice(0, 3).join(', ') : ''}`
     else if (state === 'Done') detail = `${done} of ${total} hosts${i < curWave.value || st === 'completed' ? ' · wave passed' : ''}`
     else if (state === 'Soaking') detail = `${done} of ${total} done · soak until ${hhmm(r.value.soak_until)}`
     else detail = [done && `${done} done`, running && `${running} running`, failed && `${failed} failed`, pending && `${pending} to do`].filter(Boolean).join(', ')
@@ -397,9 +399,9 @@ async function copyIp(h: any) {
 const events = computed<any[]>(() => r.value?.events || [])
 const allEvents = ref(false)
 const shownEvents = computed(() => (allEvents.value ? events.value : events.value.slice(0, 12)))
-const hostName = (hid: string) => rows.value.find((h) => h.host_id === hid)?.hostname || hid
+const hostName = (hid: string, fallback = '') => { const h = rows.value.find((x) => x.host_id === hid); return h?.name || h?.hostname || fallback || hid }
 function eventText(e: any) {
-  const who = e.host_id ? `${hostName(e.host_id)}: ` : ''
+  const who = e.host_id ? `${hostName(e.host_id, e.host_name)}: ` : ''
   const by = e.by ? ` by ${e.by}` : ''
   return `${who}${label(String(e.event || '').replace(/^host_/, ''))}${by}${e.detail ? ` (${e.detail})` : ''}`
 }

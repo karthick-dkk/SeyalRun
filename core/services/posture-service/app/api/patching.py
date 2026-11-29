@@ -915,10 +915,14 @@ async def get_rollout(rollout_id: str, caller: Caller = Depends(get_caller), ses
     allowed = await _visible_rollout(caller, r)
     hosts = [h for h in await _hosts(session, r.id) if allowed is None or h.host_id in allowed]
     plan_by = {h["host_id"]: h for h in r.plan["hosts"]}
-    inv, prow, index = await _host_facts(session, [h.host_id for h in hosts])
-    groups_of = {hid: [index.names.get(g, g) for g in sorted(x.get("group_ids") or [])] for hid, x in inv.items()}
     events = (await session.execute(select(RolloutEvent).where(RolloutEvent.rollout_id == r.id)
                                     .order_by(RolloutEvent.id.desc()).limit(300))).scalars().all()
+    events = [e for e in events if allowed is None or e.host_id is None or e.host_id in allowed]
+    # Event hosts too: a host left out of the plan has events but no row.
+    ids = list(dict.fromkeys([h.host_id for h in hosts] + [e.host_id for e in events if e.host_id]))
+    inv, prow, index = await _host_facts(session, ids)
+    groups_of = {hid: [index.names.get(g, g) for g in sorted(x.get("group_ids") or [])] for hid, x in inv.items()}
+    name_of = {hid: x.get("name") or "" for hid, x in inv.items()}
     blocked = caller.user_id in set(r.accountable_ids or [])
     return {**_rollout_out(r, (await _counts(session, [r.id], allowed))[r.id], allowed), "config": r.plan["config"],
             "effective_config": engine.config_of(r), "waves": _waves_out(r, hosts, groups_of),
@@ -928,12 +932,14 @@ async def get_rollout(rollout_id: str, caller: Caller = Depends(get_caller), ses
             "can_approve": caller.is_admin and not caller.kiosk_host_id and r.status == "pending_approval" and not blocked,
             "approve_blocked_reason": "you created this rollout or edited something it uses" if blocked else "",
             "host_rows": [{**_host_out(h), "production": plan_by[h.host_id]["production"],
+                           "name": name_of.get(h.host_id) or h.hostname,
                            "fqdn": (prow[h.host_id].hostname if h.host_id in prow and prow[h.host_id].hostname else h.hostname),
                            "ip": (inv.get(h.host_id) or {}).get("ip") or "", "group_names": groups_of.get(h.host_id, []),
                            "packages": plan_by[h.host_id]["packages"], "findings": plan_by[h.host_id]["findings"],
                            "repos": [x["slug"] for x in plan_by[h.host_id]["repos"]]} for h in hosts],
-            "events": [{"at": _iso(e.at), "event": e.event, "host_id": e.host_id, "by": e.by, "detail": e.detail}
-                       for e in events if allowed is None or e.host_id is None or e.host_id in allowed]}
+            "events": [{"at": _iso(e.at), "event": e.event, "host_id": e.host_id,
+                        "host_name": name_of.get(e.host_id, "") if e.host_id else "", "by": e.by, "detail": e.detail}
+                       for e in events]}
 
 
 class ApproveIn(BaseModel):
