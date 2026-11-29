@@ -187,6 +187,27 @@ and `proxy_remove`.
 
 The credential reaches the host only inside the job, never in logs or evidence.
 
+As built (proxy branch):
+- `hosts` is a count (null when inventory cannot answer); `mirrors` is a list of slugs.
+- GET is admin only too (`require_fleet_admin`). DELETE's 409 `detail` names the mirror or rollout.
+- `credential_id` must be a vault credential of type password with a username (400 otherwise).
+- Plan host entries gain `proxy: {id, name, url, families, no_proxy, credential_id, mode, scope} | null`.
+  `scope` is `rollout` when the proxy's mode is `rollout` or `proxy_remove_after` is set. Plans made
+  before this have no `proxy` key and skip the step.
+- Preview: `proxy_core.rollout_proxy_summary(session, cfg, host_ids, names)` returns
+  `{"host_setting": {...}, "conflicts": [{host_id, hostname, proxies, chosen}]}`.
+- Host page: `POST /posture/hosts/{id}/packages` accepts `op: proxy_apply` (the host's default proxy)
+  and `proxy_remove` (any SeyalRun-written setting).
+- Secret path: automation-service's package_ops executor reads the login from inventory
+  `/internal/credentials/{id}/secret` (audited `credential.secret_issued`) while it builds the job,
+  masks it, and sends it inside the launcher script on SSH stdin. The launcher writes it to a 0600 file
+  in the root-only op dir; the worker reads and deletes it. It is never in argv, posture's DB, the plan,
+  events, evidence or job params. Mirror files that need it carry `@@SRCRED:<id>:<field>@@` marks that
+  the worker fills in on the host.
+- apt has no domain or CIDR bypass, so `no_proxy` becomes `DIRECT` entries for host names only.
+  dnf/yum have no `no_proxy` setting; it is not applied there.
+- A mirror's `proxy_id` null means the mirror has no proxy of its own (the host-level setting applies).
+
 The rollout engine applies the effective proxy for the host before `repos`. It removes it at
 release when the proxy's mode is `rollout` or `proxy_remove_after` is set.
 

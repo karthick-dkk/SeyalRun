@@ -4,7 +4,7 @@ All state is in the database, so a restart of this service or of automation-serv
 resumes a rollout where it was. A step is repeated only by asking automation-service
 for an operation with the SAME token, which the host itself refuses to run twice.
 
-Per host:  repos → precheck → maintenance → drain → patch → facts → reboot →
+Per host:  proxy → repos → precheck → maintenance → drain → patch → facts → reboot →
            postcheck → rescan → undrain → release → finish
 A failure stops that host where it is. A host that was already changed stays drained
 and in maintenance until a person releases it; the rollout halts once more hosts have
@@ -40,7 +40,7 @@ from .models import (
 logger = logging.getLogger(__name__)
 
 NEXT, WAIT = "next", "wait"
-STEPS = ("repos", "precheck", "maintenance", "drain", "patch", "facts", "reboot", "postcheck", "rescan",
+STEPS = ("proxy", "repos", "precheck", "maintenance", "drain", "patch", "facts", "reboot", "postcheck", "rescan",
          "undrain", "release", "finish")
 LIVE_ROLLOUT = ("approved", "running", "paused", "halted")
 _DONE = {"success", "failed", "error", "cancelled", "rejected", "timeout"}
@@ -183,6 +183,43 @@ def _tail(run: dict, n: int = 3) -> str:
 
 
 # ── steps ────────────────────────────────────────────────────────────────────
+
+async def step_proxy(session, r, rh):
+    """The host's effective package proxy, before the mirrors are read. With none, only
+    a proxy SeyalRun wrote for a rollout is taken away; the host's own setting stays."""
+    plan = host_plan(r, rh.host_id)
+    if "proxy" not in plan:         # planned before package proxies existed
+        return NEXT
+    px = plan["proxy"]
+    if px:
+        op, args = "proxy_apply", {"proxy": {k: px[k] for k in ("url", "families", "no_proxy", "credential_id", "scope")}}
+    else:
+        op, args = "proxy_remove", {"only": "rollout"}
+    run = await _host_job(session, r, rh, "proxy", "package_ops", op, args)
+    if run is None:
+        return WAIT
+    if run["status"] != "success":
+        raise StepFailed("the package proxy could not be set: " + _tail(run))
+    return NEXT
+
+
+async def _release_proxy(session, r, rh):
+    """At release: take away a proxy written for this rollout only. A failure is
+    recorded, not fatal: the host is patched and must still leave maintenance."""
+    px = host_plan(r, rh.host_id).get("proxy")
+    if not px or px.get("scope") != "rollout" or "proxy" not in (rh.runs or {}):
+        return NEXT
+    try:
+        run = await _host_job(session, r, rh, "proxy_release", "package_ops", "proxy_remove", {"only": "rollout"})
+    except StepFailed as exc:
+        add_event(session, r.id, "proxy_not_removed", host_id=rh.host_id, detail=str(exc))
+        return NEXT
+    if run is None:
+        return WAIT
+    if run["status"] != "success":
+        add_event(session, r.id, "proxy_not_removed", host_id=rh.host_id, detail=_tail(run))
+    return NEXT
+
 
 async def step_repos(session, r, rh):
     # Also with no mirrors: files of a mirror that was removed must not stay in use.
@@ -474,6 +511,8 @@ async def step_undrain(session, r, rh):
 
 
 async def step_release(session, r, rh):
+    if await _release_proxy(session, r, rh) == WAIT:
+        return WAIT
     if rh.maintenance_id:
         await session.commit()
         try:
@@ -501,7 +540,7 @@ async def step_rollback(session, r, rh):
     return NEXT
 
 
-_HANDLERS = {"repos": step_repos, "precheck": step_precheck, "maintenance": step_maintenance, "drain": step_drain,
+_HANDLERS = {"proxy": step_proxy, "repos": step_repos, "precheck": step_precheck, "maintenance": step_maintenance, "drain": step_drain,
              "patch": step_patch, "facts": step_facts, "reboot": step_reboot, "postcheck": step_postcheck,
              "rescan": step_rescan, "undrain": step_undrain, "release": step_release, "rollback": step_rollback}
 

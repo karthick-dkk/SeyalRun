@@ -20,13 +20,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, clients, facts, rollout_core as core, rollout_engine as engine, scanning
+from .. import audit, clients, facts, proxy_core, rollout_core as core, rollout_engine as engine, scanning
 from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_admin, require_fleet_admin
 from ..models import (
     PackageOp,
     PatchBaseline,
+    PatchProxy,
     PatchRepo,
     PatchRollout,
     PatchWindow,
@@ -103,12 +104,19 @@ class RepoIn(BaseModel):
     gpg_key: str = Field(max_length=32768)
     group_ids: list[str] = Field(default_factory=list, max_length=200)
     enabled: bool = True
+    # The package proxy this mirror is reached through; None = no proxy of its own.
+    proxy_id: str | None = Field(default=None, max_length=36)
 
 
 def _repo_out(r: PatchRepo) -> dict:
     return {"id": r.id, "slug": r.slug, "family": r.family, "base_url": r.base_url, "suite": r.suite,
             "components": r.components, "gpg_key": r.gpg_key, "group_ids": list(r.group_ids or []),
-            "enabled": bool(r.enabled), "updated_at": _iso(r.updated_at)}
+            "enabled": bool(r.enabled), "proxy_id": r.proxy_id, "updated_at": _iso(r.updated_at)}
+
+
+async def _check_repo_proxy(session: AsyncSession, p: RepoIn) -> None:
+    if p.proxy_id is not None and await session.get(PatchProxy, p.proxy_id) is None:
+        raise _bad("proxy_id: no such package proxy")
 
 
 def _check_repo(p: RepoIn) -> None:
@@ -134,9 +142,10 @@ async def list_repos(caller: Caller = Depends(get_caller), session: AsyncSession
 async def create_repo(payload: RepoIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                       session: AsyncSession = Depends(get_session)):
     _check_repo(payload)
+    await _check_repo_proxy(session, payload)
     row = PatchRepo(id=str(uuid.uuid4()), **payload.model_dump(), editor_ids=[caller.user_id])
     await _audit_critical(request, caller, "posture.patch_repo.create", "patch_repo", row.id,
-                          {"slug": row.slug, "base_url": row.base_url, "group_ids": row.group_ids})
+                          {"slug": row.slug, "base_url": row.base_url, "group_ids": row.group_ids, "proxy_id": row.proxy_id})
     session.add(row)
     await _commit_unique(session, "a repo with this slug")
     return _repo_out(row)
@@ -147,8 +156,10 @@ async def update_repo(repo_id: str, payload: RepoIn, request: Request, caller: C
                       session: AsyncSession = Depends(get_session)):
     row = await _get(session, PatchRepo, repo_id, "repo")
     _check_repo(payload)
+    await _check_repo_proxy(session, payload)
     await _audit_critical(request, caller, "posture.patch_repo.update", "patch_repo", row.id,
-                          {"slug": payload.slug, "base_url": payload.base_url, "group_ids": payload.group_ids})
+                          {"slug": payload.slug, "base_url": payload.base_url, "group_ids": payload.group_ids,
+                           "proxy_id": payload.proxy_id})
     for k, v in payload.model_dump().items():
         setattr(row, k, v)
     row.editor_ids = _editors(row.editor_ids, caller.user_id)
@@ -174,8 +185,32 @@ async def repos_for(session: AsyncSession, inv: dict, host: PostureHost | None) 
     rows = (await session.execute(select(PatchRepo).where(PatchRepo.enabled.is_(True), PatchRepo.family == fam)
                                   .order_by(PatchRepo.slug))).scalars().all()
     hit = [r for r in rows if groups & set(r.group_ids or [])]
-    return ([{"slug": r.slug, "family": r.family, "base_url": r.base_url, "suite": r.suite, "components": r.components,
-              "gpg_key": r.gpg_key} for r in hit], sorted({e for r in hit for e in r.editor_ids or []}))
+    # A mirror reached through a proxy carries it (url and vault credential id, never
+    # the secret); automation-service writes it into that mirror's own definition.
+    pids = sorted({r.proxy_id for r in hit if r.proxy_id})
+    px = {p.id: p for p in (await session.execute(select(PatchProxy).where(PatchProxy.id.in_(pids)))).scalars().all()} if pids else {}
+    out, editors = [], {e for r in hit for e in r.editor_ids or []}
+    for r in hit:
+        d = {"slug": r.slug, "family": r.family, "base_url": r.base_url, "suite": r.suite, "components": r.components,
+             "gpg_key": r.gpg_key}
+        via = proxy_core.repo_proxy(px.get(r.proxy_id)) if r.proxy_id else None
+        if via:
+            d["proxy"] = via
+            editors |= set(px[r.proxy_id].editor_ids or [])
+        out.append(d)
+    return out, sorted(editors)
+
+
+async def freeze_proxies(session: AsyncSession, cfg: dict, hosts: list[dict]) -> list[str]:
+    """Freeze each planned host's effective package proxy into its plan entry (never
+    the secret). Returns the ids of everyone who edited a proxy in use."""
+    try:
+        chosen, _, editors = await proxy_core.rollout_proxies(session, cfg, [h["host_id"] for h in hosts])
+    except proxy_core.ProxyError as exc:
+        raise _bad(str(exc)) from exc
+    for h in hosts:
+        h["proxy"] = chosen[h["host_id"]]
+    return editors
 
 
 # ── package operations on one host ───────────────────────────────────────────
@@ -187,7 +222,7 @@ class PackageRef(BaseModel):
 
 
 class PackageOpIn(BaseModel):
-    op: str = Field(pattern="^(plan|refresh|install|upgrade|remove|purge|hold|unhold|pin|repo_apply)$")
+    op: str = Field(pattern="^(plan|refresh|install|upgrade|remove|purge|hold|unhold|pin|repo_apply|proxy_apply|proxy_remove)$")
     packages: list[PackageRef] = Field(default_factory=list, max_length=500)
 
 
@@ -214,6 +249,8 @@ async def package_op(host_id: str, payload: PackageOpIn, request: Request, calle
     repos, editors = await repos_for(session, full, host)
     args: dict = {"repos": repos} if payload.op == "repo_apply" else {
         "packages": [p.model_dump() for p in payload.packages], "repo_mode": "managed" if repos else "host"}
+    if payload.op in ("proxy_apply", "proxy_remove"):
+        args, editors = await _proxy_op_args(session, payload.op, host_id)
     op = PackageOp(id=str(uuid.uuid4()), host_id=host_id, op=payload.op, args=args, status="queued",
                    result={"accountable": editors},
                    requested_by=caller.user_id, requested_by_name=caller.username)
@@ -229,6 +266,20 @@ async def package_op(host_id: str, payload: PackageOpIn, request: Request, calle
     session.add(op)
     await session.commit()
     return _op_out(op)
+
+
+async def _proxy_op_args(session: AsyncSession, op: str, host_id: str) -> tuple[dict, list[str]]:
+    """From the host page: apply the host's own default proxy, or remove whatever
+    proxy setting SeyalRun wrote."""
+    if op == "proxy_remove":
+        return {"only": "any"}, []
+    proxies = await proxy_core.all_proxies(session)
+    chosen, _ = await proxy_core.defaults(session, proxies)
+    p = proxy_core.frozen(chosen[host_id], {"proxy_families": list(proxy_core.FAMILIES)}) if host_id in chosen else None
+    if p is None:
+        raise _bad("no package proxy applies to this host")
+    editors = next((list(x.editor_ids or []) for x in proxies if x.id == p["id"]), [])
+    return {"proxy": {k: p[k] for k in ("url", "families", "no_proxy", "credential_id", "scope")}}, editors
 
 
 class RebootIn(BaseModel):
@@ -545,6 +596,7 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
                                     "fixed": f.fixed_version} for f in found if f.package in covered]})
     if not hosts:
         raise _bad("no host to patch: " + "; ".join(f"{n}: {w}" for _, n, w in skipped[:5]))
+    accountable += await freeze_proxies(session, cfg, hosts)
     plan = {"config": cfg, "window": window, "hosts": hosts, "waves": core.plan_waves(hosts, cfg),
             "drain_hook": await _hook_ref(cfg["drain_template_id"], "drain", accountable),
             "undrain_hook": await _hook_ref(cfg["undrain_template_id"], "undrain", accountable)}

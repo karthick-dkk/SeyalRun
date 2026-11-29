@@ -333,7 +333,7 @@ def test_rollout_patches_reboots_rescans_and_closes(env, monkeypatch):
         # Every run on a host carries the rollout's approval.
         assert all("alice" in (acc or []) for op, *_, acc in w.args)
         order = [op for op, h, _, _ in w.calls if h == H[0]]
-        assert order == ["repo_apply", "snapshot", "drain-1", "upgrade", "facts", "reboot", "snapshot", "facts", "undrain-1"], order
+        assert order == ["proxy_remove", "repo_apply", "snapshot", "drain-1", "upgrade", "facts", "reboot", "snapshot", "facts", "undrain-1"], order
         csvr = await api("GET", f"/patches/{d['id']}/evidence?format=csv")
         assert "CVE-2026-1" in csvr.text and "alice" in csvr.text
     run_case(env, monkeypatch, body)
@@ -388,7 +388,7 @@ def test_pre_check_failure_changes_nothing(env, monkeypatch):
         w.low_disk = set(H)
         d = await drive(await make(api))
         assert d["status"] == "halted" and "disk /" in d["host_rows"][0]["error"]
-        assert {op for op, *_ in w.calls} == {"repo_apply", "snapshot", "notify"} and w.maintenance == {}
+        assert {op for op, *_ in w.calls} == {"proxy_remove", "repo_apply", "snapshot", "notify"} and w.maintenance == {}
     run_case(env, monkeypatch, body)
 
 

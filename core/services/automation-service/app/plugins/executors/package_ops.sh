@@ -14,6 +14,9 @@ unset LC_ALL
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mapfile -t A < "$dir/args"
 op="${A[0]}"; mode="${A[1]}"; items=("${A[@]:2}")
+# Vault logins handed over on stdin by host_op_launcher.sh: read once, deleted, never printed.
+SECRETS=""
+if [ -f "$dir/secrets" ]; then SECRETS="$(cat "$dir/secrets")"; rm -f "$dir/secrets"; fi
 find "$base" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null
 
 if command -v flock >/dev/null 2>&1; then
@@ -118,7 +121,7 @@ holds() {
     zypper) zypper --non-interactive --no-color locks 2>/dev/null | awk -F'|' 'NR>2 {gsub(/ /,"",$2); if ($2 != "") print $2}' ;;
   esac
 }
-S=(); for i in "${items[@]}"; do [ "$op" = repo_apply ] || S+=("$(spec "$i")"); done
+S=(); for i in "${items[@]}"; do case "$op" in repo_apply|proxy_apply|proxy_remove) ;; *) S+=("$(spec "$i")") ;; esac; done
 
 # Upgrades and plans leave held packages alone, by name, instead of failing or lying.
 if [ "$op" = upgrade ] || [ "$op" = plan ] || [ "$op" = rollback ]; then
@@ -248,6 +251,171 @@ sync_rpm_keys() {       # STATE_DIR WANTED_FILES
   rm -f "$state/.now"
 }
 
+# ── package proxy ────────────────────────────────────────────────────────────
+# The proxy SeyalRun sets for the package manager. The host's own values are kept
+# under PX_STATE before the first change and put back exactly by proxy_remove.
+# "scope" records whether the setting was written for a rollout only (removed after
+# it, and by any later rollout that has no proxy) or is kept. The login comes only
+# from SECRETS; it is written with printf (a builtin: never in a process list) into
+# files that are 0600 before it reaches them, and it is never printed.
+PX_STATE="$(dirname "$base")/proxy"
+PX_APT=/etc/apt/apt.conf.d/90seyalrun-proxy
+PX_ZYP=/etc/sysconfig/proxy
+PX_DNF_RX='^[ \t]*(proxy|proxy_username|proxy_password)[ \t]*='
+PX_ZYP_RX='^[ \t]*(PROXY_ENABLED|HTTP_PROXY|HTTPS_PROXY|NO_PROXY)[ \t]*='
+T=$'\t'; NL=$'\n'
+cred_field() {  # ID u|p|eu|ep: one part of a vault login from the job's stdin
+  local rest="$NL$SECRETS$NL" line u p eu
+  case "$1" in ''|*[!A-Za-z0-9-]*) return 1 ;; esac
+  case "$rest" in *"$NL$1$T"*) ;; *) return 1 ;; esac
+  line="${rest#*"$NL$1$T"}"; line="${line%%"$NL"*}"
+  u="${line%%"$T"*}"; line="${line#*"$T"}"
+  p="${line%%"$T"*}"; line="${line#*"$T"}"
+  eu="${line%%"$T"*}"
+  case "$2" in
+    u) printf '%s' "$u" | base64 -d ;;
+    p) printf '%s' "$p" | base64 -d ;;
+    eu) printf '%s' "$eu" ;;
+    ep) printf '%s' "${line#*"$T"}" ;;
+    *) return 1 ;;
+  esac
+}
+fill_creds() {  # FILE: the vault logins in place of their @@SRCRED:id:field@@ marks. 2 = none in it
+  local f="$1" s out="" mark id v
+  s="$(cat "$f"; printf x)"; s="${s%x}"
+  case "$s" in *@@SRCRED:*) ;; *) return 2 ;; esac
+  chmod 600 "$f" || return 1
+  while :; do
+    case "$s" in *@@SRCRED:*) ;; *) break ;; esac
+    out="$out${s%%@@SRCRED:*}"; s="${s#*@@SRCRED:}"
+    mark="${s%%@@*}"; s="${s#*@@}"; id="${mark%%:*}"
+    v="$(cred_field "$id" "${mark#*:}")" || { echo "the login of proxy credential $id was not handed over"; return 1; }
+    out="$out$v"
+  done
+  printf '%s' "$out$s" > "$f"
+}
+fmode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null || echo 644; }
+kv_edit() {     # FILE SECTION KEY_RX NEW OLD MODE
+  # In SECTION of FILE ("" = the whole file) the lines matching KEY_RX go to OLD and
+  # the lines of NEW take their place, right under the section header. Written to a
+  # 0600 file next to FILE, given MODE and moved over it. MODE "" = only fill OLD.
+  local f="$1" src="$1" tmp
+  tmp="$(dirname "$f")/.$(basename "$f").seyalrun"
+  [ -e "$f" ] || src=/dev/null
+  rm -f "$tmp" && : > "$tmp" && chmod 600 "$tmp" || return 1
+  awk -v sec="$2" -v rx="$3" -v new="$4" -v old="$5" '
+    function ins(  l) { while ((getline l < new) > 0) print l; close(new); done = 1 }
+    BEGIN { insec = (sec == ""); printf "" > old }
+    /^[ \t]*\[/ { insec = (sec != "" && $0 ~ ("^[ \t]*\\[" sec "\\][ \t]*$")); print; if (insec && !done) ins(); next }
+    insec && $0 ~ rx { print > old; next }
+    { print }
+    END { if (!done) { if (sec != "") print "[" sec "]"; ins() } close(old) }
+  ' "$src" > "$tmp" || { rm -f "$tmp"; return 1; }
+  if [ -z "$6" ]; then rm -f "$tmp"; return 0; fi
+  chmod "$6" "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+  if command -v restorecon >/dev/null 2>&1; then restorecon "$f" 2>/dev/null; fi
+  return 0
+}
+px_set() {      # NAME FILE SECTION KEY_RX NEW LOGIN(0|1)
+  local st="$PX_STATE" m
+  if [ ! -f "$st/$1.orig" ]; then
+    # The host's own values, kept before anything changes (an interrupted run keeps them too).
+    if [ -e "$2" ]; then fmode "$2" > "$st/$1.mode.tmp"; else echo absent > "$st/$1.mode.tmp"; fi
+    kv_edit "$2" "$3" "$4" /dev/null "$st/.$1.orig" "" && mv -f "$st/$1.mode.tmp" "$st/$1.mode" &&
+      mv -f "$st/.$1.orig" "$st/$1.orig" || return 1
+  fi
+  m="$(cat "$st/$1.mode")"
+  case "$m" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) m=644 ;; esac
+  [ "$6" = 1 ] && m=600
+  kv_edit "$2" "$3" "$4" "$5" "$st/.$1.discard" "$m" || return 1
+  rm -f "$st/.$1.discard"
+}
+px_unset() {    # NAME FILE SECTION KEY_RX
+  local st="$PX_STATE" m was
+  [ -f "$st/$1.orig" ] || return 0
+  was="$(cat "$st/$1.mode" 2>/dev/null)"; m="$was"
+  case "$m" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) m=644 ;; esac
+  kv_edit "$2" "$3" "$4" "$st/$1.orig" "$st/.$1.discard" "$m" || return 1
+  # A file that only SeyalRun created goes again once nothing else is in it.
+  if [ "$was" = absent ] && ! grep -qvE '^[[:space:]]*(\[main\])?[[:space:]]*$' "$2"; then rm -f -- "$2"; fi
+  rm -f "$st/$1.orig" "$st/$1.mode" "$st/.$1.discard"
+}
+px_family() { case "$pm" in apt) echo apt ;; dnf|yum) echo dnf ;; zypper) echo zypper ;; esac; }
+px_dnf_conf() {
+  if [ -n "${PX_DNF:-}" ]; then printf '%s' "$PX_DNF"; return 0; fi
+  local f=/etc/yum.conf
+  [ "$pm" = dnf ] && [ -e /etc/dnf/dnf.conf ] && f=/etc/dnf/dnf.conf
+  readlink -f "$f" 2>/dev/null || printf '%s' "$f"      # yum.conf is often a link to dnf.conf
+}
+px_remove() {   # rollout|any
+  local sc
+  case "$1" in rollout|any) ;; *) echo "refused: bad argument"; return 64 ;; esac
+  [ -d "$PX_STATE" ] || { echo "no package proxy set by SeyalRun on this host"; return 0; }
+  sc="$(cat "$PX_STATE/scope" 2>/dev/null)"
+  if [ "$1" = rollout ] && [ "$sc" != rollout ]; then
+    echo "no package proxy written for a rollout on this host${sc:+ (the kept setting stays)}"; return 0
+  fi
+  rm -f -- "$PX_APT" "$(dirname "$PX_APT")/.$(basename "$PX_APT").seyalrun" || return 73
+  px_unset dnf "$(px_dnf_conf)" main "$PX_DNF_RX" || { echo "the dnf/yum proxy setting could not be restored"; return 73; }
+  px_unset zyp "$PX_ZYP" "" "$PX_ZYP_RX" || { echo "the zypper proxy setting could not be restored"; return 73; }
+  rm -f "$PX_STATE/scope"
+  echo "package proxy removed; the host's own setting is back"
+}
+px_apply() {    # URL FAMILIES NO_PROXY|- SCOPE CREDENTIAL_ID|-
+  local url="$1" fams="$2" np="$3" scope="$4" cred="$5" fam login=0 eu ep u p sch hp full new h m r=0
+  case "$url" in http://?*|https://?*) ;; *) echo "refused: bad proxy URL"; return 64 ;; esac
+  case "$url" in *[!]A-Za-z0-9.:/[-]*) echo "refused: bad proxy URL"; return 64 ;; esac
+  case "${url#*://}" in */*) echo "refused: bad proxy URL"; return 64 ;; esac
+  case "$fams" in ''|*[!a-z,]*) echo "refused: bad families"; return 64 ;; esac
+  case "$np" in ''|*[!A-Za-z0-9.,:/-]*) echo "refused: bad no_proxy"; return 64 ;; esac
+  case "$scope" in keep|rollout) ;; *) echo "refused: bad scope"; return 64 ;; esac
+  case "$cred" in -) ;; ''|*[!A-Za-z0-9-]*) echo "refused: bad credential id"; return 64 ;; *) login=1 ;; esac
+  fam="$(px_family)"
+  case ",$fams," in *",$fam,"*) ;; *) echo "the proxy does not cover $fam"; px_remove rollout; return $? ;; esac
+  mkdir -p "$PX_STATE" && chmod 700 "$PX_STATE" || { echo "cannot create $PX_STATE"; return 73; }
+  sch="${url%%://*}"; hp="${url#*://}"; full="$url"
+  if [ "$login" = 1 ]; then
+    eu="$(cred_field "$cred" eu)" && ep="$(cred_field "$cred" ep)" ||
+      { echo "the proxy login was not handed over to this operation"; return 65; }
+    full="$sch://$eu:$ep@$hp"
+  fi
+  [ "$np" = - ] && np=""
+  new="$PX_STATE/.new"; rm -f "$new"; : > "$new" && chmod 600 "$new" || return 73
+  case "$fam" in
+    apt)
+      { echo "// SeyalRun package proxy: written and removed by SeyalRun, do not edit."
+        printf 'Acquire::http::Proxy "%s/";\nAcquire::https::Proxy "%s/";\n' "$full" "$full"
+        set -f; IFS=,
+        for h in $np; do
+          # apt matches one host name exactly: no domains, no networks.
+          case "$h" in */*|*:*) echo "note: apt cannot bypass the proxy for $h" >&2; continue ;; esac
+          printf 'Acquire::http::Proxy::%s "DIRECT";\nAcquire::https::Proxy::%s "DIRECT";\n' "${h#.}" "${h#.}"
+        done
+        unset IFS; set +f
+      } >> "$new" || r=73
+      m=644; [ "$login" = 1 ] && m=600
+      h="$(dirname "$PX_APT")/.$(basename "$PX_APT").seyalrun"
+      [ "$r" = 0 ] && cp "$new" "$h" && chmod "$m" "$h" && mv -f "$h" "$PX_APT" || r=73 ;;
+    dnf)
+      printf 'proxy=%s\n' "$url" >> "$new" || r=73
+      if [ "$login" = 1 ]; then
+        u="$(cred_field "$cred" u)" && p="$(cred_field "$cred" p)" || { rm -f "$new"; echo "the proxy login was not handed over"; return 65; }
+        printf 'proxy_username=%s\nproxy_password=%s\n' "$u" "$p" >> "$new" || r=73
+        u=; p=
+      fi
+      [ -z "$np" ] || echo "note: dnf and yum have no no_proxy setting; it is not applied on this host"
+      [ "$r" = 0 ] && { px_set dnf "$(px_dnf_conf)" main "$PX_DNF_RX" "$new" "$login" || r=73; } ;;
+    zypper)
+      h="localhost, 127.0.0.1${np:+, }${np//,/, }"
+      printf 'PROXY_ENABLED="yes"\nHTTP_PROXY="%s"\nHTTPS_PROXY="%s"\nNO_PROXY="%s"\n' "$full" "$full" "$h" >> "$new" || r=73
+      [ "$r" = 0 ] && { px_set zyp "$PX_ZYP" "" "$PX_ZYP_RX" "$new" "$login" || r=73; } ;;
+  esac
+  rm -f "$new"; full=; eu=; ep=
+  [ "$r" = 0 ] || { echo "the proxy setting could not be written"; return "$r"; }
+  printf '%s\n' "$scope" > "$PX_STATE/scope" || return 73
+  echo "package proxy for $fam: $sch://$hp (login: $([ "$login" = 1 ] && echo vault credential || echo none); $scope)"
+}
+
 snap > "$dir/before"
 rc=0
 case "$op" in
@@ -334,6 +502,9 @@ case "$op" in
       esac
     fi ;;
 
+  proxy_apply) px_apply "${items[@]}"; rc=$? ;;
+  proxy_remove) px_remove "${items[0]}"; rc=$? ;;
+
   repo_apply)
     want="$dir/want"; : > "$want"
     case "$pm" in
@@ -341,18 +512,24 @@ case "$op" in
       dnf|yum) rdir=/etc/yum.repos.d; kdir=/etc/pki/rpm-gpg; fam=rpm; pat='seyalrun-*.repo' ;;
       zypper) rdir=/etc/zypp/repos.d; kdir=/etc/zypp/seyalrun-keys; fam=zypp; pat='seyalrun-*.repo' ;;
     esac
+    xconf=; [ "$pm" = apt ] && xconf='/etc/apt/apt.conf.d/seyalrun-*.conf'
     mkdir -p "$rdir" "$kdir"
     for i in "${items[@]}"; do
       t="${i%%:*}"; rest="${i#*:}"; f="${rest%%:*}"; b="${rest#*:}"
       case "$f" in seyalrun-*) ;; *) echo "bad file name"; finish 64 ;; esac
       case "$f" in */*) echo "bad file name"; finish 64 ;; esac
       if [ "$t" = key ]; then d="$kdir"; elif [ "$t" = "$fam" ]; then d="$rdir"
+      elif [ "$t" = aptconf ] && [ "$pm" = apt ]; then d=/etc/apt/apt.conf.d       # a mirror's own proxy
       else echo "repo family $t does not fit this host ($fam)"; finish 65; fi
-      printf '%s' "$b" | base64 -d > "$d/.$f.tmp" && chmod 644 "$d/.$f.tmp" && mv -f "$d/.$f.tmp" "$d/$f" || finish 73
+      printf '%s' "$b" | base64 -d > "$d/.$f.tmp" || finish 73
+      # A mirror reached through a proxy with a login: 0600, filled in from the job's stdin.
+      fill_creds "$d/.$f.tmp"; r=$?
+      case "$r" in 0) ;; 2) chmod 644 "$d/.$f.tmp" || finish 73 ;; *) rm -f "$d/.$f.tmp"; finish 65 ;; esac
+      mv -f "$d/.$f.tmp" "$d/$f" || finish 73
       echo "$d/$f" >> "$want"
     done
     chmod 755 "$kdir"
-    for f in "$rdir"/$pat "$kdir"/seyalrun-*.asc; do
+    for f in "$rdir"/$pat "$kdir"/seyalrun-*.asc $xconf; do
       [ -e "$f" ] && ! grep -qxF -- "$f" "$want" && { echo "removing $f"; rm -f -- "$f"; }
     done
     # After the files: a key that cannot be removed must not keep its mirror in use.
