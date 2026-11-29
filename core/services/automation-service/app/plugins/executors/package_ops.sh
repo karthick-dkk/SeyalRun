@@ -302,7 +302,8 @@ kv_edit() {     # FILE SECTION KEY_RX NEW OLD MODE
   local f="$1" src="$1" tmp
   tmp="$(dirname "$f")/.$(basename "$f").seyalrun"
   [ -e "$f" ] || src=/dev/null
-  rm -f "$tmp" && : > "$tmp" && chmod 600 "$tmp" || return 1
+  # Created 0600 (umask), never chmod'ed after: a reader who opened a 0644 file keeps it.
+  rm -f "$tmp" && (umask 077 && : > "$tmp") && chmod 600 "$tmp" || return 1
   awk -v sec="$2" -v rx="$3" -v new="$4" -v old="$5" '
     function ins(  l) { while ((getline l < new) > 0) print l; close(new); done = 1 }
     BEGIN { insec = (sec == ""); printf "" > old }
@@ -380,7 +381,7 @@ px_apply() {    # URL FAMILIES NO_PROXY|- SCOPE CREDENTIAL_ID|-
     full="$sch://$eu:$ep@$hp"
   fi
   [ "$np" = - ] && np=""
-  new="$PX_STATE/.new"; rm -f "$new"; : > "$new" && chmod 600 "$new" || return 73
+  new="$PX_STATE/.new"; rm -f "$new"; (umask 077 && : > "$new") && chmod 600 "$new" || return 73
   case "$fam" in
     apt)
       { echo "// SeyalRun package proxy: written and removed by SeyalRun, do not edit."
@@ -521,7 +522,9 @@ case "$op" in
       if [ "$t" = key ]; then d="$kdir"; elif [ "$t" = "$fam" ]; then d="$rdir"
       elif [ "$t" = aptconf ] && [ "$pm" = apt ]; then d=/etc/apt/apt.conf.d       # a mirror's own proxy
       else echo "repo family $t does not fit this host ($fam)"; finish 65; fi
-      printf '%s' "$b" | base64 -d > "$d/.$f.tmp" || finish 73
+      # 0600 from creation: a mirror file may get a proxy login filled in below, and a
+      # reader who opened it while it was 0644 would keep that file open.
+      rm -f "$d/.$f.tmp"; (umask 077 && printf '%s' "$b" | base64 -d > "$d/.$f.tmp") || finish 73
       # A mirror reached through a proxy with a login: 0600, filled in from the job's stdin.
       fill_creds "$d/.$f.tmp"; r=$?
       case "$r" in 0) ;; 2) chmod 644 "$d/.$f.tmp" || finish 73 ;; *) rm -f "$d/.$f.tmp"; finish 65 ;; esac

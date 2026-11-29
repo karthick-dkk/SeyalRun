@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import clients, proxy_core
+from .. import clients, credgate, proxy_core
 from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, require_fleet_admin
@@ -106,6 +106,8 @@ async def list_proxies(caller: Caller = Depends(require_fleet_admin), session: A
 async def create_proxy(payload: ProxyIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                        session: AsyncSession = Depends(get_session)):
     d = await _check(payload)
+    if d["credential_id"]:
+        await credgate.require_use(caller, request, d["credential_id"])
     row = PatchProxy(id=str(uuid.uuid4()), **d, editor_ids=[caller.user_id])
     await _audit_critical(request, caller, "posture.patch_proxy.create", "patch_proxy", row.id, _audit_details(d))
     session.add(row)
@@ -118,6 +120,10 @@ async def update_proxy(proxy_id: str, payload: ProxyIn, request: Request, caller
                        session: AsyncSession = Depends(get_session)):
     row = await _get(session, PatchProxy, proxy_id, "proxy")
     d = await _check(payload)
+    # Any edit of a proxy with a login: changing its groups or tags moves the login
+    # onto other hosts, so keeping someone else's binding is checked as well.
+    if d["credential_id"]:
+        await credgate.require_use(caller, request, d["credential_id"])
     await _audit_critical(request, caller, "posture.patch_proxy.update", "patch_proxy", row.id, _audit_details(d))
     for k, v in d.items():
         setattr(row, k, v)

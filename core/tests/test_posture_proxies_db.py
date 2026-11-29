@@ -23,9 +23,18 @@ PROXY = {"name": "corp", "url": "http://proxy.internal:3128", "families": ["apt"
 SECRET = "hunter2-proxy-password"
 
 
-def setup(monkeypatch, tags: dict[str, set[str]] | None = None):
-    """Vault metadata (never a secret on this path) and inventory's tag matching."""
-    clients, proxies, pc = _pkg("clients"), _pkg("api.proxies"), _pkg("proxy_core")
+def setup(monkeypatch, tags: dict[str, set[str]] | None = None, may_reveal: set[str] | None = None):
+    """Vault metadata (never a secret on this path), inventory's tag matching, and
+    inventory's reveal authorization (who may put cred-1 onto hosts)."""
+    clients, proxies, pc, gate = _pkg("clients"), _pkg("api.proxies"), _pkg("proxy_core"), _pkg("credgate")
+    allowed = {"admin", "alice", "bob"} if may_reveal is None else may_reveal
+    seen: list[tuple[str, str]] = []
+
+    async def reveal_authorized(cid, uid):
+        seen.append((cid, uid))
+        return uid in allowed
+
+    monkeypatch.setattr(gate, "reveal_authorized", reveal_authorized)
     creds = {"cred-1": {"id": "cred-1", "name": "proxy-login", "username": "bob", "secret_type": "password"},
              "key-1": {"id": "key-1", "name": "a key", "username": "bob", "secret_type": "ssh_key"}}
 
@@ -39,6 +48,7 @@ def setup(monkeypatch, tags: dict[str, set[str]] | None = None):
 
     monkeypatch.setattr(proxies, "_credential", credential)
     monkeypatch.setattr(pc, "tag_members", tag_members)
+    return seen
 
 
 async def clean(models, scanning):
@@ -61,12 +71,14 @@ def test_proxy_crud_is_admin_only_audited_and_never_returns_a_secret(env, monkey
                     {"no_proxy": ["*.x"]}, {"mode": "always"}, {"credential_id": "nope"}, {"credential_id": "key-1"},
                     {"families": []}, {"tag_selectors": ["env"]}):
             await api("POST", "/patch-proxies", code=400, **{**PROXY, **bad})
-        assert not [a for a in w.audit if a["action"].startswith("posture.patch_proxy")], "a refused change is not audited"
+        # Refused requests are recorded as refused (denied / failure), never as a change.
+        mine = [a for a in w.audit if a["action"].startswith("posture.patch_proxy")]
+        assert mine and all(a.get("result") in ("denied", "failure") and not a.get("critical") for a in mine), mine
         p = await api("POST", "/patch-proxies", code=201, **{**PROXY, "tag_selectors": ["env=prod"]})
         assert p["credential_name"] == "proxy-login" and p["hosts"] == 2 and p["mirrors"] == []
         assert p["tag_selectors"] == ["env=prod"] and not ({"password", "secret"} & set(p))
         await api("POST", "/patch-proxies", code=409, **PROXY)
-        a = next(a for a in w.audit if a["action"] == "posture.patch_proxy.create")
+        a = next(a for a in w.audit if a["action"] == "posture.patch_proxy.create" and a.get("critical"))
         assert a["critical"] and a["details"]["credential_id"] == "cred-1" and a["resource_id"] == p["id"]
         u = await api("PUT", f"/patch-proxies/{p['id']}", uid="bob", code=200, **{**PROXY, "mode": "rollout", "credential_id": None})
         assert u["mode"] == "rollout" and u["credential_name"] == "" and u["hosts"] == 1
@@ -77,7 +89,7 @@ def test_proxy_crud_is_admin_only_audited_and_never_returns_a_secret(env, monkey
         assert [x["name"] for x in lst] == ["corp"] and SECRET not in str(lst)
         await api("DELETE", f"/patch-proxies/{p['id']}", uid="x", role="operator", code=403)
         await api("DELETE", f"/patch-proxies/{p['id']}", code=204)
-        assert [a["action"] for a in w.audit if a["action"].startswith("posture.patch_proxy")] == [
+        assert [a["action"] for a in w.audit if a["action"].startswith("posture.patch_proxy") and a.get("critical")] == [
             "posture.patch_proxy.create", "posture.patch_proxy.create", "posture.patch_proxy.update", "posture.patch_proxy.delete"]  # audit first, as for mirrors
     run_case(env, monkeypatch, body)
 
@@ -185,4 +197,27 @@ def test_proxy_none_and_failed_proxy_step(env, monkeypatch):
         row = d["host_rows"][0]
         assert row["status"] == "failed" and row["step"] == "proxy" and "package proxy could not be set" in row["error"]
         assert not row["changed"] and "upgrade" not in [op for op, h, *_ in w.calls if h == H[1]]
+    run_case(env, monkeypatch, body)
+
+
+def test_putting_a_proxy_login_onto_hosts_needs_reveal_access(env, monkeypatch):
+    """A proxy login ends up in root-only files on hosts, which is as good as revealing
+    it: creating or editing a proxy with a login, and pointing a mirror at one, need the
+    reveal authorization on that credential (inventory decides)."""
+    seen = setup(monkeypatch, may_reveal={"alice"})
+
+    async def body(w, api, drive, engine, models, scanning):
+        await clean(models, scanning)
+        d = await api("POST", "/patch-proxies", uid="carol", code=403, **PROXY)
+        assert "same access as revealing it" in d["detail"]
+        assert ("cred-1", "carol") in seen
+        await api("POST", "/patch-proxies", uid="carol", code=201, **{**PROXY, "name": "nologin", "credential_id": None})
+        p = await api("POST", "/patch-proxies", uid="alice", code=201, **{**PROXY, "group_ids": []})
+        # Keeping someone else's login but moving it to other hosts is refused too.
+        await api("PUT", f"/patch-proxies/{p['id']}", uid="carol", code=403, **{**PROXY, "group_ids": ["g1"]})
+        repo = {"slug": "m", "family": "deb", "base_url": "http://m/d", "suite": "s", "components": "main", "gpg_key": KEY,
+                "group_ids": ["g1"]}
+        await api("POST", "/patch-repos", uid="carol", code=403, **repo, proxy_id=p["id"])
+        await api("POST", "/patch-repos", uid="alice", code=201, **repo, proxy_id=p["id"])
+        assert [r["proxy_id"] for r in await api("GET", "/patch-repos")] == [p["id"]]
     run_case(env, monkeypatch, body)

@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, clients, facts, proxy_core, rollout_core as core, rollout_engine as engine, scanning
+from .. import audit, clients, credgate, facts, proxy_core, rollout_core as core, rollout_engine as engine, scanning
 from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_admin, require_fleet_admin
@@ -114,9 +114,15 @@ def _repo_out(r: PatchRepo) -> dict:
             "enabled": bool(r.enabled), "proxy_id": r.proxy_id, "updated_at": _iso(r.updated_at)}
 
 
-async def _check_repo_proxy(session: AsyncSession, p: RepoIn) -> None:
-    if p.proxy_id is not None and await session.get(PatchProxy, p.proxy_id) is None:
+async def _check_repo_proxy(session: AsyncSession, p: RepoIn, caller: Caller, request: Request) -> None:
+    if p.proxy_id is None:
+        return
+    px = await session.get(PatchProxy, p.proxy_id)
+    if px is None:
         raise _bad("proxy_id: no such package proxy")
+    # The mirror's files carry the proxy login onto the mirror's hosts.
+    if px.credential_id:
+        await credgate.require_use(caller, request, px.credential_id)
 
 
 def _check_repo(p: RepoIn) -> None:
@@ -142,7 +148,7 @@ async def list_repos(caller: Caller = Depends(get_caller), session: AsyncSession
 async def create_repo(payload: RepoIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                       session: AsyncSession = Depends(get_session)):
     _check_repo(payload)
-    await _check_repo_proxy(session, payload)
+    await _check_repo_proxy(session, payload, caller, request)
     row = PatchRepo(id=str(uuid.uuid4()), **payload.model_dump(), editor_ids=[caller.user_id])
     await _audit_critical(request, caller, "posture.patch_repo.create", "patch_repo", row.id,
                           {"slug": row.slug, "base_url": row.base_url, "group_ids": row.group_ids, "proxy_id": row.proxy_id})
@@ -156,7 +162,7 @@ async def update_repo(repo_id: str, payload: RepoIn, request: Request, caller: C
                       session: AsyncSession = Depends(get_session)):
     row = await _get(session, PatchRepo, repo_id, "repo")
     _check_repo(payload)
-    await _check_repo_proxy(session, payload)
+    await _check_repo_proxy(session, payload, caller, request)
     await _audit_critical(request, caller, "posture.patch_repo.update", "patch_repo", row.id,
                           {"slug": payload.slug, "base_url": payload.base_url, "group_ids": payload.group_ids,
                            "proxy_id": payload.proxy_id})
