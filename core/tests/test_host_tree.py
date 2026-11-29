@@ -235,11 +235,11 @@ def test_approve_paths_apply_both_request_rules():
 
 
 def test_requests_are_always_pending_whatever_the_policy():
-    """Separate from the admin approval policy: no exempt-role lookup, no switch."""
+    """Separate from the admin approval policy: no admin-waiver lookup."""
     body = _fn(ID_REQ, "create_request")
     assert 'status="pending_approval", enabled=False' in body
     assert "requested_by=user_id" in body
-    for policy in ("approval_exempt_roles", "_platform_approval_settings", "SEYALRUN_ADMIN_APPROVAL", "_apply_and_require_reapproval"):
+    for policy in ("_default_ttl_days", "is_admin_role", "NOT_REQUIRED", "_apply_and_require_reapproval"):
         assert policy not in body
 
 

@@ -56,7 +56,7 @@ class ChainExecutor(ActionExecutor):
             for tmpl in step_templates.values() if tmpl is not None
             for hid in (tmpl.target_host_ids or [])
         ]
-        # SEYALRUN_ADMIN_APPROVAL=off: when admins alone decided this chain run, its
+        # When admins alone decided this chain run, its
         # steps need no approval, so there is nothing the chain would have to carry.
         decided_by = deciders(request.triggered_by, request.params.get(ACCOUNTABLE_PARAM))
         waived: dict | None = None

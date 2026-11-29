@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import audit, clients, facts, rollout_core as core, rollout_engine as engine, scanning
-from ..config import admin_approval_required, get_settings
+from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_admin, require_fleet_admin
 from ..models import (
@@ -456,10 +456,10 @@ async def _hook_ref(template_id: str | None, what: str, accountable: list[str]) 
         t = await clients.hook_template(template_id)
     except clients.UpstreamError as exc:
         raise _bad(f"{what} template: {exc.detail}") from exc
-    # A hook cannot wait for its own approval in the middle of a rollout. With
-    # SEYALRUN_ADMIN_APPROVAL=off an admin's rollout (the only kind) needs none.
-    if not t["enabled"] or (t["requires_approval"] and admin_approval_required()):
-        raise _bad(f"{what} template {t['name']!r} must be enabled and must not need its own approval")
+    # A hook cannot wait for its own approval in the middle of a rollout; an admin's
+    # rollout (the only kind) needs none.
+    if not t["enabled"]:
+        raise _bad(f"{what} template {t['name']!r} must be enabled")
     accountable += t.get("editor_ids") or []
     return {"id": t["id"], "name": t["name"], "updated_at": t["updated_at"]}
 
@@ -555,14 +555,11 @@ async def _build_plan(session: AsyncSession, payload: RolloutIn, caller: Caller)
 async def create_rollout(payload: RolloutIn, request: Request, caller: Caller = Depends(require_fleet_admin),
                          session: AsyncSession = Depends(get_session)):
     plan, accountable, skipped = await _build_plan(session, payload, caller)
-    needs = get_settings().posture_patch_approval != "production" or any(h["production"] for h in plan["hosts"])
-    # SEYALRUN_ADMIN_APPROVAL=off: an admin's rollout is approved as it is created,
-    # bound to this plan hash. approved_by is the creator, which the approve endpoint
+    # An admin's rollout is approved as it is created, bound to this plan hash. approved_by is the creator, which the approve endpoint
     # never allows, so it reads as "not required" (engine.approval_note), never as
     # an independent approver.
-    waived = needs and caller.is_admin and not admin_approval_required()
-    if waived:
-        needs = False
+    waived = caller.is_admin
+    needs = not waived
     snap = await scanning.active_snapshot(session)
     r = PatchRollout(id=str(uuid.uuid4()), name=payload.name, baseline_id=payload.baseline_id, plan=plan,
                      plan_hash=core.plan_hash(plan), status="pending_approval" if needs else "approved", status_reason="",

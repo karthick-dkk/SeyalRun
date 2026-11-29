@@ -1,6 +1,5 @@
-"""SEYALRUN_ADMIN_APPROVAL in automation-service: may this run skip its approval?
-
-Only when the switch is off AND everyone who decided the run is an admin:
+"""May this run skip its approval? Only when everyone who decided it is an admin
+(libs/adminapproval):
 
   * a person calling through the gateway (manual run, re-run): their real role,
     from X-User-Real-Role (never the write-vouched X-User-Role);
@@ -18,7 +17,7 @@ from __future__ import annotations
 import logging
 
 import httpx
-from libs.adminapproval import approval_required, is_admin_role, waiver
+from libs.adminapproval import is_admin_role, waiver
 from libs.servicetoken import mint
 
 from ._attribution import accountable_ids, actor_user_id
@@ -39,14 +38,10 @@ def without_internal(params: dict | None) -> dict:
     return {k: v for k, v in (params or {}).items() if not str(k).startswith("_")}
 
 
-def admin_approval_required() -> bool:
-    return approval_required(get_settings().seyalrun_admin_approval)
-
-
 def caller_waiver(request, skipped: list[str]) -> dict | None:
     """The waiver for a person's own request, or None when approval still applies
     (or nothing would have needed it)."""
-    if not skipped or admin_approval_required():
+    if not skipped:
         return None
     headers = getattr(request, "headers", None) or {}
     if not is_admin_role(headers.get("X-User-Real-Role")):
@@ -95,7 +90,7 @@ async def users_are_admins(user_ids: list[str]) -> bool:
 
 async def people_waiver(user_ids: list[str], skipped: list[str]) -> dict | None:
     """The waiver for a run decided by these people, or None when approval still applies."""
-    if not skipped or admin_approval_required():
+    if not skipped:
         return None
     if not await users_are_admins(user_ids):
         return None

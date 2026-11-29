@@ -108,17 +108,6 @@ class PlatformSettingsIn(BaseModel):
     # safe default exists across deployments, and an empty value degrades
     # gracefully to a console-only instruction rather than a broken link.
     app_public_url: str = ""
-    # Which roles' authorization create/edit requests are EXEMPT from the
-    # segregation-of-duties approval workflow (see
-    # api/authorizations.py::_apply_and_require_reapproval) — a request from a
-    # role in this list goes straight to active, no second approver needed.
-    # Only create_authorization/update_authorization are reachable by admin or
-    # superadmin at all (require_admin gate) — so today the only two possible
-    # values here are "admin" and "superadmin". Defaults to superadmin only:
-    # an admin's own request still needs a second approver; a superadmin's
-    # (already the highest-trust role, and the one who controls this very
-    # setting) does not. A superadmin can widen this to include "admin" too.
-    authorization_approval_exempt_roles: list[str] = Field(default_factory=lambda: ["superadmin"])
 
 
 class ZabbixModuleSettingsIn(BaseModel):
@@ -174,17 +163,6 @@ async def put_platform(
         "log_level": payload.log_level.upper() if payload.log_level.upper() in
             ("DEBUG", "INFO", "WARNING", "ERROR") else "INFO",
         "app_public_url": payload.app_public_url.strip(),
-        # Allowlisted to exactly the two roles that can ever reach
-        # create_authorization/update_authorization (both require_admin-gated) —
-        # NOT the full BUILTIN_ROLE_PERMS set. "support" already holds full CRUD
-        # on the authorizations segment (see authorizations.py's vouching-defense
-        # comment); accepting "support"/"user" here today would be a dormant
-        # no-op, but would silently turn into a real segregation-of-duties bypass
-        # the moment anyone ever widens who can call those endpoints — narrower
-        # than "any real role name" on purpose, not just deduped against a typo.
-        "authorization_approval_exempt_roles": [
-            r for r in payload.authorization_approval_exempt_roles if r in ("admin", "superadmin")
-        ],
     }
     await _put_value(session, PLATFORM_KEY, new, actor_id, actor_name)
     return new

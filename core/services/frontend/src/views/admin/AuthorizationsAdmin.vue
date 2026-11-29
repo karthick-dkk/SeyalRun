@@ -127,9 +127,9 @@
                     </div>
                   </div>
                   <div v-if="formError" class="eg-error">{{ formError }}</div>
-                  <div class="eg-bulk-note">
+                  <div v-if="!auth.isAdmin" class="eg-bulk-note">
                     <span class="bulk-dot"></span>
-                    Grants require a second admin's approval before they take effect — this one will be <strong>Pending Approval</strong> until approved.
+                    Rules you write need an admin's approval before they take effect — this one will be <strong>Pending Approval</strong> until approved.
                   </div>
                   <div v-if="form.principalIds.length > 1 || form.targetIds.length > 1" class="eg-bulk-note">
                     <span class="bulk-dot"></span>

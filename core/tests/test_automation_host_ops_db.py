@@ -358,21 +358,23 @@ def test_rerun_never_skips_an_approval(svc, monkeypatch):
             return rid
         for status in ("pending_approval", "rejected", "pending", "running"):
             await call("POST", f"/job-runs/{await ended(status)}/rerun", code=400)
-        # cancelled before anyone approved it, and one that was approved once: both wait again
+        # cancelled before anyone approved it, and one that was approved once: both wait
+        # again for a non-admin (an admin's own re-run needs no approval at all)
         for rid in (await ended("cancelled"), await ended("success", _approved_by="bob")):
-            r = await call("POST", f"/job-runs/{rid}/rerun", uid="alice", code=202)
+            r = await call("POST", f"/job-runs/{rid}/rerun", uid="sue", role="support", code=202)
             run = await get(svc, r["run_id"])
             assert run.status == r["status"] == "pending_approval" and "_approved_by" not in run.params
-            await call("POST", f"/job-runs/{r['run_id']}/approve", uid="alice", code=403)
+            await call("POST", f"/job-runs/{r['run_id']}/approve", uid="sue", role="admin", code=403)
         await asyncio.sleep(0.02)
         assert not w.executed
         await call("POST", f"/job-runs/{r['run_id']}/approve", uid="bob", code=202)
         w.production = set()                    # not gated: runs at once, as before
-        r = await call("POST", f"/job-runs/{await ended('failed')}/rerun", code=202)
+        r = await call("POST", f"/job-runs/{await ended('failed')}/rerun", uid="sue", role="support", code=202)
         await asyncio.sleep(0.02)
         assert r["status"] == "pending" and r["run_id"] in w.executed
         await call("PUT", f"/job-templates/{t['id']}", code=200, requires_approval=True)
-        assert (await call("POST", f"/job-runs/{await ended('failed')}/rerun", code=202))["status"] == "pending_approval"
+        assert (await call("POST", f"/job-runs/{await ended('failed')}/rerun", uid="sue", role="support",
+                           code=202))["status"] == "pending_approval"
     run_case(svc, monkeypatch, body)
 
 
@@ -398,7 +400,7 @@ def test_original_requester_cannot_approve_a_rerun(svc, monkeypatch):
                                       params={"_target_host_ids": [H2], "_accountable_user_ids": ["frank"]}))
             await s.commit()
         for uid in ("gina", "hank"):            # a re-run of a re-run keeps everyone
-            rid = (await call("POST", f"/job-runs/{rid}/rerun", uid=uid, code=202))["run_id"]
+            rid = (await call("POST", f"/job-runs/{rid}/rerun", uid=uid, role="support", code=202))["run_id"]
             async with svc.db.SessionLocal() as s:
                 (await s.get(svc.models.ZAJobRun, rid)).status = "failed" if uid == "gina" else "pending_approval"
                 await s.commit()
@@ -415,12 +417,12 @@ def test_rejected_run_stays_rejected(svc, monkeypatch):
                 return 0
         monkeypatch.setattr(svc.runs, "get_redis", Redis)
         t = await template(call, script_content="true", target_host_ids=[H2])
-        r = await call("POST", f"/job-templates/{t['id']}/run", code=202, target_host_ids=[H2])
+        r = await call("POST", f"/job-templates/{t['id']}/run", uid="sue", role="support", code=202, target_host_ids=[H2])
         await call("POST", f"/job-runs/{r['run_id']}/reject", uid="bob", code=200, reason="no")
         await call("DELETE", f"/job-runs/{r['run_id']}", code=400)
         assert (await get(svc, r["run_id"])).status == "rejected"
         await call("POST", f"/job-runs/{r['run_id']}/rerun", code=400)
-        r = await call("POST", f"/job-templates/{t['id']}/run", code=202, target_host_ids=[H2])
+        r = await call("POST", f"/job-templates/{t['id']}/run", uid="sue", role="support", code=202, target_host_ids=[H2])
         await call("DELETE", f"/job-runs/{r['run_id']}", code=204)
     run_case(svc, monkeypatch, body)
 
@@ -443,7 +445,8 @@ def test_chain_rerun_uses_the_steps_the_template_has_now(svc, monkeypatch):
 def test_run_whose_template_changed_while_waiting_cannot_be_approved(svc, monkeypatch):
     async def body(call, w):
         async def waiting(t, **kw):
-            return (await call("POST", f"/job-templates/{t['id']}/run", code=202, target_host_ids=[H2], **kw))["run_id"]
+            return (await call("POST", f"/job-templates/{t['id']}/run", uid="sue", role="support", code=202,
+                               target_host_ids=[H2], **kw))["run_id"]
         a = await template(call, name="a", script_content="true")
         t = await template(call, name="t", script_content="true")
         rid = await waiting(t)
@@ -503,11 +506,11 @@ def test_chain_refuses_a_step_that_requires_approval(svc, monkeypatch, when):
     run_case(svc, monkeypatch, body)
 
 
-# ── SEYALRUN_ADMIN_APPROVAL=off ──────────────────────────────────────────────
+# ── an admin's own request needs no second admin ────────────────────────────
 # Admins (alice, bob, sam) need no second admin; anyone else (sue: support, ursula:
 # user, an unknown id, or anyone while identity-service cannot answer) still does.
 
-NOT_REQUIRED = "not required (SEYALRUN_ADMIN_APPROVAL=off)"
+NOT_REQUIRED = "not required (requested by an admin)"
 # id: (effective roles, is_active). dora is an admin who has been deactivated.
 USERS = {"alice": (["admin"], True), "bob": (["admin"], True), "sam": (["support", "superadmin"], True),
          "sue": (["support"], True), "ursula": (["user"], True), "dora": (["admin"], False)}
@@ -529,10 +532,8 @@ def identity(down=False):
     return httpx.MockTransport(handler)
 
 
-def switch(svc, monkeypatch, value, *, down=False):
-    """Set the service's own setting (as .env would); the real role lookup talks to a
-    simulated identity-service."""
-    monkeypatch.setattr(svc.config.get_settings(), "seyalrun_admin_approval", value)
+def identity_service(svc, monkeypatch, *, down=False):
+    """The real role lookup, talking to a simulated identity-service."""
     real = svc.approval.fetch_roles
 
     async def fetch_roles(ids, transport=None):
@@ -544,8 +545,8 @@ def waived(run, *skipped):
     return run.params.get("_approval_waived") == {"approval": NOT_REQUIRED, "skipped": list(skipped)}
 
 
-def test_switch_off_admin_package_and_reboot_ops_on_production_run_at_once(svc, monkeypatch):
-    switch(svc, monkeypatch, "off")
+def test_admin_package_and_reboot_ops_on_production_run_at_once(svc, monkeypatch):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         w.production = {H1, H2}
@@ -569,12 +570,10 @@ def test_switch_off_admin_package_and_reboot_ops_on_production_run_at_once(svc, 
     run_case(svc, monkeypatch, body)
 
 
-@pytest.mark.parametrize("who,value,down", [("sue", "off", False), ("ursula", "off", False), ("nobody", "off", False),
-                                            ("dora", "off", False),
-                                            ("alice", "off", True), ("alice", "on", False), ("alice", "maybe", False),
-                                            ("alice", "", False)])
-def test_switch_host_ops_still_gated_unless_off_and_admin(svc, monkeypatch, who, value, down):
-    switch(svc, monkeypatch, value, down=down)
+@pytest.mark.parametrize("who,down", [("sue", False), ("ursula", False), ("nobody", False), ("dora", False),
+                                      ("alice", True)])
+def test_host_ops_of_a_non_admin_or_unverifiable_requester_still_wait(svc, monkeypatch, who, down):
+    identity_service(svc, monkeypatch, down=down)
 
     async def body(call, w):
         r = await call("POST", "/internal/posture/host-runs", code=202, **{**op(host=H2), "requested_by": who})
@@ -587,11 +586,12 @@ def test_switch_host_ops_still_gated_unless_off_and_admin(svc, monkeypatch, who,
     run_case(svc, monkeypatch, body)
 
 
-def test_switch_off_admin_facts_run_on_production_and_older_wait_is_superseded(svc, monkeypatch):
+def test_admin_facts_run_on_production_runs_at_once_and_older_wait_is_superseded(svc, monkeypatch):
+    identity_service(svc, monkeypatch)
+
     async def body(call, w):
-        old = (await call("POST", "/internal/posture/facts-runs", code=202, host_ids=[H2], requested_by="alice"))["runs"][0]
+        old = (await call("POST", "/internal/posture/facts-runs", code=202, host_ids=[H2], requested_by="sue"))["runs"][0]
         assert old["status"] == "pending_approval"
-        switch(svc, monkeypatch, "off")
         new = (await call("POST", "/internal/posture/facts-runs", code=202, host_ids=[H1, H2], requested_by="alice"))["runs"]
         assert [r["status"] for r in new] == ["pending", "pending"] and not any(r["reused"] for r in new)
         assert (await get(svc, old["run_id"])).status == "cancelled"
@@ -600,29 +600,30 @@ def test_switch_off_admin_facts_run_on_production_and_older_wait_is_superseded(s
     run_case(svc, monkeypatch, body)
 
 
-@pytest.mark.parametrize("value", ["off", "on"])
-def test_switch_hook_runs(svc, monkeypatch, value):
-    switch(svc, monkeypatch, value)
+@pytest.mark.parametrize("who,gated", [("alice", False), ("sue", True)])
+def test_hook_runs_wait_unless_the_requester_is_an_admin(svc, monkeypatch, who, gated):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         t = await template(call, script_content="true", requires_approval=True)
         got = await call("GET", f"/internal/posture/hook-templates/{t['id']}")
-        hook = {"job_template_id": t["id"], "expect_updated_at": got["updated_at"], "requested_by": "alice"}
+        hook = {"job_template_id": t["id"], "expect_updated_at": got["updated_at"], "requested_by": who}
         prod = await call("POST", "/internal/posture/hook-runs", code=202, host_id=H2, **hook)
         plain = await call("POST", "/internal/posture/hook-runs", code=202, host_id=H1, **hook)
-        if value == "off":
+        if not gated:
             assert prod["status"] == plain["status"] == "pending"
             assert waived(await get(svc, prod["run_id"]), "production host", "template requires approval")
             assert waived(await get(svc, plain["run_id"]), "template requires approval")
         else:
-            # A hook that needs its own approval only reaches here from a rollout planned
-            # while the switch was off: with it on again, the hook waits.
+            # A hook that needs its own approval is planned only for an admin; if
+            # identity-service does not say the requester is one, the hook waits.
             assert prod["status"] == plain["status"] == "pending_approval"
+            assert "_approval_waived" not in (await get(svc, prod["run_id"])).params
     run_case(svc, monkeypatch, body)
 
 
-def test_switch_off_manual_run_admin_bypasses_non_admin_waits(svc, monkeypatch):
-    switch(svc, monkeypatch, "off")
+def test_manual_run_admin_bypasses_non_admin_waits(svc, monkeypatch):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         t = await template(call, script_content="true", requires_approval=True)
@@ -652,11 +653,10 @@ def test_switch_off_manual_run_admin_bypasses_non_admin_waits(svc, monkeypatch):
     run_case(svc, monkeypatch, body)
 
 
-@pytest.mark.parametrize("value,who,role,gated", [("off", "alice", "admin", False), ("off", "sam", "superadmin", False),
-                                                  ("off", "sue", "support", True), ("on", "alice", "admin", True),
-                                                  ("nonsense", "alice", "admin", True)])
-def test_switch_rerun(svc, monkeypatch, value, who, role, gated):
-    switch(svc, monkeypatch, value)
+@pytest.mark.parametrize("who,role,gated", [("alice", "admin", False), ("sam", "superadmin", False),
+                                            ("sue", "support", True)])
+def test_rerun_waits_unless_the_requester_is_an_admin(svc, monkeypatch, who, role, gated):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         t = await template(call, script_content="true", target_host_ids=[H2])
@@ -682,8 +682,8 @@ def test_switch_rerun(svc, monkeypatch, value, who, role, gated):
     ("user:alice", [], False),                            # rotate-now by an admin
     ("zabbix_event:1", ["dora"], True),                   # its author has been deactivated
 ])
-def test_switch_off_webhook_and_internal_runs(svc, monkeypatch, triggered_by, accountable, gated):
-    switch(svc, monkeypatch, "off")
+def test_webhook_and_internal_runs_wait_unless_only_admins_decided_them(svc, monkeypatch, triggered_by, accountable, gated):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         t = await template(call, script_content="true")
@@ -695,11 +695,10 @@ def test_switch_off_webhook_and_internal_runs(svc, monkeypatch, triggered_by, ac
     run_case(svc, monkeypatch, body)
 
 
-@pytest.mark.parametrize("value,editors,gated", [("off", ["alice", "bob"], False), ("off", ["alice", "sue"], True),
-                                                 ("off", ["alice", "dora"], True),
-                                                 ("off", [], True), ("on", ["alice"], True), ("bogus", ["alice"], True)])
-def test_switch_scheduler(svc, monkeypatch, value, editors, gated):
-    switch(svc, monkeypatch, value)
+@pytest.mark.parametrize("editors,gated", [(["alice", "bob"], False), (["alice", "sue"], True),
+                                           (["alice", "dora"], True), ([], True)])
+def test_schedule_waits_unless_only_admins_set_it_up(svc, monkeypatch, editors, gated):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         from datetime import datetime, timedelta, timezone
@@ -725,9 +724,9 @@ def test_switch_scheduler(svc, monkeypatch, value, editors, gated):
     run_case(svc, monkeypatch, body)
 
 
-@pytest.mark.parametrize("who,value,ok", [("alice", "off", True), ("sue", "off", False), ("alice", "on", False)])
-def test_switch_chain_runs_steps_it_could_not_carry_approval_for(svc, monkeypatch, who, value, ok):
-    switch(svc, monkeypatch, value)
+@pytest.mark.parametrize("who,ok", [("alice", True), ("sue", False)])
+def test_chain_runs_steps_it_could_not_carry_approval_for_only_when_admins_decided(svc, monkeypatch, who, ok):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         import app._production_gate as gate
@@ -838,9 +837,8 @@ def test_schedule_and_template_api_refuse_internal_params(svc, monkeypatch):
     run_case(svc, monkeypatch, body)
 
 
-@pytest.mark.parametrize("value", ["on", "off"])
-def test_forged_marker_in_stored_schedule_or_template_is_dropped(svc, monkeypatch, value):
-    switch(svc, monkeypatch, value)
+def test_forged_marker_in_stored_schedule_or_template_is_dropped(svc, monkeypatch):
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         from datetime import datetime, timedelta, timezone
@@ -873,7 +871,7 @@ def test_forged_marker_in_stored_schedule_or_template_is_dropped(svc, monkeypatc
 
 
 def test_forged_marker_never_reaches_manual_internal_hook_or_chain_runs(svc, monkeypatch):
-    switch(svc, monkeypatch, "on")
+    identity_service(svc, monkeypatch)
 
     async def body(call, w):
         import app._production_gate as gate
@@ -884,7 +882,9 @@ def test_forged_marker_never_reaches_manual_internal_hook_or_chain_runs(svc, mon
         monkeypatch.setattr(gate, "any_production_hosts", prod)
         t = await template(call, script_content="true")
         await forge_template(svc, t["id"])
-        manual = await call("POST", f"/job-templates/{t['id']}/run", code=202, target_host_ids=[H1])
+        # run by a non-admin: an admin's run may legitimately carry a real waiver, which
+        # would be indistinguishable from the forged one
+        manual = await call("POST", f"/job-templates/{t['id']}/run", uid="sue", role="support", code=202, target_host_ids=[H1])
         await asyncio.sleep(0.02)
         w.block.set()
         await asyncio.sleep(0.02)
@@ -893,7 +893,7 @@ def test_forged_marker_never_reaches_manual_internal_hook_or_chain_runs(svc, mon
             (await s.get(svc.models.ZAJobRun, manual["run_id"])).status = "success"
             await s.commit()
         internal = await call("POST", "/internal/job-runs", code=202, job_template_id=t["id"], triggered_by="zabbix_event:1",
-                              target_host_ids=[H2], params={}, accountable_user_ids=["alice"])
+                              target_host_ids=[H2], params={}, accountable_user_ids=["sue"])
         got = await call("GET", f"/internal/posture/hook-templates/{t['id']}")
         hook = await call("POST", "/internal/posture/hook-runs", code=202, job_template_id=t["id"],
                           expect_updated_at=got["updated_at"], host_id=H1, requested_by="alice")
@@ -923,7 +923,7 @@ def test_forged_marker_never_reaches_manual_internal_hook_or_chain_runs(svc, mon
 def test_an_approved_run_never_also_claims_approval_was_not_required(svc, monkeypatch):
     async def body(call, w):
         t = await template(call, script_content="true", target_host_ids=[H2])
-        r = await call("POST", f"/job-templates/{t['id']}/run", code=202, target_host_ids=[H2])
+        r = await call("POST", f"/job-templates/{t['id']}/run", uid="sue", role="support", code=202, target_host_ids=[H2])
         async with svc.db.SessionLocal() as s:
             run = await s.get(svc.models.ZAJobRun, r["run_id"])
             run.params = {**run.params, **FORGED}

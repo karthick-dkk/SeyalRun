@@ -18,7 +18,6 @@ from app._approval import (
     PRODUCTION,
     TEMPLATE,
     WAIVER_PARAM,
-    admin_approval_required,
     deciders,
     people_waiver,
     users_are_admins,
@@ -94,7 +93,7 @@ async def create_run_internal(
     # Zabbix-triggered run targeting a production host is not exempt just
     # because a human didn't click "Run". See app/_production_gate.py.
     force_approval = await any_production_hosts(target_host_ids)
-    # SEYALRUN_ADMIN_APPROVAL=off: a trigger admins configured (and, for a manual
+    # A trigger admins configured (and, for a manual
     # trigger, an admin fired) needs no second admin. Anyone else's still does.
     waived = await people_waiver(deciders(payload.triggered_by, payload.accountable_user_ids),
                                  [PRODUCTION] if force_approval else [])
@@ -189,8 +188,7 @@ async def _production_gated(host_id: str, requested_by: str, approval: HostOpApp
                             *, action: str, run_id: str, skipped: list[str] | None = None) -> bool:
     """True when this run must wait for a per-run approval.
 
-    ``skipped`` is a list only when SEYALRUN_ADMIN_APPROVAL=off and the requester is
-    an admin (see _admin_waivable): a production host then needs no approval, and
+    ``skipped`` is a list only when the requester is an admin (see _admin_waivable): a production host then needs no approval, and
     the reason is appended so the caller can record what was skipped. A rollout
     approval, when there is one, is still checked and recorded as before."""
     if not await any_production_hosts([host_id]):
@@ -218,7 +216,7 @@ async def _production_gated(host_id: str, requested_by: str, approval: HostOpApp
 async def _admin_waivable(requested_by: str) -> bool:
     """posture-service asks only for admins (its writes are admin-only), but the
     switch is applied to what identity-service says about the person now."""
-    return not admin_approval_required() and await users_are_admins([requested_by])
+    return await users_are_admins([requested_by])
 
 
 def _waive(params: dict, skipped: list[str] | None) -> None:
@@ -258,7 +256,7 @@ async def create_posture_facts_runs(
                     continue
                 if waivable and hid in payload.host_ids:
                     # Read-only and no longer waiting for anyone: collect afresh.
-                    _supersede(run, "superseded: approval not required (SEYALRUN_ADMIN_APPROVAL=off)")
+                    _supersede(run, "superseded: approval not required (requested by an admin)")
                     continue
             elif run.id not in LIVE_RUNS:
                 continue        # its task is gone; reusing it would wait for nothing
@@ -461,8 +459,8 @@ async def create_hook_run(payload: HookRunCreate, request: Request, session: Asy
     gated = await _production_gated(payload.host_id, payload.requested_by, payload.approval,
                                     action=f"hook:{tmpl.action_type}", run_id=run_id, skipped=skipped)
     if tmpl.requires_approval and payload.approval is None:
-        # posture-service plans a hook that needs its own approval only while
-        # SEYALRUN_ADMIN_APPROVAL is off; if it is on again by now, the hook waits.
+        # posture-service plans such a hook only for an admin; if identity-service
+        # no longer says the requester is an admin, the hook waits.
         if skipped is None:
             gated = True
         else:

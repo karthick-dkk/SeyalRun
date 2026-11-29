@@ -135,7 +135,7 @@ def start_details(request, executor, template_name: str) -> dict:
         "credential_id": request.credential_id,
         "triggered_by": request.triggered_by,
     }
-    # SEYALRUN_ADMIN_APPROVAL=off let this run skip an approval: say so, and which.
+    # Admins alone decided this run, so it skipped an approval: say so, and which.
     waived = (getattr(request, "params", None) or {}).get(WAIVER_PARAM)
     if isinstance(waived, dict):
         details["approval"] = waived.get("approval")

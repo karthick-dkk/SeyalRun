@@ -26,8 +26,8 @@ in Approvals → Access rules for the admins. The time starts when an admin appr
 access ends by itself when it runs out. The user sees their requests under "My access requests"
 and can cancel a pending one. Nobody can approve a request for themselves.
 
-Admin-created access rules are active at once while `SEYALRUN_ADMIN_APPROVAL=off` (the
-default); see [PATCHING.md](PATCHING.md#second-admin-approval-switch).
+Access rules an admin creates or edits are active at once; one written by support waits for an
+admin. See [PATCHING.md](PATCHING.md#no-second-admin).
 
 ## When access ends during a session (alpha.7)
 
@@ -78,7 +78,7 @@ Hosts and host groups can carry **tags**: `key=value` labels such as `env=prod`,
 
 - **Access rule.** In Admin → Authorizations pick target **Tags** and enter selectors. The rule
   grants login exactly like a rule on a host group: same accounts, same actions, same approval
-  (including `SEYALRUN_ADMIN_APPROVAL`), same end date. Ranking is the group ranking: a direct
+  (active at once when an admin writes it), same end date. Ranking is the group ranking: a direct
   user + host rule still overrides a tag rule for that host; a tag rule and a group rule on the
   same host are peers and their actions combine.
 - **Viewers by tag.** In Admin → Host Tree → *Viewers by tag*, add users or user groups with a

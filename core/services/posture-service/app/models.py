@@ -532,8 +532,8 @@ class PolicyHost(Base):
 
 
 class PolicyRequest(Base):
-    """An apply or fix someone (or auto-fix) asked for, on some hosts. Waits for a
-    second admin while SEYALRUN_ADMIN_APPROVAL is on. Bound to one version's hash."""
+    """An apply or fix someone (or auto-fix) asked for, on some hosts. An admin's is
+    approved at once; anyone else's waits for an admin. Bound to one version's hash."""
 
     __tablename__ = "posture_policy_requests"
     __table_args__ = (Index("ix_posture_policy_requests_status", "status"),)

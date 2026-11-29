@@ -365,7 +365,7 @@ async def run_template(
         "_chain_steps": tmpl.chain_steps if tmpl.action_type == "chain" else None,
         "_run_id": run_id,
     }
-    # SEYALRUN_ADMIN_APPROVAL=off: an admin's own run needs no second admin. A
+    # An admin's own run needs no second admin. A
     # non-admin's run is gated exactly as before.
     waived = caller_waiver(request, [*([TEMPLATE] if tmpl.requires_approval else []),
                                      *([PRODUCTION] if force_approval else [])])

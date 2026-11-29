@@ -4,7 +4,7 @@
       <div class="ph">
         <div>
           <h1 class="h1">Approvals</h1>
-          <p class="sub">Requests that need a second admin. You can't approve your own.</p>
+          <p class="sub">Job runs and access requests waiting for an admin. You can't approve your own.</p>
         </div>
         <div class="acts">
           <span class="seg" role="group" aria-label="Filter">

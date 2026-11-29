@@ -425,7 +425,7 @@ Since v2.0.2 each change runs CI once: pushes to `main`/`release/**` and pull re
 
 `verify-staging.sh` ends with `ops/e2e-staging.py`, which tests behaviour through the API:
 - self-approval is refused;
-- a second admin's approval runs the job;
+- an admin's approval runs a support user's gated job, and an admin's own gated job runs at once;
 - the approval and the job's start, finish and rejection are audited to the right user;
 - MCP `ack_notification` marks the notification read.
 
