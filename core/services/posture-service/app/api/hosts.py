@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import clients, collector, facts
@@ -14,10 +14,13 @@ from ..database import get_session
 from ..deps import Caller, get_caller, require_admin
 from ..models import (
     FeedSnapshot,
+    PatchRollout,
+    PatchWindow,
     PostureFinding,
     PostureHost,
     PostureInstalledPackage,
     PosturePendingUpdate,
+    RolloutHost,
 )
 
 router = APIRouter(prefix="/posture", tags=["posture"])
@@ -85,13 +88,118 @@ async def _rows(session: AsyncSession, host_ids: list[str]) -> dict[str, Posture
     return {r.host_id: r for r in res.scalars().all()}
 
 
+# ── host tree (group names and paths) ────────────────────────────────────────
+
+PATH_SEP = " › "
+SEVERITIES = ("critical", "high", "medium", "low")
+
+
+class GroupIndex:
+    """Inventory's group table, read once (clients.host_groups) and walked in memory."""
+
+    def __init__(self, groups: list[dict]):
+        self.names = {g["id"]: g.get("name") or g["id"] for g in groups}
+        self.parents = {g["id"]: g.get("parent_id") for g in groups}
+
+    def path(self, gid: str) -> str:
+        chain, seen, g = [], set(), gid
+        while g is not None and g in self.names and g not in seen:      # a cycle must not hang a request
+            seen.add(g)
+            chain.append(self.names[g])
+            g = self.parents.get(g)
+        return PATH_SEP.join(reversed(chain)) or gid
+
+    def ref(self, gid: str) -> dict:
+        return {"id": gid, "name": self.names.get(gid, gid), "path": self.path(gid)}
+
+    def descendants(self, ids) -> set[str]:
+        """The groups and every group nested under them (same expansion as inventory)."""
+        children: dict[str | None, list[str]] = {}
+        for g, p in self.parents.items():
+            children.setdefault(p, []).append(g)
+        out, todo = set(), [i for i in ids if i]
+        while todo:
+            g = todo.pop()
+            if g in out:
+                continue
+            out.add(g)
+            todo += children.get(g, [])
+        return out
+
+
+def window_members(windows: list[PatchWindow], index: GroupIndex) -> dict[str, set[str]]:
+    """{window id: the group ids it covers, child groups included}."""
+    return {w.id: index.descendants(w.group_ids or []) for w in windows}
+
+
+def window_of(host_groups, members: dict[str, set[str]]) -> str | None:
+    """The window a host with these groups belongs to. At most one by construction;
+    the first by id if the data was ever made otherwise."""
+    mine = set(host_groups or [])
+    return next((wid for wid in sorted(members) if mine & members[wid]), None)
+
+
+async def enrich(session: AsyncSession, hosts: list[dict]) -> dict[str, dict]:
+    """The patching fields of the hosts list, for every host given, in a fixed number
+    of queries and upstream calls (never one per host). ``hosts`` are inventory rows
+    the caller may see; nothing about any other host is read into the answer."""
+    ids = [h["id"] for h in hosts]
+    index = GroupIndex(await clients.host_groups())
+    out: dict[str, dict] = {}
+    for h in hosts:
+        gids = sorted(h.get("group_ids") or [])
+        out[h["id"]] = {"ip": h.get("ip") or h.get("ip_address") or "", "group_ids": gids,
+                        "groups": [index.ref(g) for g in gids],
+                        "tags": dict(h.get("effective_tags") or h.get("tags") or {}),
+                        "production": bool(h.get("is_production")),
+                        "findings": dict.fromkeys(SEVERITIES, 0), "kev": False,
+                        "last_patched": None, "rollout": None, "window": None}
+    if not ids:
+        return out
+    chunks = [ids[i:i + 1000] for i in range(0, len(ids), 1000)]
+    for part in chunks:
+        q = (select(PostureFinding.host_id, PostureFinding.severity, func.count(),
+                    func.max(case((PostureFinding.kev.is_(True), 1), else_=0)))
+             .where(PostureFinding.status == "open", PostureFinding.host_id.in_(part))
+             .group_by(PostureFinding.host_id, PostureFinding.severity))
+        for hid, sev, n, kev in (await session.execute(q)).all():
+            if sev in SEVERITIES:
+                out[hid]["findings"][sev] += n
+            if kev:
+                out[hid]["kev"] = True
+        # The newest rollout host per host that finished with changes.
+        ranked = (select(RolloutHost.host_id, RolloutHost.rollout_id, RolloutHost.finished_at,
+                         func.row_number().over(partition_by=RolloutHost.host_id,
+                                                order_by=RolloutHost.finished_at.desc()).label("n"))
+                  .where(RolloutHost.host_id.in_(part), RolloutHost.status == "done", RolloutHost.changed.is_(True))
+                  .subquery())
+        q = (select(ranked.c.host_id, ranked.c.rollout_id, ranked.c.finished_at, PatchRollout.name)
+             .join(PatchRollout, PatchRollout.id == ranked.c.rollout_id).where(ranked.c.n == 1))
+        for hid, rid, at, name in (await session.execute(q)).all():
+            out[hid]["last_patched"] = {"rollout_id": rid, "name": name, "at": _iso(at)}
+        # A rollout holding the host (its claim: working on it, or still drained / in maintenance).
+        q = (select(RolloutHost.active_host_id, PatchRollout.id, PatchRollout.name, PatchRollout.status)
+             .join(PatchRollout, PatchRollout.id == RolloutHost.rollout_id)
+             .where(RolloutHost.active_host_id.in_(part)))
+        for hid, rid, name, st in (await session.execute(q)).all():
+            out[hid]["rollout"] = {"id": rid, "name": name, "status": st}
+    windows = (await session.execute(select(PatchWindow))).scalars().all()
+    members, names = window_members(windows, index), {w.id: w.name for w in windows}
+    for h in hosts:
+        wid = window_of(h.get("group_ids"), members)
+        if wid:
+            out[h["id"]]["window"] = {"id": wid, "name": names[wid]}
+    return out
+
+
 @router.get("/hosts")
 async def list_hosts(request: Request, caller: Caller = Depends(get_caller),
                      session: AsyncSession = Depends(get_session)):
     hosts = await clients.visible_hosts(caller)
     rows = await _rows(session, [h["id"] for h in hosts])
+    extra = await enrich(session, hosts)
     stale = get_settings().posture_stale_hours
-    out = [host_out(h, rows.get(h["id"]), stale) for h in hosts]
+    out = [{**host_out(h, rows.get(h["id"]), stale), **extra[h["id"]]} for h in hosts]
     request.state.audit["details"] = {"count": len(out)}
     return out
 
@@ -116,6 +224,12 @@ async def get_host(host_id: str, caller: Caller = Depends(get_caller),
     inv = await _visible_inventory_host(caller, host_id)
     row = await session.get(PostureHost, host_id)
     out = host_out(inv, row, get_settings().posture_stale_hours)
+    # Group membership and effective tags are on inventory's full host record.
+    full = {**inv, **(await clients.inventory_host_full(host_id) or {})}
+    out.update((await enrich(session, [full]))[host_id])
+    ips = [x for x in dict.fromkeys([full.get("ip"), *(full.get("ips") or [])]) if x]
+    if len(ips) > 1:
+        out["ips"] = ips
     pend = await session.execute(
         select(PosturePendingUpdate).where(PosturePendingUpdate.host_id == host_id)
         .order_by(PosturePendingUpdate.security.desc(), PosturePendingUpdate.name))
@@ -131,6 +245,26 @@ async def get_host(host_id: str, caller: Caller = Depends(get_caller),
                                       for p in inst.scalars().all()]
     out["packages_installed_limit"] = limit
     out["packages_installed_offset"] = offset
+    return out
+
+
+@router.get("/hosts/{host_id}/patch-history")
+async def patch_history(host_id: str, caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
+    """The rollouts this host was in, newest first (at most 50). Visible exactly when
+    GET /posture/hosts/{host_id} is."""
+    await _visible_inventory_host(caller, host_id)
+    at = func.coalesce(RolloutHost.finished_at, RolloutHost.started_at, PatchRollout.created_at)
+    rows = (await session.execute(
+        select(RolloutHost, PatchRollout).join(PatchRollout, PatchRollout.id == RolloutHost.rollout_id)
+        .where(RolloutHost.host_id == host_id).order_by(at.desc(), PatchRollout.id).limit(50))).all()
+    out = []
+    for rh, r in rows:
+        changes = (rh.data or {}).get("changes") or []
+        planned = next((h for h in (r.plan or {}).get("hosts") or [] if h["host_id"] == host_id), None)
+        out.append({"rollout_id": r.id, "name": r.name, "status": r.status,
+                    "at": _iso(rh.finished_at or rh.started_at or r.created_at),
+                    "packages": len(changes) if rh.changed or changes else len((planned or {}).get("packages") or []),
+                    "host_status": rh.status})
     return out
 
 

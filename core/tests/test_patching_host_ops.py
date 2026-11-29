@@ -333,3 +333,93 @@ def test_key_list_that_cannot_be_written_claims_and_removes_nothing(tmp_path, bl
     (tmp_path / "state" / blocked).rmdir()
     assert _sync_keys(tmp_path, {}).returncode == 0
     assert _ring(tmp_path) == {"gpg-pubkey-vendor-1"}
+
+
+# ── health URLs: expected status and retries (patching redesign) ─────────────
+
+def test_snapshot_health_arguments():
+    u = "http://127.0.0.1:8080/health"
+    assert ops.reboot_argv("snapshot", {"health_urls": [u]}) == ["snapshot", u]
+    assert ops.reboot_argv("snapshot", {"health_urls": [u], "health_status": 204, "health_retries": 3}) == \
+        ["snapshot", "--expect=204", "--retries=3", u]
+    for args in ({"health_status": 99}, {"health_status": "200"}, {"health_status": True}, {"health_retries": 11},
+                 {"health_retries": -1}, {"health_retries": "1;id"}, {"health_urls": ["--expect=200"]}):
+        with pytest.raises(ops.HostOpError):
+            ops.reboot_argv("snapshot", args)
+    # Not for a reboot: its wait loop bounds every snapshot.
+    with pytest.raises(ops.HostOpError):
+        ops.reboot_argv("reboot", {"health_urls": [u], "health_retries": 2})
+
+
+def _health_records(tmp_path: Path, args: list[str], answers: list[str]) -> tuple[list[str], int]:
+    """Run host_snapshot.sh with curl and sleep replaced by shell functions; curl
+    answers from ``answers`` in turn. Returns (H records, curl calls)."""
+    import base64
+    import gzip
+
+    seq = tmp_path / "answers"
+    seq.write_text("\n".join(answers) + "\n")
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    stub = f"""
+curl() {{ echo x >> '{calls}'; n=$(wc -l < '{calls}'); sed -n "${{n}}p" '{seq}'; }}
+sleep() {{ :; }}
+export -f curl sleep
+bash '{EXEC / "host_snapshot.sh"}' "$@"
+"""
+    out = subprocess.run(["bash", "-c", stub, "x", *args], capture_output=True, text=True, timeout=60).stdout.splitlines()
+    begin = next(i for i, ln in enumerate(out) if ln.startswith("SEYALRUN-SNAP-BEGIN"))
+    end = out.index("SEYALRUN-SNAP-END")
+    text = gzip.decompress(base64.b64decode("".join(out[begin + 1:end]))).decode()
+    return [ln for ln in text.splitlines() if ln.startswith("H\t")], len(calls.read_text().split())
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("gzip"), reason="bash, gzip")
+def test_snapshot_retries_a_health_url_until_it_answers_as_expected(tmp_path):
+    u = "http://127.0.0.1/h"
+    recs, n = _health_records(tmp_path, ["--expect=200", "--retries=3", u], ["503", "000", "200", "200"])
+    assert recs == [f"H\t{u}\t200"] and n == 3
+    recs, n = _health_records(tmp_path, ["--expect=200", "--retries=2", u], ["503"] * 5)
+    assert recs == [f"H\t{u}\t503"] and n == 3, "retries + 1 tries, then the last answer"
+    recs, n = _health_records(tmp_path, [u], ["503", "200"])
+    assert recs == [f"H\t{u}\t503"] and n == 1, "without an expected status: one try, as before"
+
+
+# ── health-check playbook extra vars (automation-service hook runs) ──────────
+
+def _hook_extra_vars():
+    """hook_extra_vars alone: internal.py needs fastapi, which this suite does not install."""
+    import json
+
+    tree = ast.parse((AUTO / "api/internal.py").read_text())
+    keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "hook_extra_vars")
+            or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("HOOK_EXTRA_VARS", "MAX_EXTRA_VARS_BYTES"))]
+
+    class HTTPException(Exception):
+        def __init__(self, status_code, detail):
+            super().__init__(detail)
+            self.status_code = status_code
+
+    ns = {"json": json, "HTTPException": HTTPException}
+    exec(compile(ast.Module(keep, []), "internal", "exec"), ns)  # noqa: S102
+    return ns["hook_extra_vars"], HTTPException
+
+
+def test_hook_runs_take_only_the_seyalrun_extra_vars():
+    check, err = _hook_extra_vars()
+    ok = {"seyalrun_phase": "post", "seyalrun_rollout_id": "r-1", "seyalrun_changes": [{"name": "a", "old": "1", "new": "2"}]}
+    assert check(ok) == ok and check(None) == {}
+    # Anything else could replace what the template runs (script_content, use_sudo, ...).
+    for bad in ({"script_content": "id"}, {"use_sudo": True}, {"_credential_id": "x"}, {"seyalrun_phase": "during"},
+                {"seyalrun_changes": "rm -rf /"}, {"seyalrun_rollout_id": "x" * 40},
+                {"seyalrun_changes": [{"n": "x" * 300_000}]}):
+        with pytest.raises(err):
+            check(bad)
+
+
+def test_hook_run_extra_vars_cannot_override_the_template():
+    src = (AUTO / "api/internal.py").read_text()
+    body = re.search(r"async def create_hook_run\(.*?(?=\n@router|\Z)", src, re.DOTALL).group(0)
+    line = next(ln for ln in body.splitlines() if "params = {" in ln)
+    assert line.index("**extra") < line.index("**template_code_params(tmpl)"), "template code wins over extra vars"
+    assert "hook_extra_vars(payload.extra_vars)" in body

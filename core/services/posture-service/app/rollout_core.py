@@ -113,6 +113,40 @@ def normalise_config(raw: dict) -> dict:
     return cfg
 
 
+# A plan frozen before the check switches existed ran every check it configured, and
+# none of the checks added with them: it keeps doing exactly that.
+LEGACY = {"pre_checks": True, "post_checks": True, "pre_repo_reachable": False, "health_retries": 0}
+
+
+def effective_config(cfg: dict) -> dict:
+    """The config the engine acts on, for a plan frozen at any version. The frozen
+    plan itself is never changed: its hash is what was approved."""
+    legacy = "pre_checks" not in cfg and "post_checks" not in cfg
+    out = {**DEFAULTS, **(LEGACY if legacy else {}), **cfg}
+    for key in ("pre_checks", "post_checks"):       # missing reads as on (old behaviour)
+        if key not in cfg:
+            out[key] = True
+    return out
+
+
+def soak_minutes(cfg: dict) -> int:
+    """No soak wait when the optional post-checks are off."""
+    return cfg["soak_minutes"] if cfg["post_checks"] else 0
+
+
+def health_on(cfg: dict, phase: str) -> bool:
+    """Whether the health URLs are checked in this phase (pre | post)."""
+    return bool(cfg["health_urls"]) and bool(cfg[f"{phase}_checks"]) and bool(cfg[f"{phase}_health"])
+
+
+def snapshot_args(cfg: dict, phase: str) -> dict:
+    """Arguments of the host_reboot ``snapshot`` op for a pre- or post-check."""
+    if not health_on(cfg, phase):
+        return {"health_urls": []}
+    return {"health_urls": list(cfg["health_urls"]), "health_status": cfg["health_status"],
+            "health_retries": cfg["health_retries"]}
+
+
 # ── maintenance windows ──────────────────────────────────────────────────────
 
 _HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)\Z")
@@ -375,11 +409,20 @@ def precheck(snap: dict, cfg: dict) -> list[dict]:
         else:
             out.append(check(f"disk {mount}", free // 1024 >= cfg[key], f"{free // 1024} MB free, {cfg[key]} MB needed"))
     out.append(check("package database", not snap["problems"], "; ".join(snap["problems"]) or "consistent"))
-    if cfg["block_on_sessions"]:
-        out.append(check("no interactive sessions", snap["sessions"] == 0, f"{snap['sessions']} logged in"))
+    if cfg["pre_checks"]:
+        if cfg["block_on_sessions"]:
+            out.append(check("no interactive sessions", snap["sessions"] == 0, f"{snap['sessions']} logged in"))
+        if health_on(cfg, "pre"):
+            out += _health(snap, cfg)
+    return out
+
+
+def _health(snap: dict, cfg: dict) -> list[dict]:
+    want = str(cfg["health_status"])
+    out = []
     for url in cfg["health_urls"]:
         code = snap["health"].get(url, "000")
-        out.append(check(f"health {url}", code == "200", f"HTTP {code}"))
+        out.append(check(f"health {url}", code == want, f"HTTP {code}" + ("" if code == want else f", expected {want}")))
     return out
 
 
@@ -399,8 +442,11 @@ def _ports(snap: dict) -> set[str]:
 
 
 def postcheck(before: dict, after: dict, cfg: dict, *, rebooted: bool) -> list[dict]:
-    ignore = [*_TRANSIENT, *cfg["ignore_services"]]
-    ignore += [i + ".service" for i in cfg["ignore_services"] if not i.endswith(".service")]
+    """The basic checks always (back on a new boot, services, ports, mounts, package
+    database); ignored services and health URLs only with the optional post-checks."""
+    mine = cfg["ignore_services"] if cfg["post_checks"] else []
+    ignore = [*_TRANSIENT, *mine]
+    ignore += [i + ".service" for i in mine if not i.endswith(".service")]
     out = []
     if rebooted:
         out.append(check("rebooted", after["marker"] != before["marker"], "new boot" if after["marker"] != before["marker"] else "still on the old boot"))
@@ -416,9 +462,8 @@ def postcheck(before: dict, after: dict, cfg: dict, *, rebooted: bool) -> list[d
     gone = sorted(set(before["mounts"]) - set(after["mounts"]))
     out.append(check("mounts present", not gone, "missing: " + ", ".join(gone[:10]) if gone else f"{len(after['mounts'])} mounts"))
     out.append(check("package database", not after["problems"], "; ".join(after["problems"]) or "consistent"))
-    for url in cfg["health_urls"]:
-        code = after["health"].get(url, "000")
-        out.append(check(f"health {url}", code == "200", f"HTTP {code}"))
+    if health_on(cfg, "post"):
+        out += _health(after, cfg)
     return out
 
 

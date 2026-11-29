@@ -160,13 +160,27 @@ def package_argv(op: str, args: dict) -> list[str]:
 def reboot_argv(op: str, args: dict) -> list[str]:
     if op not in REBOOT_OPS:
         raise HostOpError(f"unknown reboot operation {str(op)[:40]!r}")
-    unknown = set(args) - {"health_urls", "wait_seconds"}
+    unknown = set(args) - {"health_urls", "wait_seconds", "health_status", "health_retries"}
     if unknown:
         raise HostOpError("unknown argument(s): " + ", ".join(sorted(unknown)))
     urls = args.get("health_urls") or []
     if not isinstance(urls, list) or len(urls) > 10 or not all(isinstance(u, str) and _HEALTH.match(u) for u in urls):
         raise HostOpError("health_urls must be at most 10 plain http(s) URLs")
-    return [op, *urls]
+    # Expected status and retries: the snapshot retries a URL until it answers with the
+    # expected status. Not for a reboot, whose wait loop bounds each snapshot to 90 s.
+    flags = []
+    status, retries = args.get("health_status"), args.get("health_retries")
+    if (status is not None or retries is not None) and op != "snapshot":
+        raise HostOpError("health_status and health_retries apply to a snapshot only")
+    if status is not None:
+        if type(status) is not int or not 100 <= status <= 599:
+            raise HostOpError("health_status must be an HTTP status from 100 to 599")
+        flags.append(f"--expect={status}")
+    if retries is not None:
+        if type(retries) is not int or not 0 <= retries <= 10:
+            raise HostOpError("health_retries must be from 0 to 10")
+        flags.append(f"--retries={retries}")
+    return [op, *flags, *urls]
 
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}\Z")

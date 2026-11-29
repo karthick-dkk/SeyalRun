@@ -4,6 +4,7 @@ posture-service via service token."""
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
@@ -403,11 +404,15 @@ async def create_host_op_run(payload: HostOpRunCreate, request: Request, session
     return {"run_id": run_id, "status": "pending", "reused": False}
 
 
-def _dispatch_host_op(run_id: str, executor, req, tmpl: ZAJobTemplate) -> None:
+def _dispatch_host_op(run_id: str, executor, req, tmpl: ZAJobTemplate, timeout_seconds: int | None = None) -> None:
+    """``timeout_seconds`` can only tighten the template's limit."""
     from app import runner as _runner
 
+    limit = tmpl.timeout_seconds
+    if timeout_seconds:
+        limit = min(limit, timeout_seconds) if limit else timeout_seconds
     LIVE_RUNS.add(run_id)       # before the first poll can see it
-    task = asyncio.create_task(_runner.execute(run_id, executor, req, timeout_seconds=tmpl.timeout_seconds,
+    task = asyncio.create_task(_runner.execute(run_id, executor, req, timeout_seconds=limit,
                                                template_name=tmpl.name))
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)
@@ -426,9 +431,37 @@ class HookRunCreate(BaseModel):
     # None only for a rollout that needed no approval; a production host is then gated per run.
     approval: HostOpApproval | None = None
     accountable_user_ids: list[str] = Field(default_factory=list, max_length=200)
+    # A health-check playbook's context (an Ansible playbook reads them as extra vars).
+    # Only these names: anything else could override what the template runs.
+    extra_vars: dict | None = None
+    # Tightens the template's own time limit, never extends it.
+    timeout_minutes: int | None = Field(default=None, ge=1, le=120)
 
 
 _HOOK_ACTIONS = frozenset({"bash_script", "ansible_playbook"})
+HOOK_EXTRA_VARS = frozenset({"seyalrun_phase", "seyalrun_rollout_id", "seyalrun_changes"})
+MAX_EXTRA_VARS_BYTES = 256 * 1024
+
+
+def hook_extra_vars(raw: dict | None) -> dict:
+    """The validated extra vars of a hook run: known names, plain JSON, bounded size."""
+    if not raw:
+        return {}
+    unknown = set(raw) - HOOK_EXTRA_VARS
+    if unknown:
+        raise HTTPException(status_code=400, detail="unknown extra var(s): " + ", ".join(sorted(str(k)[:40] for k in unknown)[:5]))
+    phase = raw.get("seyalrun_phase")
+    if phase is not None and phase not in ("pre", "post"):
+        raise HTTPException(status_code=400, detail="seyalrun_phase must be pre or post")
+    rid = raw.get("seyalrun_rollout_id")
+    if rid is not None and not (isinstance(rid, str) and 0 < len(rid) <= 36):
+        raise HTTPException(status_code=400, detail="seyalrun_rollout_id is invalid")
+    changes = raw.get("seyalrun_changes")
+    if changes is not None and not (isinstance(changes, list) and all(isinstance(c, dict) for c in changes)):
+        raise HTTPException(status_code=400, detail="seyalrun_changes must be a list of objects")
+    if len(json.dumps(raw, default=str)) > MAX_EXTRA_VARS_BYTES:
+        raise HTTPException(status_code=400, detail="extra vars are too large")
+    return dict(raw)
 
 
 @router.get("/internal/posture/hook-templates/{template_id}")
@@ -454,6 +487,7 @@ async def create_hook_run(payload: HookRunCreate, request: Request, session: Asy
     executor = getattr(request.app.state, "executors", {}).get(tmpl.action_type)
     if executor is None:
         raise HTTPException(status_code=503, detail=f"{tmpl.action_type} executor is not loaded")
+    extra = hook_extra_vars(payload.extra_vars)
     run_id = str(uuid.uuid4())
     skipped: list[str] | None = [] if await _admin_waivable(payload.requested_by) else None
     gated = await _production_gated(payload.host_id, payload.requested_by, payload.approval,
@@ -465,7 +499,7 @@ async def create_hook_run(payload: HookRunCreate, request: Request, session: Asy
             gated = True
         else:
             skipped.append(TEMPLATE)
-    params = {**without_internal(tmpl.default_params), **template_code_params(tmpl), "run_local": False,
+    params = {**without_internal(tmpl.default_params), **extra, **template_code_params(tmpl), "run_local": False,
               "_target_host_ids": [payload.host_id], "_credential_id": tmpl.credential_id, "_host_credentials": {},
               "_max_parallel": 1, "_run_id": run_id, HOOK_TEMPLATE_PARAM: payload.expect_updated_at,
               ACCOUNTABLE_PARAM: accountable_ids(
@@ -479,7 +513,8 @@ async def create_hook_run(payload: HookRunCreate, request: Request, session: Asy
     if not gated:
         from libs.pluginbase import RunRequest
 
+        limit = payload.timeout_minutes * 60 if payload.timeout_minutes else None
         _dispatch_host_op(run_id, executor, RunRequest(
             action_type=tmpl.action_type, target_host_ids=[payload.host_id], credential_id=tmpl.credential_id,
-            params=params, triggered_by=triggered_by), tmpl)
+            params=params, triggered_by=triggered_by), tmpl, timeout_seconds=limit)
     return {"run_id": run_id, "status": "pending_approval" if gated else "pending"}
