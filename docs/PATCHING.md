@@ -208,3 +208,7 @@ waiting from before is approved or rejected the usual way.
 - Reboot detection on RHEL-family hosts uses `needs-restarting -r`, or the dnf plugin of the same
   name when the command is not installed (minimal EL9). Without either, only the kernel is compared.
 - MCP tools can read rollouts. They cannot create, approve or change one.
+
+## Change requests
+
+When a CR policy for patching covers a rollout's hosts and marks a CR as required, the rollout needs a change request (activity *Patching rollout*). Pick or raise one in the side panel of **New rollout**. The rollout then waits for the CR to be approved by mail and the CR follows the rollout to the end. See [CHANGE-MANAGEMENT.md](CHANGE-MANAGEMENT.md).
