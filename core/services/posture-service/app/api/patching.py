@@ -21,11 +21,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, clients, credgate, facts, proxy_core, rollout_core as core, rollout_engine as engine, scanning
+from .. import audit, changes_core, clients, credgate, facts, proxy_core, rollout_core as core, rollout_engine as engine, scanning
 from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_admin, require_fleet_admin
 from ..models import (
+    ChangeRequest,
     PackageOp,
     PatchBaseline,
     PatchProxy,
@@ -350,7 +351,7 @@ async def list_package_ops(host_id: str | None = None, limit: int = Query(defaul
 
 class WindowIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    timezone: str = Field(default="UTC", max_length=64)
+    timezone: str = Field(default="Asia/Kolkata", max_length=64)
     days: list[int] = Field(min_length=1, max_length=7)
     start: str = Field(max_length=5)
     duration_minutes: int
@@ -578,6 +579,9 @@ class RolloutIn(BaseModel):
     window_id: str | None = Field(default=None, max_length=36)
     # Running outside a window is a choice someone makes, never a missing field.
     ignore_window: bool = False
+    # The change request this rollout carries out. A CR policy for patching on these
+    # hosts can require one; the rollout then waits for the CR's approval.
+    change_id: int | None = None
 
 
 # Host statuses as the progress bar groups them.
@@ -615,7 +619,7 @@ def _rollout_out(r: PatchRollout, counts: dict[str, int] | None = None, allowed:
             "window": r.plan.get("window"), "soak_until": _iso(r.soak_until), "feed_version": r.feed_version,
             "created_by": r.created_by, "created_by_name": r.created_by_name, "approved_by": r.approved_by,
             "approved_by_name": r.approved_by_name, "approved_at": _iso(r.approved_at), "approval": engine.approval_note(r),
-            "created_at": _iso(r.created_at),
+            "created_at": _iso(r.created_at), "change_id": r.plan.get("change_id"),
             "started_at": _iso(r.started_at), "finished_at": _iso(r.finished_at), "counts": counts or {}}
 
 
@@ -792,9 +796,48 @@ async def preview_rollout(payload: RolloutIn, caller: Caller = Depends(require_f
                 {h["host_id"]: h["hostname"] for h in b.plan["hosts"]})
         except proxy_core.ProxyError as exc:
             raise _bad(str(exc)) from exc
+        host_ids = [h["host_id"] for h in b.plan["hosts"]]
+        policy = await changes_core.match_policy(session, "patching", host_ids)
+        out["change"] = {"required": bool(policy and policy.required), "policy": policy.name if policy else None,
+                         "host_ids": host_ids}
         return out
     finally:
         await session.rollback()
+
+
+async def _change_for_rollout(session: AsyncSession, payload: RolloutIn, plan: dict):
+    """The CR a new rollout carries out, checked and locked; None when there is none
+    and no CR policy asks for one. Writes plan["change_id"] (part of the plan hash)."""
+    host_ids = [h["host_id"] for h in plan["hosts"]]
+    if payload.change_id is None:
+        policy = await changes_core.match_policy(session, "patching", host_ids)
+        if policy is not None and policy.required:
+            raise _bad(f"CR policy {policy.name} needs a change request for these hosts: "
+                       "raise one from this plan or link an approved one", 409)
+        return None
+    cr = await session.get(ChangeRequest, payload.change_id, with_for_update=True)
+    if cr is None:
+        raise _bad("change request not found", 404)
+    if cr.activity != "patching":
+        raise _bad(f"CR #{cr.id} is for {changes_core.ACTIVITY_NAMES.get(cr.activity, cr.activity).lower()}, not patching")
+    if cr.status not in ("draft", "review", "approval", "scheduled"):
+        raise _bad(f"CR #{cr.id} is {changes_core.STATUS_NAMES.get(cr.status, cr.status).lower()}", 409)
+    if cr.linked_rollout_id:
+        other = await session.get(PatchRollout, cr.linked_rollout_id)
+        if other is not None and other.status not in ("completed", "cancelled", "rejected"):
+            raise _bad(f"CR #{cr.id} already belongs to rollout {other.name}", 409)
+    # The CR's approval stands for this rollout, so it must have been about these very
+    # hosts, under the policy that governs them (not a laxer one for other hosts).
+    outside = [h["hostname"] for h in plan["hosts"] if h["host_id"] not in set(cr.host_ids or [])]
+    if outside:
+        more = f" and {len(outside) - 5} more" if len(outside) > 5 else ""
+        raise _bad(f"CR #{cr.id} does not cover {', '.join(outside[:5])}{more}: add them to the CR or raise one for this plan", 409)
+    policy = await changes_core.match_policy(session, "patching", host_ids)
+    if policy is not None and cr.policy_id != policy.id:
+        raise _bad(f"CR #{cr.id} was not raised under CR policy {policy.name}, which governs these hosts: "
+                   "edit the CR so the policy applies, or raise one for this plan", 409)
+    plan["change_id"] = cr.id
+    return cr
 
 
 @router.post("/patches", status_code=201)
@@ -813,13 +856,18 @@ async def create_rollout(payload: RolloutIn, request: Request, caller: Caller = 
     # never allows, so it reads as "not required" (engine.approval_note), never as
     # an independent approver.
     waived = caller.is_admin
-    needs = not waived
+    cr = await _change_for_rollout(session, payload, plan)
+    if cr is not None:
+        # The CR's approval chain is the approval: no self-approval, no second admin.
+        waived = False
+    needs = not waived and not (cr is not None and cr.status == "scheduled")
     snap = await scanning.active_snapshot(session)
     r = PatchRollout(id=str(uuid.uuid4()), name=payload.name, baseline_id=payload.baseline_id, plan=plan,
                      plan_hash=core.plan_hash(plan), status="pending_approval" if needs else "approved", status_reason="",
                      waiting="", created_by=caller.user_id, created_by_name=caller.username, accountable_ids=accountable,
-                     approved_by=caller.user_id if waived else None, approved_by_name=caller.username if waived else "",
-                     approved_at=engine.now() if waived else None,
+                     approved_by=caller.user_id if waived else None,
+                     approved_by_name=caller.username if waived else (f"CR #{cr.id}" if cr is not None and not needs else ""),
+                     approved_at=engine.now() if (waived or not needs) else None,
                      feed_version=snap.version if snap else "", current_wave=0)
     wave_of = {hid: i for i, w in enumerate(plan["waves"]) for hid in w}
     await _audit_critical(request, caller, "posture.patch.create", "patch_rollout", r.id,
@@ -833,10 +881,20 @@ async def create_rollout(payload: RolloutIn, request: Request, caller: Caller = 
     engine.add_event(session, r.id, "created", by=caller.username)
     if waived:
         engine.add_event(session, r.id, "approved", by=caller.username, detail=f"{NOT_REQUIRED}; plan {r.plan_hash[:12]}")
+    if cr is not None:
+        cr.linked_rollout_id = r.id
+        if not cr.host_ids:
+            cr.host_ids = [h["host_id"] for h in plan["hosts"]]
+        await changes_core.add_event(session, cr, "rollout_linked", by=caller.username,
+                                     detail=f"patch rollout {r.name}: {len(plan['hosts'])} hosts")
+        engine.add_event(session, r.id, "change_linked", by=caller.username,
+                         detail=f"CR #{cr.id}" + ("; approved" if not needs else "; waits for the CR's approval"))
+        if not needs:
+            engine.add_event(session, r.id, "approved", by=f"CR #{cr.id}", detail="approved through its change request")
     for hid, _, why in skipped:     # host-scoped: readers who may not see a host do not see its event
         engine.add_event(session, r.id, "host_left_out", host_id=hid, by=caller.username, detail=why)
     await _commit_unique(session, "a live rollout for one of these hosts")
-    if needs:
+    if needs and cr is None:
         # Everyone receives a broadcast, so it says only that there is something to approve.
         await clients.notify(user_id=None, severity="medium", title="A patch rollout is waiting for approval", source_id=r.id)
     return {**_rollout_out(r), "skipped": [f"{n}: {w}" for _, n, w in skipped]}
@@ -929,7 +987,8 @@ async def get_rollout(rollout_id: str, caller: Caller = Depends(get_caller), ses
             "drain_hook": (r.plan.get("drain_hook") or {}).get("name"), "undrain_hook": (r.plan.get("undrain_hook") or {}).get("name"),
             "pre_playbook": (r.plan.get("pre_playbook") or {}).get("name"),
             "post_playbook": (r.plan.get("post_playbook") or {}).get("name"),
-            "can_approve": caller.is_admin and not caller.kiosk_host_id and r.status == "pending_approval" and not blocked,
+            "can_approve": caller.is_admin and not caller.kiosk_host_id and r.status == "pending_approval" and not blocked
+            and not (r.plan or {}).get("change_id"),
             "approve_blocked_reason": "you created this rollout or edited something it uses" if blocked else "",
             "host_rows": [{**_host_out(h), "production": plan_by[h.host_id]["production"],
                            "name": name_of.get(h.host_id) or h.hostname,
@@ -957,6 +1016,8 @@ async def approve_rollout(rollout_id: str, payload: ApproveIn, request: Request,
         r = await _get(session, PatchRollout, rollout_id, "rollout")
         if r.status != "pending_approval":
             raise _bad(f"the rollout is {r.status}", 409)
+        if (r.plan or {}).get("change_id"):
+            raise _bad(f"this rollout is approved through change request #{r.plan['change_id']}", 409)
         # F-2: whoever asked for it, or edited the baseline, window or mirror it uses.
         if caller.user_id in {r.created_by, *(r.accountable_ids or [])}:
             raise _bad("a different admin must approve this: you created it or edited something it uses", 403)

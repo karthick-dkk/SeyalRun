@@ -366,6 +366,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useConfirm } from '@/composables/useConfirm'
 import { parseSelector } from '@/components/common/tags'
 import { ago, dayList, DAYS, detailOf, isDown, label } from '@/composables/patchingUtil'
+import { appTz } from '@/composables/timezone'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -644,7 +645,7 @@ const cal = computed(() => {
 const wn = ref<any>(null)
 const wnBusy = ref(false); const wnError = ref('')
 function openWindow(w?: any) {
-  wn.value = { id: w?.id || '', name: w?.name || '', timezone: w?.timezone || 'UTC', days: [...(w?.days || [])], start: w?.start || '02:00', duration_minutes: w?.duration_minutes || 120, group_ids: [...(w?.group_ids || [])] }
+  wn.value = { id: w?.id || '', name: w?.name || '', timezone: w?.timezone || appTz(), days: [...(w?.days || [])], start: w?.start || '02:00', duration_minutes: w?.duration_minutes || 120, group_ids: [...(w?.group_ids || [])] }
   wnError.value = ''
 }
 async function submitWindow() {
@@ -652,7 +653,7 @@ async function submitWindow() {
   if (!f) return
   wnBusy.value = true; wnError.value = ''
   try {
-    const body = { name: f.name.trim(), timezone: f.timezone.trim() || 'UTC', days: [...f.days].sort(), start: f.start, duration_minutes: f.duration_minutes, group_ids: f.group_ids }
+    const body = { name: f.name.trim(), timezone: f.timezone.trim() || appTz(), days: [...f.days].sort(), start: f.start, duration_minutes: f.duration_minutes, group_ids: f.group_ids }
     if (f.id) await api.put(`/posture/patch-windows/${f.id}`, body); else await api.post('/posture/patch-windows', body)
     wn.value = null; notice.value = 'Window saved.'; await loadWindows()
   } catch (e: any) {

@@ -22,7 +22,9 @@ from libs.securelog import configure_logging
 from libs.servicetoken import ServiceTokenError, verify
 from sqlalchemy import text
 
-from . import audit, clients, collector, feeds, policy_engine, rollout_engine, scanning
+from . import audit, changes_engine, clients, collector, feeds, policy_engine, rollout_engine, scanning
+from .api.changes import public as changes_public_router
+from .api.changes import router as changes_router
 from .api.feeds import router as feeds_router
 from .api.findings import router as findings_router
 from .api.hosts import router as hosts_router
@@ -59,7 +61,7 @@ async def lifespan(app: FastAPI):
         logger.exception("could not reconcile interrupted feed imports")
     scanning.registry()  # discover scanner plugins at startup, not on first request
     tasks = [asyncio.create_task(collector.poll_loop()), asyncio.create_task(rollout_engine.loop()),
-             asyncio.create_task(policy_engine.loop())]
+             asyncio.create_task(policy_engine.loop()), asyncio.create_task(changes_engine.loop())]
     yield
     for task in tasks:
         task.cancel()
@@ -157,6 +159,20 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("POST", re.compile(r"^/api/v1/posture/policy-requests/([^/]+)/approve/?$"), "posture.policy.approve", "policy_request"),
     ("POST", re.compile(r"^/api/v1/posture/policy-requests/([^/]+)/reject/?$"), "posture.policy.reject", "policy_request"),
     ("POST", re.compile(r"^/api/v1/posture/policy-requests/([^/]+)/cancel/?$"), "posture.policy.cancel", "policy_request"),
+    # 3.0 change requests. Fixed paths before {id}: the first match wins.
+    ("GET", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.view", "change_request"),
+    ("POST", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.use", "change_request"),
+    ("GET", re.compile(r"^/api/v1/changes/summary/?$"), "changes.summary", "change_request"),
+    ("GET", re.compile(r"^/api/v1/changes/people/?$"), "changes.people", "change_request"),
+    ("GET", re.compile(r"^/api/v1/changes/policies(?:/match)?/?$"), "changes.policy.list", "change_policy"),
+    ("POST", re.compile(r"^/api/v1/changes/policies/?$"), "changes.policy.create", "change_policy"),
+    ("PUT", re.compile(r"^/api/v1/changes/policies/([^/]+)/?$"), "changes.policy.update", "change_policy"),
+    ("DELETE", re.compile(r"^/api/v1/changes/policies/([^/]+)/?$"), "changes.policy.delete", "change_policy"),
+    ("GET", re.compile(r"^/api/v1/changes/?$"), "changes.list", "change_request"),
+    ("POST", re.compile(r"^/api/v1/changes/?$"), "changes.create", "change_request"),
+    ("GET", re.compile(r"^/api/v1/changes/([^/]+)(?:/audit\.csv)?/?$"), "changes.view", "change_request"),
+    ("PUT", re.compile(r"^/api/v1/changes/([^/]+)/?$"), "changes.edit", "change_request"),
+    ("POST", re.compile(r"^/api/v1/changes/([^/]+)/([a-z]+)/?$"), "changes.action", "change_request"),
 ]
 
 
@@ -211,6 +227,9 @@ app.include_router(findings_router, prefix="/api/v1")
 app.include_router(patching_router, prefix="/api/v1")
 app.include_router(policies_router, prefix="/api/v1")
 app.include_router(proxies_router, prefix="/api/v1")
+# The public mailed-link routes first: /changes/email-action must not reach /changes/{id}.
+app.include_router(changes_public_router, prefix="/api/v1")
+app.include_router(changes_router, prefix="/api/v1")
 
 
 @app.get("/api/v1/internal/plugins", dependencies=[Depends(require_service_token)])

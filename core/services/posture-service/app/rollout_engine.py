@@ -24,7 +24,7 @@ import httpx
 from libs.adminapproval import NOT_REQUIRED
 from sqlalchemy import select
 
-from . import audit, clients, collector, rollout_core as core
+from . import apptime, audit, clients, collector, rollout_core as core
 from .config import get_settings
 from .database import SessionLocal
 from .models import (
@@ -90,6 +90,8 @@ def approval_note(r: PatchRollout) -> str:
     """How the rollout was approved, for the API and the evidence export."""
     if approved_without_second_admin(r):
         return NOT_REQUIRED
+    if (r.plan or {}).get("change_id") and r.status != "pending_approval":
+        return f"approved through change request #{r.plan['change_id']}"
     return "approved by a second admin" if r.approved_by else ""
 
 
@@ -722,8 +724,9 @@ async def halt(session, r: PatchRollout, reason: str) -> None:
         await clients.notify(user_id=uid, severity="critical", title=f"Patch rollout halted: {r.name}", message=reason, source_id=r.id)
 
 
-async def close_rollout(session, r: PatchRollout, status: str, reason: str = "") -> None:
-    """Terminal. Hosts that are still drained or in maintenance keep their claim."""
+async def close_rollout(session, r: PatchRollout, status: str, reason: str = "", *, commit: bool = True) -> None:
+    """Terminal. Hosts that are still drained or in maintenance keep their claim.
+    commit=False leaves the commit to a caller that changes more in the same transaction."""
     r.status, r.status_reason, r.finished_at, r.waiting = status, reason[:2000], now(), ""
     for rh in (await session.execute(select(RolloutHost).where(RolloutHost.rollout_id == r.id))).scalars().all():
         if rh.status == "pending":
@@ -731,7 +734,8 @@ async def close_rollout(session, r: PatchRollout, status: str, reason: str = "")
         elif rh.status == "failed" and not rh.drained and not rh.maintenance_id:
             rh.active_host_id = None
     add_event(session, r.id, status, detail=reason)
-    await session.commit()
+    if commit:
+        await session.commit()
 
 
 async def _soak_problem(session, r: PatchRollout, hosts: list[RolloutHost]) -> str:
@@ -770,7 +774,7 @@ async def advance_rollout(rollout_id: str) -> None:
         if r.status == "approved":
             if not is_open:
                 nxt = core.next_open(window, at)
-                r.waiting = f"waiting for window {window['name']}" + (f" (opens {nxt:%Y-%m-%d %H:%M} UTC)" if nxt else "")
+                r.waiting = f"waiting for window {window['name']}" + (f" (opens {apptime.fmt(nxt, '%Y-%m-%d %H:%M')})" if nxt else "")
                 await session.commit()
                 return
             r.status, r.started_at, r.waiting = "running", at, ""
@@ -790,7 +794,7 @@ async def advance_rollout(rollout_id: str) -> None:
             if not is_open:
                 nxt = core.next_open(window, at)
                 r.waiting = f"window {window['name']} is closed; {len(pending)} host(s) of wave {r.current_wave + 1} wait" \
-                    + (f" until {nxt:%Y-%m-%d %H:%M} UTC" if nxt else "")
+                    + (f" until {apptime.fmt(nxt, '%Y-%m-%d %H:%M')}" if nxt else "")
                 await session.commit()
                 return
             r.waiting = ""

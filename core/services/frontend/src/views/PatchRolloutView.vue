@@ -37,7 +37,9 @@
         <div v-if="error" class="callout" style="--c:var(--bad)" role="alert">{{ error }}</div>
         <div v-if="notice" class="callout" style="--c:var(--ok)" role="status">{{ notice }}</div>
         <div v-if="r.can_approve" class="callout" style="--c:var(--warn)" role="status">This rollout is waiting for approval. Review the plan, then approve or reject it.</div>
-        <div v-if="r.status === 'pending_approval' && r.approve_blocked_reason" class="callout" style="--c:var(--warn)" role="status">You cannot approve this rollout: {{ r.approve_blocked_reason }}.</div>
+        <div v-if="r.change_id" class="callout" style="--c:var(--info)" role="status"><span>Runs under change request <router-link class="lk" :to="`/changes/${r.change_id}`">CR #{{ r.change_id }}</router-link>.
+          {{ r.status === 'pending_approval' ? 'It is approved when the CR is approved by mail; it cannot be approved here.' : 'The CR follows this rollout and closes with its results.' }}</span></div>
+        <div v-if="r.status === 'pending_approval' && r.approve_blocked_reason && !r.change_id" class="callout" style="--c:var(--warn)" role="status">You cannot approve this rollout: {{ r.approve_blocked_reason }}.</div>
         <div v-if="r.status === 'halted' && r.status_reason" class="callout" style="--c:var(--bad)" role="status">Halted: {{ r.status_reason }}</div>
 
         <!-- Waves -->

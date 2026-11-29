@@ -60,6 +60,11 @@
             </div>
           </div>
           <div class="fp-field" style="margin-top:4px">
+            <label class="fp-label" for="ps-tz">Time zone <span class="hint">every time SeyalRun shows or mails (stored in UTC)</span></label>
+            <input id="ps-tz" v-model="platformForm.default_timezone" class="fp-input" list="ps-tz-list" placeholder="Asia/Kolkata" />
+            <datalist id="ps-tz-list"><option v-for="z in zones" :key="z" :value="z" /></datalist>
+          </div>
+          <div class="fp-field" style="margin-top:4px">
             <label class="fp-label">App Public URL <span class="hint">used to build one-click links in approval emails</span></label>
             <input v-model="platformForm.app_public_url" class="fp-input" placeholder="https://seyalrun.example.com" />
           </div>
@@ -120,6 +125,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, onMounted } from 'vue'
+import { setAppTz } from '@/composables/timezone'
 import api from '@/api/client'
 
 const loading = ref(false)
@@ -133,8 +139,9 @@ const integrationErr = ref(false)
 const platformForm = reactive({
   rate_limit_requests: 600, rate_limit_window_seconds: 60,
   session_idle_minutes: 30, session_absolute_hours: 8, log_level: 'INFO',
-  app_public_url: '',
+  app_public_url: '', default_timezone: 'Asia/Kolkata',
 })
+const zones: string[] = (() => { try { return (Intl as any).supportedValuesOf('timeZone') } catch { return ['Asia/Kolkata', 'UTC'] } })()
 const platformSaving = ref(false)
 const platformMsg = ref('')
 const platformErr = ref(false)
@@ -184,6 +191,7 @@ async function savePlatform() {
   try {
     await api.put('/settings/platform', { ...platformForm })
     platformMsg.value = 'Saved.'
+    setAppTz(platformForm.default_timezone)
     await load()
   } catch (e: any) {
     platformErr.value = true

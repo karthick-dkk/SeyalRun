@@ -212,6 +212,32 @@ const router = createRouter({
       component: () => import('@/views/ServerPolicyDetailView.vue'),
     },
     {
+      path: '/changes',
+      name: 'changes',
+      component: () => import('@/views/ChangesView.vue'),
+    },
+    {
+      path: '/changes/new',
+      name: 'change-new',
+      component: () => import('@/views/ChangeEditView.vue'),
+    },
+    {
+      path: '/changes/settings',
+      name: 'change-settings',
+      component: () => import('@/views/ChangeSettingsView.vue'),
+      meta: { requiresAdmin: true },
+    },
+    {
+      path: '/changes/:id/edit',
+      name: 'change-edit',
+      component: () => import('@/views/ChangeEditView.vue'),
+    },
+    {
+      path: '/changes/:id',
+      name: 'change',
+      component: () => import('@/views/ChangeDetailView.vue'),
+    },
+    {
       path: '/zbx/run',
       name: 'zbx-run',
       component: () => import('@/views/ZbxRunView.vue'),
@@ -235,6 +261,7 @@ function areaFor(to: any): string | null {
   if (p.startsWith('/posture')) return 'posture'
   if (p.startsWith('/patching')) return 'posture'   // same visibility as Posture
   if (p.startsWith('/server-policy')) return 'posture'
+  if (p.startsWith('/changes')) return p === '/changes/new' || p.endsWith('/edit') ? 'changes.raise' : 'changes'
   if (p.startsWith('/zbx')) return 'jobs'   // 'Run from Zabbix' console page is gated with jobs
   if (p.startsWith('/admin/')) {
     const section = (to.params?.section as string) || p.split('/')[2] || ''

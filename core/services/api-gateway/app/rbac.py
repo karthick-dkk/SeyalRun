@@ -126,6 +126,9 @@ _NAV_SEGMENTS: dict[str, tuple[str, str]] = {
     # page (collect, import, activate) are gated by admin.posture below.
     "posture": ("GET", "posture"),
     "admin.posture": ("POST", "posture"),
+    # Change requests: list/view for anyone granted changes:GET; raise for writers.
+    "changes": ("GET", "changes"),
+    "changes.raise": ("POST", "changes"),
 }
 
 

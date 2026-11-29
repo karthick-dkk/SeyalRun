@@ -72,6 +72,11 @@ def session_absolute_hours() -> int:
     return int(_platform.get("session_absolute_hours") or _settings.session_absolute_hours)
 
 
+def default_timezone() -> str:
+    """Time zone the console shows times in (platform setting; SeyalRun default IST)."""
+    return str(_platform.get("default_timezone") or "Asia/Kolkata")
+
+
 def zabbix_module_enabled() -> bool:
     return bool(_zabbix_module.get("enabled", False))
 

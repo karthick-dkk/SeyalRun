@@ -5,6 +5,10 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import './assets/style.css'
+import { installTimezone } from './composables/timezone'
+
+// Every time on screen in SeyalRun's zone (IST by default); see composables/timezone.ts.
+installTimezone()
 
 const app = createApp(App)
 

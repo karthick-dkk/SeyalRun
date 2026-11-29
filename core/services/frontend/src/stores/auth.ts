@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import api, { getToken, setToken, clearToken } from '@/api/client'
+import { setAppTz } from '@/composables/timezone'
 
 // App.vue's boot-time onMounted and the router's initial beforeEach guard both
 // call init() within the same tick (main.ts mounts without awaiting
@@ -50,6 +51,8 @@ const AREA_ROLES: Record<string, string[]> = {
   // gate (the services behind them enforce RBAC regardless).
   mcp:                      ['superadmin', 'admin'],
   posture:                  ['superadmin', 'admin', 'support'],
+  changes:                  ['superadmin', 'admin', 'support', 'user'],
+  'changes.raise':          ['superadmin', 'admin', 'support'],
   'admin.users':            ['superadmin', 'admin', 'support'],
   'admin.roles':            ['superadmin', 'admin', 'support'],
   'admin.authorizations':   ['superadmin', 'admin', 'support'],
@@ -158,6 +161,8 @@ export const useAuthStore = defineStore('auth', {
         const { data } = await api.get('/auth/nav')
         this.nav = data || {}
         this.navReady = true
+        // Display time zone (platform setting, IST by default). Best effort.
+        api.get('/auth/prefs').then((r) => setAppTz(r.data?.timezone)).catch(() => {})
       } catch {
         this.nav = {}
         this.navReady = false

@@ -354,8 +354,18 @@
               </div>
             </template>
             <div class="appr">
-              <span class="ct" style="font-size:13px">Approval</span>
-              <span class="muted" style="font-size:13px">Approval not required (requested by an admin). The rollout is approved when you create it. {{ windowChoice === '__now' ? 'It starts right away.' : 'It still waits for the window.' }}</span>
+              <span class="ct" style="font-size:13px">Change request</span>
+              <span v-if="crRequired" class="b warn" style="align-self:flex-start">Required by policy {{ preview?.change?.policy }}</span>
+              <label class="vh" for="cr-pick">Change request for this rollout</label>
+              <select id="cr-pick" v-model="changeId" class="in" style="width:100%">
+                <option value="">{{ crRequired ? 'Choose a CR…' : 'No CR' }}</option>
+                <option v-for="c in crOptions" :key="c.id" :value="String(c.id)">#{{ c.id }} {{ c.title }} · {{ c.status_name }}</option>
+              </select>
+              <span class="row" style="gap:8px;flex-wrap:wrap">
+                <a class="btn sm" :href="raiseHref" target="_blank" rel="noopener">Raise a patching CR</a>
+                <button class="btn sm g" type="button" @click="loadCrs">Refresh list</button>
+              </span>
+              <span class="muted" style="font-size:13px">{{ approvalText }}</span>
             </div>
           </aside>
         </div>
@@ -528,6 +538,7 @@ function body(forPreview = false): Record<string, any> {
     config: overrides(), ignore_window: windowChoice.value === '__now',
   }
   if (findingIds.value.length) b.finding_ids = findingIds.value
+  if (changeId.value && !forPreview) b.change_id = Number(changeId.value)
   if (baselineId.value) b.baseline_id = baselineId.value
   if (windowChoice.value && windowChoice.value !== '__now') b.window_id = windowChoice.value
   // The preview stores nothing; without a window yet, ask for the plan as if it ran when approved.
@@ -743,6 +754,7 @@ const problems = computed(() => {
   }
   if (failMode.value === 'skip' && (!Number.isInteger(failLimit.value) || failLimit.value < 1 || failLimit.value > 1000)) out.push('The failed-host limit must be 1 to 1000.')
   if (cfg.proxy !== 'host' && !cfg.proxy_families.length) out.push('Choose at least one package manager for the proxy override.')
+  if (crRequired.value && !changeId.value) out.push(`Policy ${preview.value?.change?.policy} needs a change request: choose or raise one (side panel).`)
   return out
 })
 const creating = ref(false)
@@ -755,6 +767,33 @@ async function create() {
     router.push(`/patching/${d.id}`)
   } catch (e: any) { createError.value = detailOf(e, 'Could not create the rollout.') } finally { creating.value = false }
 }
+
+// ---- change request --------------------------------------------------------------
+const changeId = ref('')
+const crs = ref<any[]>([])
+async function loadCrs() {
+  try {
+    const d = (await api.get('/changes', { params: { scope: 'all', status: 'draft,review,approval,scheduled' } })).data
+    crs.value = (d?.changes || []).filter((c: any) => c.activity === 'patching' && !c.linked_rollout_id)
+  } catch { crs.value = [] }
+}
+const crOptions = computed(() => crs.value)
+const crRequired = computed(() => !!preview.value?.change?.required)
+const chosenCr = computed(() => crs.value.find((c) => String(c.id) === changeId.value))
+const raiseHref = computed(() => {
+  const q = new URLSearchParams({ activity: 'patching', title: name.value.trim() || 'Patching rollout' })
+  const ids = preview.value?.change?.host_ids || hostIds.value
+  if (ids?.length) q.set('host_ids', ids.slice(0, 200).join(','))
+  if (windowChoice.value && windowChoice.value !== '__now') q.set('window_id', windowChoice.value)
+  return router.resolve({ path: '/changes/new' }).href + '?' + q.toString()
+})
+const approvalText = computed(() => {
+  const c = chosenCr.value
+  if (c) return c.status === 'scheduled'
+    ? `CR #${c.id} is already approved: the rollout is approved with it and ${windowChoice.value === '__now' ? 'starts right away' : 'waits for the window'}.`
+    : `The rollout waits for CR #${c.id} to be approved by mail; that approval approves the rollout. The CR then follows the rollout to the end.`
+  return `No CR: approval not required (requested by an admin). The rollout is approved when you create it. ${windowChoice.value === '__now' ? 'It starts right away.' : 'It still waits for the window.'}`
+})
 
 // ---- live preview --------------------------------------------------------------
 const canPreview = computed(() => hasTargets.value || !!baseline.value?.group_ids?.length)
@@ -798,6 +837,8 @@ function csv(v: unknown): string[] {
 onMounted(async () => {
   if (!auth.isAdmin) return
   const q = route.query
+  loadCrs()
+  if (typeof q.change_id === 'string' && /^\d{1,9}$/.test(q.change_id)) changeId.value = q.change_id
   hostIds.value = csv(q.host_ids)
   groupIds.value = csv(q.group_ids)
   findingIds.value = csv(q.finding_ids)
