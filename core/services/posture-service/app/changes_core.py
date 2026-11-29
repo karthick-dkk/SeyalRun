@@ -211,7 +211,8 @@ def activity_time(cr: ChangeRequest) -> str:
 
 
 def fields(cr: ChangeRequest) -> list[tuple[str, str]]:
-    owner = cr.owner_name or (role_people(cr, "owner") or [{}])[0].get("name", "")
+    # No owner named: the raiser owns it.
+    owner = cr.owner_name or (role_people(cr, "owner") or [{}])[0].get("name", "") or cr.raised_by_name
     return [
         ("Purpose", cr.purpose),
         ("Downtime", cr.downtime if cr.downtime_required and cr.downtime.strip() else ("Yes" if cr.downtime_required else "NA")),
@@ -285,11 +286,13 @@ async def send(session, cr: ChangeRequest, kind: str, *, status_line: str, roles
     emails = [u["email"] for u in to if u.get("email")]
     res = await clients.send_mail(emails, subject(cr), text, html) if emails else {"sent": [], "failed": []}
     no_mail = [u["name"] for u in to if not u.get("email")]
-    detail = ", ".join(u["name"] for u in to)[:1500]
     if not res.get("configured", True):
-        detail = "mail is not set up · " + detail
-    elif no_mail:
-        detail += f" · no mail address: {', '.join(no_mail)}"[:400]
+        detail = ("mail is not set up · " + ", ".join(u["name"] for u in to))[:1500]
+    else:
+        parts = [", ".join(u["name"] for u in to if u.get("email"))[:1500]]
+        if no_mail:
+            parts.append(f"no mail address: {', '.join(no_mail)}"[:400])
+        detail = " · ".join(p for p in parts if p)
     session.add(ChangeMail(change_id=cr.id, kind=kind, subject=subject(cr), sent=len(res.get("sent") or []),
                            failed=len(res.get("failed") or []), detail=detail))
     if bell:

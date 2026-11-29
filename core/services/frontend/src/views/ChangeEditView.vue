@@ -271,6 +271,8 @@ async function save(submit: boolean) {
 </script>
 
 <style scoped>
+.pad { padding: 16px 18px; }
+.page > * + * { margin-top: 16px; }
 .layout { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
 .main { flex: 999 1 640px; min-width: 0; gap: 16px; }
 .side { flex: 1 1 320px; min-width: 280px; gap: 14px; position: sticky; top: 12px; }

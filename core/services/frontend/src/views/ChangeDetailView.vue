@@ -3,7 +3,7 @@
     <div class="page">
       <div v-if="loadError" class="callout" style="--c:var(--bad)" role="alert">{{ loadError }}</div>
       <div v-else-if="!cr" class="empty-state">Loading…</div>
-      <template v-else>
+      <div v-else class="stack" style="gap:16px">
         <div class="ph">
           <div style="min-width:0">
             <p class="sub" style="margin:0 0 4px"><router-link class="lk" to="/changes">Change requests</router-link> / CR #{{ cr.id }}</p>
@@ -127,14 +127,14 @@
             <section class="card pad stack" style="gap:10px" aria-labelledby="ml-h">
               <h2 id="ml-h" class="ct">Mails sent</h2>
               <ul v-if="cr.mails.length" class="ul">
-                <li v-for="(m, i) in [...cr.mails].reverse()" :key="i"><span class="b" :class="m.failed && !m.sent ? 'bad' : m.failed ? 'warn' : 'ok'">{{ m.sent }} sent</span>
+                <li v-for="(m, i) in [...cr.mails].reverse()" :key="i"><span class="b" :class="m.failed && !m.sent ? 'bad' : m.failed || !m.sent ? 'warn' : 'ok'">{{ m.sent }} sent</span>
                   <div><b>{{ MAIL_LABEL[m.kind] || label(m.kind) }}</b><span class="muted" style="display:block;font-size:12.5px">{{ fmtTime(m.at) }}<template v-if="m.failed"> · {{ m.failed }} failed</template><template v-if="m.detail"> · {{ m.detail }}</template></span></div></li>
               </ul>
               <span v-else class="muted" style="font-size:13px">No mail yet.</span>
             </section>
           </aside>
         </div>
-      </template>
+      </div>
 
       <!-- modals -->
       <div v-if="modal" class="mbg" @click.self="modal = ''">
@@ -243,6 +243,8 @@ watch(id, load)
 </script>
 
 <style scoped>
+.pad { padding: 16px 18px; }
+.page > * + * { margin-top: 16px; }
 .layout { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
 .main { flex: 999 1 620px; min-width: 0; gap: 16px; }
 .side { flex: 1 1 300px; min-width: 260px; gap: 14px; }

@@ -174,6 +174,8 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.pad { padding: 16px 18px; }
+.page > * + * { margin-top: 16px; }
 .w { width: 100%; box-sizing: border-box; }
 .g2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
 .g3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
