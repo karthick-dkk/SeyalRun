@@ -79,6 +79,8 @@ _SEGMENT_SCOPES: dict[str, tuple[str, str]] = {
     # may perform them; the two delegable write capabilities are carved out by
     # sub-path in _posture_scope(), not by the segment.
     "posture": ("posture:read", "admin:write"),
+    # change requests (3.0): read with posture:read; raising/running stays admin:write.
+    "changes": ("posture:read", "admin:write"),
 }
 
 # The ONLY scopes an admin may put on an agent/PAT. Everything else

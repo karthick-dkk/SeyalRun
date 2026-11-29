@@ -7,6 +7,7 @@ disabled by tenant policy; Graph works regardless of that policy.
 from __future__ import annotations
 
 import smtplib
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 import httpx
@@ -39,12 +40,14 @@ def _decrypt_or_blank(v: str) -> str:
         return ""
 
 
-async def send_mail(session: AsyncSession, to: str, subject: str, body: str) -> None:
+async def send_mail(session: AsyncSession, to: str, subject: str, body: str, *, html: str | None = None,
+                    reply_to: str | None = None) -> None:
     cfg = await get_mail_settings(session)
-    await send_mail_with_settings(cfg, to, subject, body)
+    await send_mail_with_settings(cfg, to, subject, body, html=html, reply_to=reply_to)
 
 
-async def send_mail_with_settings(cfg: ZAMailSettings, to: str, subject: str, body: str) -> None:
+async def send_mail_with_settings(cfg: ZAMailSettings, to: str, subject: str, body: str, *,
+                                  html: str | None = None, reply_to: str | None = None) -> None:
     """Same as send_mail, but takes an already-resolved ZAMailSettings instead of
     an AsyncSession — for callers sending to several recipients that want to
     resolve settings once (one query) and then fire the actual sends
@@ -53,19 +56,31 @@ async def send_mail_with_settings(cfg: ZAMailSettings, to: str, subject: str, bo
     send_mail() itself in gather()."""
     if not cfg.enabled or not cfg.provider:
         raise MailError("mail delivery is not configured")
+    # A header value must not carry a line break (header injection).
+    subject = " ".join(subject.splitlines())
+    if reply_to and ("\n" in reply_to or "\r" in reply_to):
+        raise MailError("invalid reply-to address")
     if cfg.provider == "smtp":
-        await _send_smtp(cfg, to, subject, body)
+        await _send_smtp(cfg, to, subject, body, html, reply_to)
     elif cfg.provider == "graph":
-        await _send_graph(cfg, to, subject, body)
+        await _send_graph(cfg, to, subject, body, html, reply_to)
     else:
         raise MailError(f"unknown mail provider: {cfg.provider!r}")
 
 
-async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str) -> None:
+async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str,
+                     html: str | None = None, reply_to: str | None = None) -> None:
     import asyncio
 
     def _do_send() -> None:
-        msg = MIMEText(body, "plain", "utf-8")
+        if html:
+            msg = MIMEMultipart("alternative")
+            msg.attach(MIMEText(body, "plain", "utf-8"))
+            msg.attach(MIMEText(html, "html", "utf-8"))
+        else:
+            msg = MIMEText(body, "plain", "utf-8")
+        if reply_to:
+            msg["Reply-To"] = reply_to
         msg["Subject"] = subject
         msg["From"] = f"{cfg.from_name} <{cfg.from_address}>" if cfg.from_name else cfg.from_address
         msg["To"] = to
@@ -83,7 +98,8 @@ async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str) -> N
         raise MailError(f"SMTP send failed: {exc}") from exc
 
 
-async def _send_graph(cfg: ZAMailSettings, to: str, subject: str, body: str) -> None:
+async def _send_graph(cfg: ZAMailSettings, to: str, subject: str, body: str,
+                      html: str | None = None, reply_to: str | None = None) -> None:
     client_secret = _decrypt_or_blank(cfg.graph_client_secret)
     token_url = f"https://login.microsoftonline.com/{cfg.graph_tenant_id}/oauth2/v2.0/token"
     sendmail_url = f"https://graph.microsoft.com/v1.0/users/{cfg.graph_sender_upn}/sendMail"
@@ -101,17 +117,17 @@ async def _send_graph(cfg: ZAMailSettings, to: str, subject: str, body: str) -> 
             token_resp.raise_for_status()
             access_token = token_resp.json()["access_token"]
 
+            message: dict = {
+                "subject": subject,
+                "body": {"contentType": "HTML", "content": html} if html else {"contentType": "Text", "content": body},
+                "toRecipients": [{"emailAddress": {"address": to}}],
+            }
+            if reply_to:
+                message["replyTo"] = [{"emailAddress": {"address": reply_to}}]
             send_resp = await client.post(
                 sendmail_url,
                 headers={"Authorization": f"Bearer {access_token}"},
-                json={
-                    "message": {
-                        "subject": subject,
-                        "body": {"contentType": "Text", "content": body},
-                        "toRecipients": [{"emailAddress": {"address": to}}],
-                    },
-                    "saveToSentItems": False,
-                },
+                json={"message": message, "saveToSentItems": False},
             )
             send_resp.raise_for_status()
     except httpx.HTTPStatusError as exc:

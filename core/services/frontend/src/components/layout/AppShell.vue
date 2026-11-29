@@ -164,6 +164,7 @@ const P = {
   sessions: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M7 9l3 3-3 3M13 15h4'],
   posture: ['M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z', 'M8 13l2.5 2.5L16 10'],
   patching: ['M12 3v12m0 0l-4-4m4 4l4-4M5 19h14'],
+  changes: ['M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1z', 'M8 5H6a1 1 0 00-1 1v14a1 1 0 001 1h12a1 1 0 001-1V6a1 1 0 00-1-1h-2', 'M9 13l2 2 4-4'],
   serverPolicy: ['M5 4h14v16H5z', 'M8.5 9l1.5 1.5 3-3M8.5 15h7'],
   playbooks: ['M4 4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5z', 'M4 19.5A1.5 1.5 0 0 0 5.5 21H20v-3'],
   mcp: ['M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z'],
@@ -191,6 +192,7 @@ const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
       auth.can('posture') && { key: 'posture-hosts', label: 'Posture hosts', to: '/posture/hosts', paths: P.hosts, match: ['/posture/hosts'] },
       auth.can('posture') && { key: 'patching', label: 'Patching', to: '/patching', paths: P.patching, match: ['/patching'] },
       auth.can('posture') && { key: 'server-policy', label: 'Server policy', to: '/server-policy', paths: P.serverPolicy, match: ['/server-policy'] },
+      auth.can('changes') && { key: 'changes', label: 'Change requests', to: '/changes', paths: P.changes, match: ['/changes'] },
     ]),
     g('Automation', [
       auth.can('automation') && { key: 'playbooks', label: 'Playbooks', to: '/automation', paths: P.playbooks, match: ['/automation', '/jobs'] },
@@ -228,6 +230,7 @@ const crumb = computed<[string, string]>(() => {
   if (p.startsWith('/posture')) return ['Access', 'Posture']
   if (p.startsWith('/patching')) return ['Access', 'Patching']
   if (p.startsWith('/server-policy')) return ['Access', 'Server policy']
+  if (p.startsWith('/changes')) return ['Access', 'Change requests']
   if (p.startsWith('/terminal')) return ['Access', 'Terminal']
   if (p.startsWith('/jobs/')) return ['Playbooks', 'Run']
   if (p.startsWith('/automation')) return ['Automation', 'Playbooks']
@@ -301,6 +304,8 @@ function openNotification(n: { id: string; read: boolean; source_type: string; s
   if (!n.read) notifStore.markRead(n.id)
   showNotifDropdown.value = false
   if (n.source_type === 'job_run' && n.source_id) router.push(`/jobs/${n.source_id}`)
+  else if (n.source_type === 'change_request' && n.source_id) router.push(`/changes/${n.source_id}`)
+  else if (n.source_type === 'patch_rollout' && n.source_id) router.push(`/patching/${n.source_id}`)
 }
 function toggleMute(severity: string) {
   const cur = notifStore.mutedSeverities

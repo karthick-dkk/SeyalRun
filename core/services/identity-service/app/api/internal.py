@@ -230,6 +230,85 @@ async def dispatch_alert(payload: DispatchAlertRequest, session: AsyncSession = 
     return {"sent": sent, "failed": failed}
 
 
+class MailSendRequest(BaseModel):
+    to: list[str]
+    subject: str
+    body: str
+    html: str | None = None
+    reply_to: str | None = None
+
+
+@router.post("/mail/send")
+async def internal_mail_send(payload: MailSendRequest, session: AsyncSession = Depends(get_session)):
+    """Outbound mail for other services (posture-service change requests). The
+    caller builds the message; this only delivers it with the platform's mail
+    settings. Best-effort per recipient: one bad address never blocks the rest."""
+    import asyncio
+
+    from ..mailer import MailError, get_mail_settings, send_mail_with_settings
+
+    to = list(dict.fromkeys(a.strip() for a in payload.to if a and "@" in a and "\n" not in a))[:200]
+    if not to:
+        return {"sent": [], "failed": [], "configured": True}
+    cfg = await get_mail_settings(session)
+    if not cfg.enabled or not cfg.provider:
+        return {"sent": [], "failed": to, "configured": False}
+    results: dict[str, bool] = {}
+
+    async def _one(addr: str) -> None:
+        try:
+            await send_mail_with_settings(cfg, addr, payload.subject[:250], payload.body,
+                                          html=payload.html, reply_to=payload.reply_to)
+            results[addr] = True
+        except MailError as exc:
+            logger.warning("internal mail send failed", extra={"to": addr, "error": str(exc)})
+            results[addr] = False
+
+    await asyncio.gather(*(_one(a) for a in to))
+    return {"sent": [a for a in to if results.get(a)], "failed": [a for a in to if not results.get(a)],
+            "configured": True}
+
+
+class PeopleResolveRequest(BaseModel):
+    user_ids: list[str] = []
+    group_ids: list[str] = []
+
+
+@router.post("/people/resolve")
+async def internal_people_resolve(payload: PeopleResolveRequest, session: AsyncSession = Depends(get_session)):
+    """Active users named directly or through a user group, with their mail
+    address — who a change request asks, tells or mails. Inactive users drop out."""
+    ids = set(payload.user_ids or [])
+    if payload.group_ids:
+        rows = await session.execute(
+            select(ZAUserGroupMember.user_id).where(ZAUserGroupMember.group_id.in_(list(payload.group_ids))))
+        ids |= {r[0] for r in rows.all()}
+    if not ids:
+        return {"users": []}
+    rows = await session.execute(select(ZAUser).where(ZAUser.id.in_(list(ids)), ZAUser.is_active.is_(True)))
+    return {"users": [{"id": u.id, "username": u.username, "display_name": u.display_name or "",
+                       "email": u.email or ""} for u in rows.scalars().all()]}
+
+
+@router.get("/people/directory")
+async def internal_people_directory(session: AsyncSession = Depends(get_session)):
+    """Active users and user groups (names only, no mail addresses) for pickers."""
+    from ..models import ZAUserGroup
+
+    users = (await session.execute(select(ZAUser).where(ZAUser.is_active.is_(True)))).scalars().all()
+    groups = (await session.execute(select(ZAUserGroup))).scalars().all()
+    counts: dict[str, int] = {}
+    for gid, n in (await session.execute(
+            select(ZAUserGroupMember.group_id, func.count()).group_by(ZAUserGroupMember.group_id))).all():
+        counts[gid] = n
+    return {
+        "users": sorted(({"id": u.id, "username": u.username, "display_name": u.display_name or "",
+                          "has_email": bool(u.email)} for u in users), key=lambda x: x["username"].lower()),
+        "groups": sorted(({"id": g.id, "name": g.name, "members": counts.get(g.id, 0)} for g in groups),
+                         key=lambda x: x["name"].lower()),
+    }
+
+
 @router.post("/audit")
 async def write_audit(entry: AuditEntry, session: AsyncSession = Depends(get_session)):
     """Allows other services (e.g. inventory-service) to append to the shared audit log."""

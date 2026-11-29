@@ -116,6 +116,10 @@ _PUBLIC_PATHS = {
     # the single-use token in the query string is the only credential (see
     # identity-service/app/api/authorizations.py::authorization_email_action).
     "authorizations/email-action",
+    # Change request approve / reject / propose-a-new-time links. Same model: the
+    # single-use, per-approver token in the query string is the only credential
+    # (posture-service app/api/changes.py::email_action), GET only shows a page.
+    "changes/email-action",
 }
 
 _metrics = ServiceMetrics()
@@ -234,6 +238,16 @@ async def auth_nav(request: Request):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
     roles = identity.get("roles") or [identity.get("role", "user")]
     return rbac.nav_permissions(roles)
+
+
+@app.get("/api/v1/auth/prefs")
+async def auth_prefs(request: Request):
+    """Console display preferences every signed-in user needs (not admin settings)."""
+    try:
+        await resolve_identity(request.headers.get("authorization"))
+    except AuthError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    return {"timezone": platform_settings.default_timezone()}
 
 
 @app.get("/api/v1/auth/session")

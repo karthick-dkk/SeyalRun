@@ -67,6 +67,11 @@ _SELF = ["ssh", "sftp", "recordings", "metrics", "api-tokens", "notifications"] 
 # REAL role for those, so a vouched custom-role write is still refused); support
 # reads, host-scoped downstream exactly like the host list. "user" has no access.
 _POSTURE = ["posture"]
+# Change requests (3.0). Operators (admin, support) raise and run CRs; everyone
+# signed in may read them (approvers are often plain users). Approve / reject is
+# by signed mail link only, never through this segment. posture-service narrows
+# writes further (policy "who may raise", owner-only start/complete).
+_CHANGES = ["changes"]
 
 
 def _grant(segments, methods=ALL_METHODS):
@@ -80,7 +85,7 @@ BUILTIN_ROLE_PERMS: dict[str, dict] = {
     "admin": {
         "flags": ["reveal", "mfa"],
         "perms": {
-            **_grant(_INVENTORY + _ZONES + _AUTOMATION + _SELF + _POSTURE),
+            **_grant(_INVENTORY + _ZONES + _AUTOMATION + _SELF + _POSTURE + _CHANGES),
             "authorizations": list(ALL_METHODS),
             "access-reviews": list(ALL_METHODS),  # PCI DSS Phase C — can revoke access, admin-only (not support)
             "audit": ["GET"],
@@ -102,6 +107,7 @@ BUILTIN_ROLE_PERMS: dict[str, dict] = {
             "recordings": ["GET"],
             "metrics": ["GET"],
             "posture": ["GET"],                # read-only posture; host-scoped downstream
+            "changes": list(ALL_METHODS),      # raise and run change requests
             "api-tokens": list(ALL_METHODS),   # own tokens only — see _SYSTEM note
             "notifications": ["GET"],          # own notification feed (WS upgrade)
             "users": ["GET", "PUT"],   # same restricted scope as admin
@@ -120,6 +126,7 @@ BUILTIN_ROLE_PERMS: dict[str, dict] = {
             "api-tokens": list(ALL_METHODS),   # own tokens only — see _SYSTEM note
             "notifications": ["GET"],          # own notification feed (WS upgrade)
             "playbook-run": ["POST"],   # pseudo-segment: only .../job-templates/{id}/run
+            "changes": ["GET"],         # read change requests (approvers decide by mail link)
             "recordings": ["GET"],
         },
     },

@@ -381,7 +381,7 @@ class PatchWindow(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
-    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Asia/Kolkata")
     days: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # 0 = Monday
     start: Mapped[str] = mapped_column(String(5), nullable=False)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -630,3 +630,175 @@ class PolicyEvent(Base):
     event: Mapped[str] = mapped_column(String(64), nullable=False)
     by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+# ── 3.0: change requests ─────────────────────────────────────────────────────
+
+class ChangePolicy(Base):
+    """Who raises, owns, is consulted on, approves and is told about a change, per
+    activity and host group. The first enabled policy that matches a CR applies;
+    its people are frozen onto the CR when it is submitted."""
+
+    __tablename__ = "posture_change_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    # reboot | patching | policy | playbook | manual | any
+    activity: Mapped[str] = mapped_column(String(16), nullable=False, default="any")
+    group_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)   # empty = every host
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    allowed_types: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    notice_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    expiry_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=72)
+    consult_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    # {"user_ids": [...], "group_ids": [...]} for raisers, owners, consulted, notify;
+    # approver_steps is [{"name", "user_ids", "group_ids"}] in order.
+    raisers: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    owners: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    consulted: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    approver_steps: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    notify: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # {event: [role, ...]} with roles raiser | owner | approvers | consulted | notify
+    mail_events: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ChangeRequest(Base):
+    __tablename__ = "posture_change_requests"
+    __table_args__ = (Index("ix_posture_change_requests_status", "status"),)
+
+    # The CR number people quote ("CR #1042").
+    id: Mapped[int] = mapped_column(_BigId, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    activity: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    change_type: Mapped[str] = mapped_column(String(16), nullable=False, default="normal")
+    # draft | review | approval | scheduled | in_progress | completed | failed | rejected | cancelled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    status_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    risk: Mapped[str] = mapped_column(String(8), nullable=False, default="medium")
+    users_notice: Mapped[str] = mapped_column(String(16), nullable=False, default="internal")
+    purpose: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    services: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    downtime_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    downtime: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    plan: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    pre_check: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    post_check: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    health_check: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    rollback: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    window_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    planned_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    planned_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    host_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    group_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    policy_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    owner_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    raised_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    raised_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # Frozen at submit: {"owner": [...], "consulted": [...], "steps": [{"name", "users": [...]}],
+    # "notify": [...], "raiser": [...], "mail_events": {...}}; users are {"id", "name", "email"}.
+    people: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    current_step: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Bumped by every edit after submit: links and decisions are bound to one revision.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    linked_rollout_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    result: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ChangeEvent(Base):
+    """Audit trail of one CR. Each row's hash covers the previous row's hash, so a
+    changed or removed row breaks every hash after it."""
+
+    __tablename__ = "posture_change_events"
+    __table_args__ = (Index("ix_posture_change_events", "change_id", "id"),)
+
+    id: Mapped[int] = mapped_column(_BigId, primary_key=True, autoincrement=True)
+    change_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    event: Mapped[str] = mapped_column(String(48), nullable=False)
+    by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+class ChangeDecision(Base):
+    __tablename__ = "posture_change_decisions"
+    __table_args__ = (Index("ix_posture_change_decisions", "change_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    change_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    step: Mapped[int] = mapped_column(Integer, nullable=False, default=0)   # -1 = L3 consult
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    user_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # approve | reject | propose | no_objection | objection
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    proposed_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    via: Mapped[str] = mapped_column(String(8), nullable=False, default="mail")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ChangeToken(Base):
+    """One mailed link: one person, one action, one revision of one CR. Only its
+    SHA-256 is stored; using one burns every other link of that step."""
+
+    __tablename__ = "posture_change_tokens"
+    __table_args__ = (Index("ix_posture_change_tokens_change", "change_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    change_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    step: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ChangeUpdate(Base):
+    """A progress note the owner sent to the team while the change ran."""
+
+    __tablename__ = "posture_change_updates"
+    __table_args__ = (Index("ix_posture_change_updates", "change_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    change_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(8), nullable=False, default="info")  # ok | warn | bad | info
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    roles: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    recipients: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ChangeMail(Base):
+    """What was mailed for a CR, for the CR page's 'Mails sent' list."""
+
+    __tablename__ = "posture_change_mails"
+    __table_args__ = (Index("ix_posture_change_mails", "change_id"),)
+
+    id: Mapped[int] = mapped_column(_BigId, primary_key=True, autoincrement=True)
+    change_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    sent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

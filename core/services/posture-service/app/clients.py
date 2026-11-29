@@ -291,13 +291,14 @@ async def hook_run(*, template_id: str, expect_updated_at: str, host_id: str, re
                        subject=requested_by, json_body=body)
 
 
-async def notify(*, user_id: str | None, severity: str, title: str, message: str = "", source_id: str | None = None) -> None:
+async def notify(*, user_id: str | None, severity: str, title: str, message: str = "", source_id: str | None = None,
+                 source_type: str = "patch_rollout") -> None:
     """Best effort: a rollout must not stop because a notification could not be sent."""
     s = get_settings()
     try:
         await _call("POST", s.automation_service_url, "automation-service", "/api/v1/internal/notifications",
                     json_body={"user_id": user_id, "severity": severity, "title": title[:300],
-                               "message": message[:2000], "source_type": "patch_rollout", "source_id": source_id})
+                               "message": message[:2000], "source_type": source_type, "source_id": source_id})
     except UpstreamError as exc:
         logger.error("notification failed: %s", exc)
 
@@ -306,3 +307,44 @@ async def zabbix(method: str, path: str, *, json_body: dict | None = None, param
     s = get_settings()
     return await _call(method, s.zabbix_integration_service_url, "zabbix-integration-service",
                        f"/api/v1/internal/zabbix{path}", json_body=json_body, params=params)
+
+
+# ── 3.0: change requests — people, mail, platform settings (identity-service) ──
+
+async def resolve_people(user_ids: list[str], group_ids: list[str]) -> list[dict]:
+    """Active users named directly or via user groups: [{id, username, display_name, email}]."""
+    if not user_ids and not group_ids:
+        return []
+    s = get_settings()
+    data = await _call("POST", s.identity_service_url, "identity-service", "/api/v1/internal/people/resolve",
+                       json_body={"user_ids": list(user_ids), "group_ids": list(group_ids)}, timeout=10.0)
+    return list(data.get("users") or [])
+
+
+async def people_directory() -> dict:
+    s = get_settings()
+    return await _call("GET", s.identity_service_url, "identity-service", "/api/v1/internal/people/directory",
+                       timeout=10.0)
+
+
+async def send_mail(to: list[str], subject: str, body: str, html: str | None = None) -> dict:
+    """Deliver one message to several people. Never raises: returns what was sent."""
+    s = get_settings()
+    if not to:
+        return {"sent": [], "failed": [], "configured": True}
+    try:
+        return await _call("POST", s.identity_service_url, "identity-service", "/api/v1/internal/mail/send",
+                           json_body={"to": to, "subject": subject, "body": body, "html": html}, timeout=60.0)
+    except UpstreamError as exc:
+        logger.error("change mail failed: %s", exc)
+        return {"sent": [], "failed": list(to), "configured": True, "error": exc.detail}
+
+
+async def platform_settings() -> dict:
+    s = get_settings()
+    try:
+        return await _call("GET", s.identity_service_url, "identity-service", "/api/v1/internal/settings/platform",
+                           timeout=5.0)
+    except UpstreamError as exc:
+        logger.warning("platform settings unavailable: %s", exc)
+        return {}

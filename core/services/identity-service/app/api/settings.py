@@ -10,7 +10,7 @@ in api/internal.py (never to the browser).
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import log_action
@@ -108,6 +108,21 @@ class PlatformSettingsIn(BaseModel):
     # safe default exists across deployments, and an empty value degrades
     # gracefully to a console-only instruction rather than a broken link.
     app_public_url: str = ""
+    # The time zone every screen, mail and report shows times in. Times are still
+    # stored in UTC; this only changes how they are shown. SeyalRun defaults to IST.
+    default_timezone: str = "Asia/Kolkata"
+
+    @field_validator("default_timezone")
+    @classmethod
+    def _known_zone(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        v = (v or "").strip() or "Asia/Kolkata"
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown time zone: {v}") from exc
+        return v
 
 
 class ZabbixModuleSettingsIn(BaseModel):
