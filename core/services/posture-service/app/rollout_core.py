@@ -35,11 +35,25 @@ DEFAULTS: dict = {
     "health_urls": [], "ignore_services": [], "cluster_group_ids": [],
     "zabbix": "optional", "zabbix_min_severity": 3, "rollback_on_failure": False,
     "drain_template_id": None, "undrain_template_id": None,
+    # Optional checks are off by default behind two switches; off = only the basic
+    # checks run (disk space, package database; back on SSH, services, ports).
+    "pre_checks": False, "post_checks": False,
+    "pre_health": True, "post_health": True, "health_status": 200, "health_retries": 3,
+    "pre_cluster": True, "pre_repo_reachable": True,
+    # Health-check playbooks: an Automation library job template run against the host.
+    # post_playbook_id may be "same" (the pre-check one).
+    "pre_playbook_id": None, "pre_playbook_timeout": 5, "post_playbook_id": None, "post_playbook_timeout": 10,
+    # Package proxy for this rollout: "host" = each host's own setting (Settings ›
+    # Package proxy), "none" = connect directly, else a proxy id.
+    "proxy": "host", "proxy_families": ["apt", "dnf", "zypper"], "proxy_remove_after": False,
 }
+PROXY_FAMILIES = ("apt", "dnf", "zypper")
 _INT_RANGES = {
     "canary_size": (1, 100), "second_percent": (1, 100), "batch_size": (1, 500), "concurrency": (1, 100),
     "max_failures": (0, 1000), "soak_minutes": (0, 1440), "reboot_wait_seconds": (60, 3000),
     "min_free_mb_root": (0, 1_000_000), "min_free_mb_boot": (0, 1_000_000), "zabbix_min_severity": (0, 5),
+    "health_status": (100, 599), "health_retries": (0, 10),
+    "pre_playbook_timeout": (1, 120), "post_playbook_timeout": (1, 120),
 }
 _GLOB = re.compile(r"[A-Za-z0-9*?][A-Za-z0-9._+*?-]{0,199}\Z")
 _UNIT = re.compile(r"[A-Za-z0-9@*?][A-Za-z0-9:_.@*?\\-]{0,199}\Z")
@@ -66,7 +80,8 @@ def normalise_config(raw: dict) -> dict:
                          ("versions", VERSION_MODES)):
         if cfg[key] not in allowed:
             raise PlanError(f"{key} must be one of {', '.join(allowed)}")
-    for key in ("block_on_sessions", "rollback_on_failure"):
+    for key in ("block_on_sessions", "rollback_on_failure", "pre_checks", "post_checks", "pre_health", "post_health",
+                "pre_cluster", "pre_repo_reachable", "proxy_remove_after"):
         if not isinstance(cfg[key], bool):
             raise PlanError(f"{key} must be true or false")
     for key, rx, limit in (("include", _GLOB, 500), ("exclude", _GLOB, 500), ("ignore_services", _UNIT, 100),
@@ -78,6 +93,19 @@ def normalise_config(raw: dict) -> dict:
     for key in ("drain_template_id", "undrain_template_id"):
         if cfg[key] is not None and not (isinstance(cfg[key], str) and _ID.match(cfg[key])):
             raise PlanError(f"{key} is invalid")
+    if cfg["pre_playbook_id"] is not None and not (isinstance(cfg["pre_playbook_id"], str) and _ID.match(cfg["pre_playbook_id"])):
+        raise PlanError("pre_playbook_id is invalid")
+    pp = cfg["post_playbook_id"]
+    if pp is not None and not (isinstance(pp, str) and (pp == "same" or _ID.match(pp))):
+        raise PlanError("post_playbook_id is invalid")
+    if pp == "same" and not cfg["pre_playbook_id"]:
+        raise PlanError("post_playbook_id 'same' needs a pre-check playbook")
+    if not (isinstance(cfg["proxy"], str) and (cfg["proxy"] in ("host", "none") or _ID.match(cfg["proxy"]))):
+        raise PlanError("proxy must be 'host', 'none' or a proxy id")
+    fams = cfg["proxy_families"]
+    if not isinstance(fams, list) or not all(isinstance(f, str) and f in PROXY_FAMILIES for f in fams):
+        raise PlanError("proxy_families must list apt, dnf or zypper")
+    cfg["proxy_families"] = [f for f in PROXY_FAMILIES if f in fams]
     if bool(cfg["drain_template_id"]) != bool(cfg["undrain_template_id"]):
         raise PlanError("set both the drain and the undrain template, or neither")
     if cfg["scope"] == "packages" and not cfg["include"]:

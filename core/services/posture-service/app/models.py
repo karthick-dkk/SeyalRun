@@ -323,6 +323,32 @@ class PatchRepo(Base):
     gpg_key: Mapped[str] = mapped_column(Text, nullable=False)
     group_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # The package proxy the mirror is reached through; None = direct.
+    proxy_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    editor_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PatchProxy(Base):
+    """An HTTP(S) proxy the hosts' package manager (apt, dnf/yum, zypper) goes through.
+    Hosts in group_ids or matching tag_selectors use it by default; a rollout may
+    override it. mode keep = the setting stays on the host; rollout = written for a
+    rollout and removed after it."""
+
+    __tablename__ = "posture_patch_proxies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    families: Mapped[list] = mapped_column(JSON, nullable=False, default=list)      # apt | dnf | zypper
+    no_proxy: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # A username/password credential in the SeyalRun vault (inventory-service); None = no login.
+    credential_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="keep")   # keep | rollout
+    group_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    tag_selectors: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     editor_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
@@ -359,6 +385,9 @@ class PatchWindow(Base):
     days: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # 0 = Monday
     start: Mapped[str] = mapped_column(String(5), nullable=False)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The servers this window covers (groups include child groups). A server belongs
+    # to at most one window.
+    group_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     editor_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
