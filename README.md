@@ -26,11 +26,35 @@ system that has to answer "what was running on this date", set an immutable
 version instead:
 
 ```sh
-SEYALRUN_VERSION=2.0.3 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+SEYALRUN_VERSION=3.0.0 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-Current release: **v2.0.3**. Images are published for `linux/amd64` and
+Current release: **v3.0.0**. Images are published for `linux/amd64` and
 `linux/arm64`.
+
+New in 3.0: patching (rollouts in waves inside maintenance windows, pre- and
+post-checks, mirrors and package proxies), security findings per host, host
+tags and tag-based access, on-server policy (local accounts, sudoers, sshd),
+change requests with approval by mail, and IST as the default time zone. See
+[docs/PATCHING.md](docs/PATCHING.md), [docs/POLICY.md](docs/POLICY.md) and
+[docs/CHANGE-MANAGEMENT.md](docs/CHANGE-MANAGEMENT.md).
+
+### Upgrade (for example 2.0.x to 3.0.0)
+
+Back up first (`ops/backup-db.sh`, or a dump of the Dockerized Postgres), then
+re-run the installer in the same directory with the new version:
+
+```sh
+SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=3.0.0 \
+  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+```
+
+An existing `.env` means upgrade: the installer fetches the new release's
+compose files (keeping each old one as `<file>.prev`), keeps your `.env`, TLS
+certificate and data, creates any database the new release adds (3.0 adds
+`seyalrun_posture`), runs every migration and restarts the stack. Accounts and
+passwords stay as they are. `seyalrunctl update` only pulls new images for the
+same compose file, so use the installer for a release that adds services.
 <img width="2842" height="1622" alt="image" src="https://github.com/user-attachments/assets/1ca5e5cf-fad5-4964-8224-0ac56c62bff8" />
 
 # Repository layout
