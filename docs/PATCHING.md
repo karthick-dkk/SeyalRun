@@ -28,6 +28,19 @@ upgrade that would need to remove a package is refused; a removal that would tak
 package (kernel, libc, sshd, sudo, the package manager…) with it is refused; a metadata refresh
 that failed or could not be verified stops the operation.
 
+## Hosts list and host page
+
+Patching → Hosts. One search box matches hostname, FQDN, IP, OS, group, tag (`env=prod`), CVE or
+package; separate words with a space or comma and every word must match (CVE and package are
+matched on open findings). The list shows 20 hosts and loads the next 20 as you scroll; the
+pager jumps to a page. Columns can be hidden from the Columns button and the rest share the
+width. Export CSV and Collect all are the icons at the top right.
+
+A host's page shows its name, badges and IP on one line and its groups and tags under it
+(inherited tags are dashed). The recollect icon is on the Collected tile. Every findings column
+sorts on click and moves by dragging its header (the order is kept in this browser). Click a CVE
+to open its details: CVSS, EPSS, references and a link to NVD (or GitHub for GHSA ids) in a new tab.
+
 ## Reboot one host
 
 Posture hosts lists hosts with a **Reboot** button where the host reports that a reboot is

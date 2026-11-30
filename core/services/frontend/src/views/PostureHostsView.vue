@@ -3,13 +3,16 @@
     <div class="page">
       <div class="ph">
         <div>
-          <h1 class="h1">Hosts</h1>
+          <h1 class="h1 hd">Hosts</h1>
           <p class="sub">Patch state and security findings for every Linux host you can see.</p>
         </div>
-        <div class="acts">
-          <button class="btn ib" type="button" aria-label="Refresh" title="Refresh" @click="reload">↺</button>
-          <button v-if="!unavailable" class="btn" type="button" :disabled="!shown.length" @click="exportCsv">Export CSV</button>
-          <button v-if="auth.isAdmin && !unavailable" class="btn" type="button" :disabled="collectingAll" @click="collectAll">{{ collectingAll ? 'Collecting…' : 'Collect all' }}</button>
+        <div v-if="!unavailable" class="acts">
+          <button class="btn ib lg" type="button" aria-label="Export CSV" title="Export CSV" :disabled="!shown.length" @click="exportCsv">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 19h14" /></svg>
+          </button>
+          <button v-if="auth.isAdmin" class="btn ib lg" type="button" :aria-label="collectingAll ? 'Collecting all hosts…' : 'Collect all hosts now'" :title="collectingAll ? 'Collecting all hosts…' : 'Collect all hosts now'" :disabled="collectingAll" @click="collectAll">
+            <svg :class="{ spin: collectingAll }" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
+          </button>
         </div>
       </div>
 
@@ -33,14 +36,14 @@
 
         <section class="card" aria-label="Host list">
           <div class="bar">
-            <div class="srch" style="flex:1 1 240px;max-width:340px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg><label for="hq" class="vh">Search hosts</label><input id="hq" v-model="q" type="search" class="in" style="width:100%" placeholder="Hostname, IP, CVE or package" aria-describedby="hq-hint" /></div>
-            <label for="hg" class="vh">Group</label>
-            <select id="hg" v-model="groupId" class="in" style="width:auto;max-width:240px">
-              <option value="">All groups</option>
-              <option v-for="g in groupChoices" :key="g.id" :value="g.id">{{ g.label }}{{ g.hasChildren ? ' (incl. children)' : '' }}</option>
-            </select>
-            <label for="ht" class="vh">Tag selector</label>
-            <input id="ht" v-model="tagSel" class="in" style="flex:0 1 220px;min-width:160px" placeholder="Tags, e.g. env=prod,app=db" :aria-invalid="!!tagSelError" :aria-describedby="tagSelError ? 'ht-err' : undefined" />
+            <div class="srch" style="flex:1 1 320px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg><label for="hq" class="vh">Search hosts</label><input id="hq" v-model="q" type="search" class="in" style="width:100%" placeholder="Search hostname, IP, CVE, tag or group, e.g. db-02, 10.20.2, CVE-2026-1043, env=prod" :title="searchNote" /></div>
+            <span v-if="legacy" class="row" style="gap:6px"><span class="tag">{{ legacy.label }}</span><button class="btn sm g" type="button" @click="setShow('all')">Clear filter</button></span>
+            <nav class="pager" aria-label="Host pages">
+              <button type="button" class="pg" :disabled="atFirst" aria-label="Previous page" @click="goPage(startPage - 1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg></button>
+              <button v-for="p in pageNums" :key="p" type="button" class="pg" :class="{ on: p >= startPage && p <= lastPage }" :aria-current="p >= startPage && p <= lastPage ? 'page' : undefined" :aria-label="`Page ${p}`" @click="goPage(p)">{{ p }}</button>
+              <button type="button" class="pg" :disabled="atLast" aria-label="Next page" @click="goPage(lastPage + 1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>
+              <span class="pgl">Page {{ startPage === lastPage ? startPage : `${startPage}–${lastPage}` }} of {{ pageCount }}</span>
+            </nav>
             <div ref="colsWrap" class="cols-wrap">
               <button class="btn ib" type="button" :aria-expanded="colsOpen" aria-controls="cols-pop" :aria-label="colsLabel" :title="colsLabel" @click="colsOpen = !colsOpen">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M15 4v16" /></svg>
@@ -52,12 +55,7 @@
               </div>
             </div>
           </div>
-          <div v-if="tagSelError" id="ht-err" class="hint" style="padding:0 16px;color:var(--bad)">{{ tagSelError }}</div>
-          <div id="hq-hint" class="countline">
-            Showing {{ shown.length }} of {{ hosts.length }} hosts · sorted by {{ sortLabel }}
-            <template v-if="legacy"> · <span class="tag">{{ legacy.label }}</span> <button class="btn sm g" type="button" @click="setShow('all')">Clear filter</button></template>
-            <template v-if="q.trim()"> · <span :title="findingSearchNote">CVE and package matches come from open findings{{ findingSearchPartial ? ' (first 500 only)' : '' }}</span></template>
-          </div>
+          <div v-if="findingSearchPartial" class="countline">CVE and package matches come from the first 500 open findings only; type more of the name to narrow it.</div>
 
           <div v-if="auth.isAdmin && selected.length" class="selbar" role="region" aria-label="Selected hosts">
             <b>{{ selected.length }} {{ selected.length === 1 ? 'host' : 'hosts' }} selected</b>
@@ -69,16 +67,24 @@
             </span>
           </div>
 
-          <div class="tw"><table class="t compact">
+          <div ref="scroller" class="tw scroller" @scroll.passive="onScroll"><table class="t compact hl">
+            <colgroup>
+              <col v-if="auth.isAdmin" style="width:36px" />
+              <col style="width:52px" />
+              <col v-for="c in visibleCols" :key="c.key" :style="{ width: colWidth(c.key) }" />
+            </colgroup>
             <thead><tr>
               <th v-if="auth.isAdmin" class="ck"><input type="checkbox" class="chk" :checked="allSelected" :indeterminate.prop="someSelected && !allSelected" :disabled="!shown.length" aria-label="Select all shown hosts" @change="toggleAll" /></th>
+              <th class="r sno">S.No</th>
               <th v-for="c in visibleCols" :key="c.key" :class="{ r: c.key === 'sec' }" :aria-sort="ariaSort(c.key)">
                 <button type="button" class="sh" :title="c.title || undefined" @click="sortBy(c.key)">{{ c.label }} <span aria-hidden="true">{{ arrow(c.key) }}</span></button>
+                <div v-if="c.key === 'findings'" class="sevkey"><span v-for="s in SEV4" :key="s" :class="['sev', 'k', SEV_CLS[s]]" :title="cap(s)">{{ s[0].toUpperCase() }}</span></div>
               </th>
             </tr></thead>
             <tbody>
-              <tr v-for="h in shown" :key="h.host_id" :class="{ sel: picked[h.host_id] }">
+              <tr v-for="(h, i) in visible" :key="h.host_id" :class="{ sel: picked[h.host_id] }">
                 <td v-if="auth.isAdmin" class="ck"><input type="checkbox" class="chk" :checked="!!picked[h.host_id]" :aria-label="`Select ${h.name || h.hostname}`" @change="togglePick(h.host_id)" /></td>
+                <td class="r num muted">{{ startI + i + 1 }}</td>
                 <template v-for="c in visibleCols" :key="c.key">
                   <td v-if="c.key === 'name'"><router-link class="nm mono lk" :to="`/posture/hosts/${h.host_id}`" :title="h.hostname">{{ h.name || h.hostname }}</router-link></td>
                   <td v-else-if="c.key === 'ip'" class="mono">{{ h.ip || '—' }}</td>
@@ -99,15 +105,13 @@
                 </template>
               </tr>
             </tbody>
-          </table></div>
+          </table>
+            <div v-if="remaining > 0" class="more"><button class="btn sm" type="button" @click="loadMore">Load next {{ Math.min(PAGE, remaining) }} hosts</button></div>
+          </div>
           <div v-if="loading" class="empty-state">Loading…</div>
           <div v-else-if="!shown.length" class="empty-state"><b>No hosts to show</b>{{ hosts.length ? 'Nothing matches these filters.' : 'No host has reported facts yet. Use Collect all to gather them.' }}</div>
 
-          <div class="foot" style="justify-content:flex-start;gap:14px">
-            <span>Findings by severity:</span>
-            <span v-for="s in SEV4" :key="s" class="row" style="gap:5px"><span :class="['sev', SEV_CLS[s]]" aria-hidden="true">{{ s[0].toUpperCase() }}</span>{{ s }}</span>
-          </div>
-          <div class="callout note" style="--c:var(--faint);margin:0 16px 16px">
+          <div class="callout note" style="--c:var(--faint);margin:12px 16px 16px">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
             <span><b>Findings</b> counts open CVEs on the host. <b>Security updates</b> counts packages that have a security fix waiting, out of all pending packages. They differ because one package update can close several CVEs (one openssl update fixes 3), and some CVEs have no fixed package yet or were risk-accepted.</span>
           </div>
@@ -123,7 +127,6 @@ import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
-import { matchesSelector, parseSelector } from '@/components/common/tags'
 import { label, rolloutKind } from '@/composables/patchingUtil'
 import { ago, cap, daysSincePatched, detailOf, distroLabel, findingCounts, isDown, leafOf, SEV4, updatesKnown, type PostureHost } from '@/components/posture/posture'
 
@@ -168,7 +171,6 @@ function setShow(s: Show) {
 
 // ---- data --------------------------------------------------------------------
 const hosts = ref<PostureHost[]>([])
-const groups = ref<{ id: string; name: string; parent_id?: string | null }[]>([])
 const loading = ref(true)
 const unavailable = ref(false)
 const error = ref('')
@@ -182,63 +184,44 @@ async function reload() {
   catch (e: any) { if (isDown(e)) unavailable.value = true; else error.value = detailOf(e, 'Could not load posture hosts.') }
   finally { loading.value = false }
 }
-async function loadGroups() {
-  try { groups.value = (await api.get('/host-groups')).data || [] } catch { groups.value = [] }
-}
 
 const counts = computed(() => Object.fromEntries((Object.keys(match) as Show[]).map((k) => [k, hosts.value.filter(match[k]).length])) as Record<Show, number>)
 
-// ---- group filter ------------------------------------------------------------
-const groupId = ref('')
-const groupById = computed(() => new Map(groups.value.map((g) => [g.id, g])))
-function pathOf(id: string): string {
-  const parts: string[] = []
-  const seen = new Set<string>()
-  let cur = groupById.value.get(id)
-  while (cur && !seen.has(cur.id)) { seen.add(cur.id); parts.unshift(cur.name || cur.id); cur = cur.parent_id ? groupById.value.get(cur.parent_id) : undefined }
-  return parts.join(' › ')
-}
-const groupChoices = computed(() => groups.value
-  .map((g) => ({ id: g.id, label: pathOf(g.id), hasChildren: groups.value.some((c) => c.parent_id === g.id) }))
-  .sort((a, b) => a.label.localeCompare(b.label)))
-const groupScope = computed(() => {
-  if (!groupId.value) return null
-  const out = new Set([groupId.value])
-  let grew = true
-  while (grew) { grew = false; for (const g of groups.value) if (g.parent_id && out.has(g.parent_id) && !out.has(g.id)) { out.add(g.id); grew = true } }
-  return out
-})
-const hostGroupIds = (h: PostureHost) => h.group_ids || (h.groups || []).map((g) => g.id)
-
-// ---- tag selector ------------------------------------------------------------
-const tagSel = ref('')
-const tagSelError = computed(() => (tagSel.value.trim() ? parseSelector(tagSel.value).error : ''))
-
-// ---- search (hostname and IP here; CVE and package through the findings API) --
+// ---- one search box ----------------------------------------------------------
+// Words separated by spaces or commas must all match. Each word is matched on the
+// host's name, FQDN, IPs, OS, groups and tags here, and on its open findings
+// (CVE or package) through the findings API.
 const q = ref('')
-const findingHosts = ref<Set<string> | null>(null)
+const searchNote = 'Matches hostname, FQDN, IP, OS, group, tag (env=prod), CVE or package. Separate words with a space or comma: every word must match. CVE and package come from open findings.'
+const terms = computed(() => [...new Set(q.value.trim().toLowerCase().split(/[\s,]+/).filter(Boolean))].slice(0, 6))
+const termHosts = ref<Map<string, Set<string>>>(new Map())
 const findingSearchPartial = ref(false)
-const findingSearchNote = 'Hostname and IP are matched on this list. A CVE or package is matched on open findings, so a package that has no open finding is not found.'
 let qTimer: ReturnType<typeof setTimeout> | undefined
 let qSeq = 0
-watch(q, (v) => {
+watch(terms, (ts) => {
   clearTimeout(qTimer)
-  const s = v.trim()
-  if (s.length < 3) { findingHosts.value = null; findingSearchPartial.value = false; return }
+  const look = ts.filter((t) => t.length >= 3)
+  if (!look.length) { termHosts.value = new Map(); findingSearchPartial.value = false; return }
   qTimer = setTimeout(async () => {
     const seq = ++qSeq
-    try {
-      const r = (await api.get('/posture/findings', { params: { q: s, status: 'open', limit: 500 } })).data
-      if (seq !== qSeq) return
-      findingHosts.value = new Set((r.items || []).map((f: any) => f.host_id))
-      findingSearchPartial.value = (r.total || 0) > (r.items || []).length
-    } catch { if (seq === qSeq) { findingHosts.value = null; findingSearchPartial.value = false } }
+    const res = await Promise.all(look.map((t) => api.get('/posture/findings', { params: { q: t, status: 'open', limit: 500 } })
+      .then((r) => r.data).catch(() => null)))
+    if (seq !== qSeq) return
+    const m = new Map<string, Set<string>>()
+    let partial = false
+    res.forEach((r, i) => {
+      if (!r) return
+      m.set(look[i], new Set((r.items || []).map((f: any) => f.host_id)))
+      if ((r.total || 0) > (r.items || []).length) partial = true
+    })
+    termHosts.value = m; findingSearchPartial.value = partial
   }, 300)
 })
-function matchesQuery(h: PostureHost, s: string) {
-  if (!s) return true
-  const text = `${h.name || ''} ${h.hostname} ${h.ip || ''} ${(h.ips || []).join(' ')}`.toLowerCase()
-  return text.includes(s) || !!findingHosts.value?.has(h.host_id)
+const hay = computed(() => new Map(hosts.value.map((h) => [h.host_id,
+  [h.name, h.hostname, h.ip, ...(h.ips || []), distroLabel(h), groupPaths(h), ...tagList(h)].filter(Boolean).join(' ').toLowerCase()])))
+function matchesQuery(h: PostureHost, ts: string[]) {
+  const text = hay.value.get(h.host_id) || ''
+  return ts.every((t) => text.includes(t) || !!termHosts.value.get(t)?.has(h.host_id))
 }
 
 // ---- columns -----------------------------------------------------------------
@@ -266,6 +249,11 @@ function saveHidden() { try { localStorage.setItem(COLS_KEY, JSON.stringify(hidd
 function toggleCol(k: string) { hidden[k] = !hidden[k]; saveHidden() }
 function showAllCols() { for (const k of Object.keys(hidden)) hidden[k] = false; saveHidden() }
 const visibleCols = computed(() => ALL_COLS.filter((c) => c.key === 'name' || !hidden[c.key]))
+// The table always fills the row: each shown column takes its share of the width,
+// and a hidden column's share goes to the others in proportion.
+const COL_SHARE: Record<ColKey, number> = { name: 12, ip: 10, os: 11, findings: 15, sec: 9, reboot: 7, patched: 12, rollout: 10, group: 9, tags: 13 }
+const shareSum = computed(() => visibleCols.value.reduce((n, c) => n + COL_SHARE[c.key], 0))
+const colWidth = (k: ColKey) => `${((COL_SHARE[k] / shareSum.value) * 100).toFixed(3)}%`
 const colsLabel = computed(() => `Columns · ${visibleCols.value.length} of ${ALL_COLS.length} shown`)
 const colsOpen = ref(false)
 const colsWrap = ref<HTMLElement | null>(null)
@@ -306,20 +294,44 @@ function cmp(a: (number | string)[], b: (number | string)[]) {
 
 // ---- rows --------------------------------------------------------------------
 const shown = computed(() => {
-  const s = q.value.trim().toLowerCase()
-  const scope = groupScope.value
-  const sel = tagSel.value.trim() && !tagSelError.value ? tagSel.value : ''
+  const ts = terms.value
   const fn = sortVal[sortKey.value]
   const dir = sortDir.value === 'asc' ? 1 : -1
   return hosts.value
     .filter(match[show.value])
-    .filter((h) => !scope || hostGroupIds(h).some((g) => scope.has(g)))
-    .filter((h) => !sel || matchesSelector(sel, h.tags || {}))
-    .filter((h) => matchesQuery(h, s))
+    .filter((h) => !ts.length || matchesQuery(h, ts))
     .map((h) => ({ h, k: fn(h) }))
     .sort((a, b) => cmp(a.k, b.k) * dir || (a.h.name || a.h.hostname).localeCompare(b.h.name || b.h.hostname))
     .map((x) => x.h)
 })
+
+// ---- paging: 20 rows a page, the next 20 load as the list scrolls --------------
+const PAGE = 20
+const startPage = ref(1)
+const loaded = ref(PAGE)
+const scroller = ref<HTMLElement | null>(null)
+const pageCount = computed(() => Math.max(1, Math.ceil(shown.value.length / PAGE)))
+const startI = computed(() => (Math.min(startPage.value, pageCount.value) - 1) * PAGE)
+const visible = computed(() => shown.value.slice(startI.value, startI.value + loaded.value))
+const remaining = computed(() => shown.value.length - startI.value - visible.value.length)
+const lastPage = computed(() => Math.max(startPage.value, Math.ceil((startI.value + visible.value.length) / PAGE)))
+const atFirst = computed(() => startPage.value <= 1)
+const atLast = computed(() => lastPage.value >= pageCount.value)
+// Two page numbers: where you are and the next one.
+const pageNums = computed(() => {
+  const first = Math.max(1, Math.min(startPage.value, pageCount.value - 1))
+  return [first, first + 1].filter((p) => p <= pageCount.value)
+})
+function goPage(p: number) {
+  startPage.value = Math.max(1, Math.min(pageCount.value, p)); loaded.value = PAGE
+  if (scroller.value) scroller.value.scrollTop = 0
+}
+function loadMore() { if (remaining.value > 0) loaded.value += PAGE }
+function onScroll(e: Event) {
+  const el = e.target as HTMLElement
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 60) loadMore()
+}
+watch([terms, show, sortKey, sortDir, () => hosts.value.length], () => goPage(1))
 const groupLeaf = (h: PostureHost) => {
   const g = h.groups || []
   if (!g.length) return '—'
@@ -397,7 +409,7 @@ function exportCsv() {
   setTimeout(() => URL.revokeObjectURL(href), 1000)
 }
 
-onMounted(() => { reload(); loadGroups(); document.addEventListener('click', onDocClick) })
+onMounted(() => { reload(); document.addEventListener('click', onDocClick) })
 onBeforeUnmount(() => { document.removeEventListener('click', onDocClick); clearTimeout(qTimer) })
 </script>
 
@@ -407,15 +419,35 @@ onBeforeUnmount(() => { document.removeEventListener('click', onDocClick); clear
 .tile:hover { border-color: var(--border2); }
 .tile.hot { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); background: color-mix(in srgb, var(--bad) 4%, var(--surface)); }
 .tile.on { outline: 2px solid var(--primary); outline-offset: -1px; }
-.tile .l { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.hd { color: var(--primary-h); font-weight: 700; }
+.btn.ib.lg { width: 40px; height: 40px; }
+.spin { animation: hl-spin 1s linear infinite; }
+@keyframes hl-spin { to { transform: rotate(360deg); } }
+.tile .l { font-size: 12.5px; color: var(--primary-h); font-weight: 700; }
+.pager { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.pg { min-width: 32px; height: 32px; display: inline-grid; place-items: center; border: 1px solid var(--border2); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; padding: 0 8px; font: 500 13px var(--font); }
+.pg:hover:not(:disabled) { border-color: var(--primary); }
+.pg:disabled { opacity: .4; cursor: default; }
+.pg.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+.pgl { margin-left: 6px; white-space: nowrap; }
+.scroller { max-height: max(420px, calc(100vh - 330px)); overflow: auto; }
+.t.hl { width: 100%; table-layout: fixed; }
+.t.hl thead th { position: sticky; top: 0; z-index: 2; background: color-mix(in srgb, var(--primary) 8%, var(--surface)); color: var(--primary-h); font-weight: 700; border-bottom: 2px solid color-mix(in srgb, var(--primary) 25%, var(--border)); vertical-align: bottom; }
+.t.hl td { overflow: hidden; text-overflow: ellipsis; }
+.t.hl .sno { padding-right: 8px; }
+.t.hl .sh { color: var(--primary-h); font-weight: 700; }
+.t.hl .sh:hover { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary-h); }
+.sevkey { display: flex; gap: 3px; padding: 0 0 2px 4px; }
+.sev.k { min-width: 18px; height: 16px; font-size: 10px; padding: 0 3px; }
+.more { display: flex; justify-content: center; padding: 10px; }
 .tile .v { font-size: 26px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .tile .d { font-size: 12px; color: var(--muted); }
 .countline { font-size: 12.5px; color: var(--muted); padding: 8px 16px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .selbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 7%, transparent); font-size: 13px; }
 .cols-wrap { position: relative; margin-left: auto; }
 .cols-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 210px; box-shadow: var(--shadow); }
-.t.compact th { padding: 4px 8px; }
-.t.compact td { padding: 5px 10px; font-size: 13px; }
+.t.compact th { padding: 4px 6px; }
+.t.compact td { padding: 5px 8px; font-size: 13px; }
 .t.compact .ck { width: 34px; padding-right: 0; }
 .sh { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 4px; border: 0; background: transparent; font: inherit; font-weight: 500; color: inherit; cursor: pointer; border-radius: 5px; white-space: nowrap; }
 .sh:hover { background: var(--hover); color: var(--text); }
