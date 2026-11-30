@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SeyalRun v2.0 — one-line installer.
+# SeyalRun — one-line installer (fresh install or in-place upgrade).
 #
 #   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 #
@@ -9,7 +9,7 @@
 # e.g.:
 #
 #   SEYALRUN_HOST=seyalrun.example.com \
-#   SEYALRUN_VERSION=2.0.3 \
+#   SEYALRUN_VERSION=3.0.0 \
 #   SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \   # if 8080/8443 are taken
 #   FRAME_ANCESTORS=https://zabbix.example.com \
 #     curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
@@ -24,7 +24,13 @@
 
 set -euo pipefail
 
-REPO_RAW_BASE="${SEYALRUN_REPO_RAW_BASE:-https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main}"
+# Deploy files come from the release being installed: a pinned SEYALRUN_VERSION
+# reads its tag, so the compose file always matches the images it names.
+if [[ -n "${SEYALRUN_VERSION:-}" && "${SEYALRUN_VERSION}" != "latest" ]]; then
+  REPO_RAW_BASE="${SEYALRUN_REPO_RAW_BASE:-https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v${SEYALRUN_VERSION}}"
+else
+  REPO_RAW_BASE="${SEYALRUN_REPO_RAW_BASE:-https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main}"
+fi
 INSTALL_DIR="${SEYALRUN_DIR:-/opt/seyalrun}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; YELLOW='\033[1;33m'; NC='\033[0m'
@@ -35,7 +41,7 @@ fail() { echo -e "${RED}[X]${NC} $*"; exit 1; }
 
 echo ""
 echo "======================================================"
-echo "  SeyalRun v2.0 — Installer"
+echo "  SeyalRun — Installer"
 echo "======================================================"
 
 # ── Step 0: platform detection and prerequisites ──────────────────────────────
@@ -162,12 +168,31 @@ cd "${INSTALL_DIR}"
 ok "using ${INSTALL_DIR}"
 
 # ── Step 2: download compose files ────────────────────────────────────────────
-# A file already present is used as-is and not re-fetched, so an operator can
-# stage everything (scp/rsync) and run this offline — the same hosts that cannot
-# reach Docker Hub usually cannot reach GitHub either.
-info "[2/8] Fetching deploy files from ${REPO_RAW_BASE} (staged files are kept)..."
+# Fresh install: a file already present is used as-is and not re-fetched, so an
+# operator can stage everything (scp/rsync) and run this offline — the same
+# hosts that cannot reach Docker Hub usually cannot reach GitHub either.
+# Upgrade (an .env is already here): the deploy files are fetched again so the
+# compose file matches the new release (2.0 -> 3.0 added services); each old
+# file is kept as <file>.prev. When the fetch fails (offline), the file already
+# here is kept — stage the new release's files first for an offline upgrade.
+UPGRADE=""
+[[ -f .env ]] && UPGRADE=1
+if [[ -n "$UPGRADE" ]]; then
+  info "[2/8] Existing install found — upgrading. Fetching deploy files from ${REPO_RAW_BASE}..."
+else
+  info "[2/8] Fetching deploy files from ${REPO_RAW_BASE} (staged files are kept)..."
+fi
 fetch() {
-  [[ -f "$2" ]] && { echo "  using staged $2"; return 0; }
+  if [[ -f "$2" && -z "$UPGRADE" ]]; then echo "  using staged $2"; return 0; fi
+  if [[ -f "$2" ]]; then
+    if curl -fsSL "${REPO_RAW_BASE}/$1" -o "$2.new" 2>/dev/null; then
+      if [[ "$(cat "$2")" == "$(cat "$2.new")" ]]; then rm -f "$2.new"
+      else cp -p "$2" "$2.prev"; mv "$2.new" "$2"; echo "  updated $2 (old copy: $2.prev)"; fi
+    else
+      rm -f "$2.new"; warn "could not fetch $1 — keeping the $2 already here"
+    fi
+    return 0
+  fi
   curl -fsSL "${REPO_RAW_BASE}/$1" -o "$2"
 }
 fetch "docker-compose.prod.yml" "docker-compose.yml"
@@ -272,9 +297,14 @@ port_taken() {
   elif command -v lsof >/dev/null 2>&1; then lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
   else return 1; fi
 }
+# On an upgrade the port is normally held by this install's own edge-proxy,
+# which is replaced in step 8 — that is not a clash.
+own_port() {
+  docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | grep -q 'edge-proxy'
+}
 for pair in "HTTP:${EDGE_HTTP_PORT}:SEYALRUN_HTTP_PORT" "HTTPS:${EDGE_HTTPS_PORT}:SEYALRUN_HTTPS_PORT"; do
   name="${pair%%:*}"; rest="${pair#*:}"; port="${rest%%:*}"; var="${rest#*:}"
-  if port_taken "$port"; then
+  if port_taken "$port" && ! { [[ -n "$UPGRADE" ]] && own_port "$port"; }; then
     fail "edge ${name} port ${port} is already in use on this host. Re-run with ${var}=<free port>, e.g. ${var}=$((port+1))."
   fi
 done
@@ -344,7 +374,15 @@ if [[ -n "${SEYALRUN_IMAGE_ARCHIVE:-}" ]]; then
   ok "images loaded from archive"
 else
   info "[6/8] Pulling images (this takes a few minutes on first run)..."
-  "${COMPOSE[@]}" pull
+  # Registry pulls drop on flaky links (connection reset, TLS timeout); layers
+  # already fetched are kept, so a retry only fetches what is missing.
+  pulled=""
+  for i in 1 2 3; do
+    if "${COMPOSE[@]}" pull; then pulled=1; break; fi
+    warn "image pull attempt ${i} failed — retrying in 10s"
+    sleep 10
+  done
+  [[ -n "$pulled" ]] || fail "could not pull the images — check this host can reach Docker Hub, or use SEYALRUN_IMAGE_ARCHIVE"
   ok "images pulled"
 fi
 
@@ -362,6 +400,20 @@ else
   done
   [[ "$status" == "healthy" ]] || fail "database did not become healthy — check: ${COMPOSE[*]} logs ${SEYALRUN_DB_ENGINE:-postgres}"
   ok "database healthy"
+  # The image runs docker-entrypoint-initdb.d only on a FRESH volume, so an
+  # upgrade (e.g. 2.0.x -> 3.0, which added the posture database) would never
+  # get databases added since that volume was created. The script is
+  # idempotent (CREATE ... IF NOT EXISTS), so run it on every install.
+  info "Ensuring every SeyalRun database exists..."
+  init_ok=""
+  for i in $(seq 1 10); do
+    if "${COMPOSE[@]}" exec -T "${SEYALRUN_DB_ENGINE:-postgres}" sh /docker-entrypoint-initdb.d/init-dbs.sh </dev/null >/dev/null 2>&1; then
+      init_ok=1; break
+    fi
+    sleep 3
+  done
+  [[ -n "$init_ok" ]] || fail "could not create the SeyalRun databases — run: ${COMPOSE[*]} exec ${SEYALRUN_DB_ENGINE:-postgres} sh /docker-entrypoint-initdb.d/init-dbs.sh"
+  ok "databases ready"
 fi
 
 # ── Step 7: migrations + seed ─────────────────────────────────────────────────
@@ -438,12 +490,17 @@ priv ln -sf "$CTL" /usr/local/bin/seyalrunctl 2>/dev/null || true
 
 echo ""
 echo "======================================================"
-echo "  SeyalRun v2.0 — Install Complete"
+echo "  SeyalRun — Install Complete"
 echo "======================================================"
 ok "Directory: ${INSTALL_DIR}"
 ok "URL:       https://${SEYALRUN_HOST}:${EDGE_HTTPS_PORT}"
+if [[ -n "$UPGRADE" ]]; then
+ok "Upgraded:  sign in with your existing accounts and passwords"
+ok "Version:   $(grep -E '^SEYALRUN_VERSION=' .env | tail -1 | cut -d= -f2- || echo latest)"
+else
 ok "Username:  Admin"
 ok "Password:  seyalrun   <-- default; first login FORCES a password change"
+fi
 echo ""
 echo "  Manage it:"
 echo "    ${INSTALL_DIR}/seyalrunctl start | stop | restart | status | logs | update"
