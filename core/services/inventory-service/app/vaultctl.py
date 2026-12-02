@@ -62,6 +62,12 @@ def _print_status(s: dict) -> None:
     if s.get("provider") == "sealed" and s.get("state") == "sealed":
         line += f"   shares entered: {s.get('shares_entered', 0)} of {s.get('threshold', '?')}"
     print(line)
+    sv = s.get("sealed_vault") or {}
+    if s.get("provider") != "sealed" and sv.get("state") in ("sealed", "unsealed"):
+        # A sealed vault that is no longer the active provider but still exists:
+        # secrets may still be under it until the re-wrap has run.
+        extra = f" ({sv.get('shares_entered', 0)} of {sv.get('threshold', '?')} shares entered)" if sv["state"] == "sealed" else ""
+        print(f"sealed vault (not the active provider): {sv['state']}{extra}")
 
 
 def cmd_status() -> int:
@@ -85,14 +91,18 @@ def cmd_unseal() -> int:
     if code != 200:
         print(_detail(st), file=sys.stderr)
         return 1
-    if st.get("provider") != "sealed":
-        print(f"key provider is {st.get('provider')!r}: there is nothing to unseal.")
-        return 0
-    if st.get("state") == "uninitialised":
+    # Decide from the sealed vault's own state, not from which provider is active:
+    # on the way back to `env` the active provider is already `env`, and the
+    # sealed vault still has to be opened to hand its secrets over.
+    sv = st.get("sealed_vault") or st
+    if sv.get("state") == "uninitialised":
+        if st.get("provider") != "sealed":
+            print(f"key provider is {st.get('provider')!r} and no sealed vault exists: there is nothing to unseal.")
+            return 0
         print("the vault has not been initialised. Run: seyalrunctl vault init", file=sys.stderr)
         return 1
-    while st.get("state") != "unsealed":
-        entered, need = st.get("shares_entered", 0), st.get("threshold", 0)
+    while sv.get("state") != "unsealed":
+        entered, need = sv.get("shares_entered", 0), sv.get("threshold", 0)
         share = _read_share(f"Recovery share {entered + 1} of {need} (hidden, empty to stop): ")
         if not share:
             print(f"stopped. {entered} of {need} shares entered; they are kept for 15 minutes.")
@@ -108,11 +118,12 @@ def cmd_unseal() -> int:
             if not sys.stdin.isatty():
                 return 1
             _, st = _call("GET", "/status")
+            sv = st.get("sealed_vault") or st
             continue
         if code != 200:
             print(_detail(body), file=sys.stderr)
             return 1
-        st = body
+        sv = body.get("sealed_vault") or body
     print("vault unsealed.")
     return 0
 

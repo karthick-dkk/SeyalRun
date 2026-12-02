@@ -287,7 +287,9 @@ def test_sealed_vault_end_to_end(world):
                                               secret_ciphertext=t_ct, wrapped_dek=t_dek))
                 await s.commit()
             assert not e_dek.startswith("kp1:")  # env keeps writing what 3.0 reads
-            assert (await local.get("/internal/vault/status")).json() == {"provider": "env", "state": "unsealed", "ready": True}
+            st = (await local.get("/internal/vault/status")).json()
+            assert (st["provider"], st["state"], st["ready"]) == ("env", "unsealed", True)
+            assert st["sealed_vault"]["state"] == "uninitialised"
             rows = await all_rows()
             assert len(rows) == 9 and all(at_target(l, s, d, "env") for l, _, s, d in rows)
 
@@ -446,6 +448,15 @@ def test_sealed_vault_end_to_end(world):
 
             # ── The way back: env again, in the formats 3.0 reads ────────────
             _set_provider(world, "env")
+            # With env active the console must still see, and be able to open, the
+            # sealed vault: its secrets have not been handed over yet.
+            await local.post("/internal/vault/seal")
+            st = (await local.get("/internal/vault/status")).json()
+            assert st["ready"] is True and st["sealed_vault"] == {
+                "state": "sealed", "shares_entered": 0, "threshold": 3, "shares": 5}
+            for sh in shares[:3]:
+                r = await local.post("/internal/vault/unseal", json={"share": sh})
+            assert r.json()["sealed_vault"]["state"] == "unsealed" and r.json()["provider"] == "env"
             seeds["u4"] = await enroll(c, "u4")
             assert (await totp_secret_of("u4"))[1] is None
             res = await rewrap_run(engines, "env", crypto(), out=log.append)

@@ -100,21 +100,19 @@ async def load_vault_meta(session: AsyncSession) -> ZAVaultMeta | None:
 def vault_status(meta: ZAVaultMeta | None = None) -> dict:
     """State of the key provider this service wraps new secrets with."""
     provider = get_settings().kms_provider
-    if provider != SEALED_PROVIDER:
-        # `env` (and any provider with no seal step) is usable as soon as it loads.
-        return {"provider": provider, "state": "unsealed", "ready": True}
     vault = sealed_vault()
     entered, threshold = vault.progress()
-    out = {
-        "provider": provider,
-        "state": vault.state,
-        "ready": not vault.sealed,
-        "shares_entered": entered,
-        "threshold": threshold,
-    }
+    # The sealed vault's own state, whichever provider is active. It matters when
+    # it is NOT the active one: moving back to `env` needs the sealed vault open
+    # so that it can hand its secrets over, and the console has to be able to see
+    # and unseal it then.
+    sealed = {"state": vault.state, "shares_entered": entered, "threshold": threshold}
     if meta is not None:
-        out["shares"] = meta.shares
-    return out
+        sealed["shares"] = meta.shares
+    if provider != SEALED_PROVIDER:
+        # `env` (and any provider with no seal step) is usable as soon as it loads.
+        return {"provider": provider, "state": "unsealed", "ready": True, "sealed_vault": sealed}
+    return {"provider": provider, "state": vault.state, "ready": not vault.sealed, **sealed, "sealed_vault": sealed}
 
 
 async def _audit(action: str, result: str, details: dict | None = None) -> None:

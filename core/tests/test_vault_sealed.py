@@ -214,3 +214,86 @@ def test_inventory_vault_uses_the_fail_closed_lookup():
     assert 'providers["env"]' not in vault and ".get(name)" not in vault
     # Checked at import, before the app object exists, so a typo stops start-up.
     assert main.index("_key_provider()") < main.index("app = FastAPI(")
+
+
+# ── the console tool, driven as an operator drives it ────────────────────────
+class _FakeService:
+    """Answers vaultctl the way inventory-service's /internal/vault routes do,
+    backed by a real SealedVault."""
+
+    def __init__(self, provider):
+        self.provider, self.vault, self.shares = provider, SealedVault(), []
+
+    def init(self, n=5, k=3):
+        self.shares, kcv = new_master_key(n, k)
+        self.vault.configure(kcv, k)
+
+    def status(self):
+        entered, need = self.vault.progress()
+        sv = {"state": self.vault.state, "shares_entered": entered, "threshold": need}
+        if self.provider != "sealed":
+            return {"provider": self.provider, "state": "unsealed", "ready": True, "sealed_vault": sv}
+        return {"provider": "sealed", "state": self.vault.state, "ready": not self.vault.sealed, **sv, "sealed_vault": sv}
+
+    def call(self, method, path, body=None):
+        if path == "/status":
+            return 200, self.status()
+        if path == "/unseal":
+            try:
+                self.vault.submit_share(body["share"])
+            except ShareRejected as exc:
+                return 400, {"detail": str(exc)}
+            except KeyCheckFailed:
+                return 403, {"detail": "These shares do not open this vault."}
+            return 200, self.status()
+        raise AssertionError(path)
+
+
+@pytest.fixture
+def ctl(load_module, monkeypatch):
+    mod = load_module("services/inventory-service/app/vaultctl.py", "za_vaultctl")
+
+    def wire(service, typed):
+        feed = iter(typed)
+        monkeypatch.setattr(mod, "_call", service.call)
+        monkeypatch.setattr(mod, "_read_share", lambda _prompt: next(feed, ""))
+        return mod
+    return wire
+
+
+def test_console_unseals_a_sealed_vault_that_is_no_longer_the_active_provider(ctl, capsys):
+    """Moving back to env: KMS_PROVIDER is already env, the secrets are still
+    under the sealed vault, and the re-wrap needs it open. The console refused
+    here once ("nothing to unseal"), which made the way back impossible."""
+    svc = _FakeService("env")
+    svc.init()
+    mod = ctl(svc, svc.shares[:3])
+    assert mod.cmd_unseal() == 0
+    assert svc.vault.state == "unsealed"
+    assert mod.cmd_status() == 0
+    assert "sealed vault (not the active provider): unsealed" in capsys.readouterr().out
+
+
+def test_console_unseal_on_the_active_sealed_provider_and_its_exit_codes(ctl, capsys):
+    svc = _FakeService("sealed")
+    mod = ctl(svc, [])
+    assert mod.cmd_unseal() == 1 and mod.cmd_status() == 3  # not initialised yet
+    svc.init()
+    mod = ctl(svc, [svc.shares[0], "srk1-3-9-typo-00000000", svc.shares[0], svc.shares[1]])
+    monkey_tty = type("T", (), {"isatty": lambda self: True, "readline": lambda self: ""})()
+    import sys
+    real, sys.stdin = sys.stdin, monkey_tty  # at a terminal a bad share is asked for again
+    try:
+        assert mod.cmd_unseal() == 3  # ran out of input with 2 of 3 entered
+        assert svc.vault.progress() == (2, 3) and mod.cmd_status() == 3
+        mod = ctl(svc, [svc.shares[4]])
+        assert mod.cmd_unseal() == 0 and mod.cmd_status() == 0
+    finally:
+        sys.stdin = real
+    assert all(s not in capsys.readouterr().out for s in svc.shares)  # never echoed
+
+
+def test_console_says_so_when_there_is_no_sealed_vault_at_all(ctl, capsys):
+    mod = ctl(_FakeService("env"), [])
+    assert mod.cmd_unseal() == 0
+    assert "nothing to unseal" in capsys.readouterr().out
