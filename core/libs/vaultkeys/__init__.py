@@ -50,6 +50,15 @@ class VaultSealed(Exception):
     """The master key is not in memory: the vault is sealed or was never initialised."""
 
 
+class KeyServiceUnavailable(Exception):
+    """An external key service (Vault Transit) cannot be reached or is failing.
+    Like VaultSealed this is a state to report (503), not a damaged secret."""
+
+
+class KeyServiceDenied(KeyServiceUnavailable):
+    """The key service refused us: token expired or revoked, or its policy changed."""
+
+
 class KeyCheckFailed(Exception):
     """The shares combine to a key, but not this vault's key."""
 

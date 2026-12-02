@@ -103,5 +103,7 @@ async def require_vault_open() -> None:
         return
     status = await _vault_call("GET", "/status")
     if not status.get("ready"):
+        if status.get("state") == "unavailable":
+            raise VaultUnavailable("the key service is unreachable")
         raise VaultSealed("the vault is sealed")
     _ready_at = time.monotonic()

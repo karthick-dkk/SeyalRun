@@ -207,10 +207,14 @@ def _vault_http(path: str, body: dict) -> dict:
     except urllib.error.HTTPError as exc:
         if exc.code == 503 and exc.headers.get("X-Vault-State") == "sealed":
             raise RuntimeError("the vault is sealed. Run `seyalrunctl unseal`, then run this again.") from exc
+        if exc.code == 503 and exc.headers.get("X-Vault-State") == "unavailable":
+            raise RuntimeError("the key service (Vault) is unreachable. Nothing more was changed; run this again later.") from exc
         detail = exc.read().decode("utf-8", "replace")[:300]
         raise RuntimeError(f"the vault answered {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"cannot reach inventory-service's vault on localhost: {exc.reason}") from exc
+    except OSError as exc:  # a read timeout is a bare TimeoutError, not a URLError
+        raise RuntimeError(f"inventory-service's vault did not answer: {exc}") from exc
 
 
 def _engines() -> dict:

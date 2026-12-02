@@ -65,7 +65,13 @@ def _key_provider() -> KeyProvider:
     """The provider named by KMS_PROVIDER. Raises VaultConfigError for a name that
     is not loaded: there is no silent fallback to the .env key (see main.py, which
     calls this at import so a typo stops the service instead of degrading it)."""
-    return active_provider(_key_providers(), get_settings().kms_provider)
+    provider = active_provider(_key_providers(), get_settings().kms_provider)
+    # A provider that needs settings (an address, a token) checks that it has
+    # them, so "chosen but not configured" also stops start-up with its reason.
+    check = getattr(provider, "validate", None)
+    if check is not None:
+        check()
+    return provider
 
 
 def encrypt_envelope(plaintext: str, purpose: str | None = None) -> tuple[str, str]:

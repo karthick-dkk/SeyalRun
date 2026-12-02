@@ -17,6 +17,7 @@ with an opaque error.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import os
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from libs.vaultkeys import (
     IDENTITY_FIELD,
     SEALED_PROVIDER,
+    KeyServiceUnavailable,
     KeyCheckFailed,
     ShareRejected,
     VaultSealed,
@@ -110,8 +112,13 @@ def vault_status(meta: ZAVaultMeta | None = None) -> dict:
     if meta is not None:
         sealed["shares"] = meta.shares
     if provider != SEALED_PROVIDER:
-        # `env` (and any provider with no seal step) is usable as soon as it loads.
-        return {"provider": provider, "state": "unsealed", "ready": True, "sealed_vault": sealed}
+        # `env` is usable as soon as it loads. A provider that depends on an
+        # outside service (Vault Transit) says whether that service answers.
+        from ..vault import _key_providers
+
+        probe = getattr(_key_providers().get(provider), "state", None)
+        state = probe() if probe is not None else "unsealed"
+        return {"provider": provider, "state": state, "ready": state == "unsealed", "sealed_vault": sealed}
     return {"provider": provider, "state": vault.state, "ready": not vault.sealed, **sealed, "sealed_vault": sealed}
 
 
@@ -145,12 +152,16 @@ class ShareIn(BaseModel):
 
 @local_router.get("/status")
 async def local_status(session: AsyncSession = Depends(get_session)):
-    return vault_status(await load_vault_meta(session))
+    meta = await load_vault_meta(session)
+    # Off the event loop: for Vault Transit this may probe Vault (blocking).
+    return await asyncio.to_thread(vault_status, meta)
 
 
 @service_router.get("/status")
 async def service_status(session: AsyncSession = Depends(get_session)):
-    return vault_status(await load_vault_meta(session))
+    meta = await load_vault_meta(session)
+    # Off the event loop: for Vault Transit this may probe Vault (blocking).
+    return await asyncio.to_thread(vault_status, meta)
 
 
 @local_router.post("/init")
@@ -235,8 +246,8 @@ async def rewrap_dek(payload: RewrapIn):
         raise HTTPException(status_code=400, detail=f"no key provider named {payload.to!r}")
     try:
         dek = provider_for(providers, payload.wrapped_dek).unwrap_dek(payload.wrapped_dek)
-    except VaultSealed:
-        raise
+    except (VaultSealed, KeyServiceUnavailable):
+        raise  # "cannot ask the key holder right now", not "this key is wrong"
     except Exception as exc:  # noqa: BLE001  (InvalidTag, ValueError: wrong key or bad text)
         raise HTTPException(status_code=422, detail="wrapped key does not open") from exc
     return {"wrapped_dek": providers[payload.to].wrap_dek(dek)}

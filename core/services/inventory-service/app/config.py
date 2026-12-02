@@ -35,6 +35,19 @@ class Settings(BaseSettings):
     # under its own name and this just needs to point at it.
     kms_provider: str = "env"
 
+    # KMS_PROVIDER=vault_transit — HashiCorp Vault's Transit engine holds the
+    # master key (libs/vaultkeys/transit.py). Authenticate with a token, or with
+    # AppRole so that an expired token is replaced without a restart.
+    vault_addr: str = ""
+    vault_token: str = ""
+    vault_role_id: str = ""
+    vault_secret_id: str = ""
+    vault_transit_mount: str = "transit"
+    vault_transit_key: str = "seyalrun"
+    vault_namespace: str = ""
+    vault_cacert: str = ""
+    vault_transit_cache_seconds: float = 60.0
+
     # Reveal token (Feature 6) — signed by identity-service with the shared JWT secret.
     jwt_secret: str = ""
     jwt_algorithm: str = "HS256"

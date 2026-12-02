@@ -10,6 +10,7 @@ provider.
 |---|---|---|
 | `env` (default) | `ZA_VAULT_PASSWORD` / `ZA_VAULT_SALT` in `.env` | Nothing to do |
 | `sealed` | Nowhere. It is split into recovery shares that people hold | `seyalrunctl unseal` |
+| `vault_transit` | In your HashiCorp Vault (Transit engine) | Nothing to do, if Vault is reachable |
 
 A `KMS_PROVIDER` value that is not a provider stops `inventory-service` from
 starting. It never falls back to `env`.
@@ -31,6 +32,52 @@ knowingly:
 - If the shares are lost, every stored secret is lost. Nobody can recover them.
 - A person with root on the server while the vault is unsealed can still read
   secrets from memory. No software vault prevents that.
+
+With `vault_transit`, the key lives in a HashiCorp Vault you already run.
+SeyalRun restarts without anyone entering shares, and Vault's audit log records
+every use of the key. In exchange, Vault is needed for every stored secret: when
+it is down, sign-in with MFA, sessions and rotations wait, and SeyalRun answers
+"Key service is unreachable".
+
+## Vault Transit: setup
+
+In Vault (once):
+
+```
+vault secrets enable transit
+vault write -f transit/keys/seyalrun
+vault policy write seyalrun - <<'POLICY'
+path "transit/encrypt/seyalrun" { capabilities = ["update"] }
+path "transit/decrypt/seyalrun" { capabilities = ["update"] }
+POLICY
+vault auth enable approle
+vault write auth/approle/role/seyalrun token_policies=seyalrun token_ttl=1h token_max_ttl=4h
+vault read  auth/approle/role/seyalrun/role-id
+vault write -f auth/approle/role/seyalrun/secret-id
+```
+
+In SeyalRun's `.env`: `KMS_PROVIDER=vault_transit`, `VAULT_ADDR`, `VAULT_ROLE_ID`
+and `VAULT_SECRET_ID` (and `VAULT_CACERT` if Vault uses a private CA). Then
+restart and move the existing secrets as described under "Moving an existing
+install", using `vault_transit` in place of `sealed`; there is no init or unseal
+step.
+
+- Give the policy **only** encrypt and decrypt on that one key. SeyalRun needs
+  nothing else.
+- With AppRole, an expired token is replaced automatically. A static
+  `VAULT_TOKEN` works too, but when it expires SeyalRun reports the key service
+  as denied until you replace it and restart.
+- Missing settings stop `inventory-service` from starting, with the reason. A
+  Vault that is merely down does not: the service starts and reports
+  `"vault": "unavailable"` on `/health` until Vault answers.
+- **Never delete or disable the Transit key**, and take care when restoring
+  Vault from a backup older than the key: without that key every stored secret
+  is lost. Rotating the key in Vault is safe (old versions stay readable).
+- Unwrapped data keys are reused from memory for `VAULT_TRANSIT_CACHE_SECONDS`
+  (default 60). Revoking SeyalRun's access in Vault therefore takes up to that
+  long to take effect; set it to 0 to ask Vault every time.
+- `.env` now holds the AppRole secret. It opens nothing by itself, but together
+  with network access to Vault it can unwrap keys, so protect it as before.
 
 ## Sealed vault: first use
 

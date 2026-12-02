@@ -9,7 +9,7 @@ from libs.pluginbase import describe_plugins, discover_plugins, CredentialKind
 
 from fastapi.responses import JSONResponse
 
-from libs.vaultkeys import VaultSealed
+from libs.vaultkeys import KeyServiceUnavailable, VaultSealed
 
 from .api import credentials, hosts, log_backend, rotation, vault_admin, zones
 from .config import get_settings
@@ -36,6 +36,15 @@ async def _vault_sealed(_request, _exc: VaultSealed):
         status_code=503,
         content={"detail": "Vault is sealed. Ask an admin to unseal it.", "code": "vault_sealed"},
         headers={"X-Vault-State": "sealed"},
+    )
+
+
+@app.exception_handler(KeyServiceUnavailable)
+async def _key_service_down(_request, _exc: KeyServiceUnavailable):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Key service is unreachable. Try again shortly.", "code": "vault_unavailable"},
+        headers={"X-Vault-State": "unavailable"},
     )
 
 
@@ -74,13 +83,21 @@ async def _startup() -> None:
         import logging
 
         logging.getLogger(__name__).warning("vault state not loaded at start-up; will retry on demand")
-    if vault_admin.vault_status()["state"] != "unsealed":
+    if settings.kms_provider == "sealed" and vault_admin.vault_status()["state"] != "unsealed":
         import logging
 
         logging.getLogger(__name__).warning(
             "VAULT IS %s: stored secrets cannot be read until `seyalrunctl unseal` is run on this server",
             vault_admin.vault_status()["state"].upper(),
         )
+
+
+async def _vault_state() -> str:
+    # The Transit probe is a blocking call to Vault (cached for a few seconds);
+    # keep it off the event loop so a slow Vault cannot stall the health check.
+    import asyncio
+
+    return (await asyncio.to_thread(vault_admin.vault_status))["state"]
 
 
 @app.get("/health")
@@ -97,7 +114,7 @@ async def health():
         "status": "ok" if db_ok else "degraded",
         "service": settings.service_name,
         "db": db_ok,
-        "vault": vault_admin.vault_status()["state"],
+        "vault": await _vault_state(),
     }
 
 

@@ -40,7 +40,7 @@ def _call(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         _BASE + path, data=data, method=method, headers={"Content-Type": "application/json", **_local_token()}
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as exc:
         try:
@@ -49,6 +49,9 @@ def _call(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
             return exc.code, {"detail": exc.reason}
     except urllib.error.URLError as exc:
         print(f"cannot reach inventory-service on {_BASE}: {exc.reason}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    except OSError as exc:  # a read timeout is a bare TimeoutError, not a URLError
+        print(f"inventory-service did not answer on {_BASE}: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
 
