@@ -105,7 +105,7 @@ async def run(engines: dict, target: str, crypto: Crypto, *, dry_run: bool = Fal
         detail = ", ".join(f"{n} {k}" for k, n in sorted(shapes.items()) if k != "empty") or "none"
         out(f"  {loc.db}.{loc.table}.{loc.secret_col}: {held} secret(s) [{detail}], {pending} to move")
         for pk, s, d in rows:
-            if not opens(s, d, crypto):
+            if not opens(loc, s, d, crypto):
                 result.unreadable.append(_label(loc, pk))
     if result.unreadable:
         out(f"[!!] {len(result.unreadable)} secret(s) cannot be read under their current key. Nothing was changed.")
@@ -125,7 +125,7 @@ async def run(engines: dict, target: str, crypto: Crypto, *, dry_run: bool = Fal
                     if at_target(loc, s, d, target):
                         continue
                     new_s, new_d = convert(loc, s, d, target, crypto)
-                    if not opens(new_s, new_d, crypto):
+                    if not opens(loc, new_s, new_d, crypto):
                         # Never write something that was not just proven readable.
                         result.unreadable.append(_label(loc, pk))
                         continue
@@ -149,7 +149,7 @@ async def run(engines: dict, target: str, crypto: Crypto, *, dry_run: bool = Fal
             result.total += 1
             if not at_target(loc, s, d, target):
                 result.left_behind.append(_label(loc, pk))
-            elif not opens(s, d, crypto):
+            elif not opens(loc, s, d, crypto):
                 result.unreadable.append(_label(loc, pk))
             else:
                 result.verified += 1
@@ -184,11 +184,22 @@ async def forget_sealed_key(engines: dict, active_provider: str, out=print) -> b
 
 
 # ── command line ─────────────────────────────────────────────────────────────
+def _local_token() -> dict:
+    """The token inventory-service wrote for its console tools (0600, this container only)."""
+    path = os.environ.get("VAULT_LOCAL_TOKEN_FILE", "/tmp/seyalrun-vault-local.token")
+    try:
+        with open(path) as f:
+            return {"X-Vault-Local-Token": f.read().strip()}
+    except OSError:
+        return {}
+
+
 def _vault_http(path: str, body: dict) -> dict:
     scheme = "https" if os.environ.get("UVICORN_SSL_CERTFILE") else "http"
     req = urllib.request.Request(
         f"{scheme}://localhost:{os.environ.get('PORT', '8102')}/internal/vault{path}",
-        data=json.dumps(body).encode(), method="POST", headers={"Content-Type": "application/json"},
+        data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json", **_local_token()},
     )
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
@@ -250,7 +261,8 @@ async def _main(argv: list[str]) -> int:
         decrypt=decrypt_secret,
         env_key=derive_key(os.environ["ZA_VAULT_PASSWORD"], os.environ["ZA_VAULT_SALT"]),
         rewrap=lambda wrapped, to: _vault_http("/rewrap", {"wrapped_dek": wrapped, "to": to})["wrapped_dek"],
-        check=lambda ct, wrapped: _vault_http("/check", {"ciphertext": ct, "wrapped_dek": wrapped})["ok"],
+        check=lambda ct, wrapped, purpose: _vault_http(
+            "/check", {"ciphertext": ct, "wrapped_dek": wrapped, "purpose": purpose})["ok"],
         new_dek=lambda: os.urandom(32),
     )
     print(f"[*] key provider (KMS_PROVIDER): {target}")

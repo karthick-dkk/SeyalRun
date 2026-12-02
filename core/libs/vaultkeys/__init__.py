@@ -82,6 +82,23 @@ def _derive(master_key: bytes, label: bytes) -> bytes:
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=label).derive(master_key)
 
 
+IDENTITY_FIELD = "identity-field"
+
+
+def data_key(dek: bytes, purpose: str | None) -> bytes:
+    """The key that actually encrypts a secret, given its unwrapped DEK.
+
+    Credentials (purpose None) are encrypted with the DEK itself, as in 3.0. A
+    secret sealed for another service is encrypted with a key derived from the
+    DEK and a purpose label. The two cannot stand in for each other: handing a
+    credential's envelope to the field API yields a key that does not open it,
+    so that API cannot be used to read host passwords.
+    """
+    if purpose is None:
+        return dek
+    return _derive(dek, b"seyalrun/kp1/purpose/" + purpose.encode("ascii"))
+
+
 def key_check_value(master_key: bytes) -> str:
     return _derive(master_key, b"seyalrun/kp1/sealed/kcv").hex()
 

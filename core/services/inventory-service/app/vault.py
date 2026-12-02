@@ -19,7 +19,7 @@ from cryptography.exceptions import InvalidTag
 
 from libs.dbcore import decrypt_secret, derive_key, encrypt_secret
 from libs.pluginbase import KeyProvider, discover_plugins
-from libs.vaultkeys import VaultConfigError, VaultSealed, active_provider, provider_for
+from libs.vaultkeys import VaultConfigError, VaultSealed, active_provider, data_key, provider_for
 
 from .config import get_settings
 
@@ -68,23 +68,23 @@ def _key_provider() -> KeyProvider:
     return active_provider(_key_providers(), get_settings().kms_provider)
 
 
-def encrypt_envelope(plaintext: str) -> tuple[str, str]:
+def encrypt_envelope(plaintext: str, purpose: str | None = None) -> tuple[str, str]:
     """Returns (ciphertext, wrapped_dek) — a fresh random DEK encrypts plaintext,
     the active KeyProvider wraps the DEK. Both must be stored together."""
     dek = os.urandom(_DEK_LEN)
-    ciphertext = encrypt_secret(plaintext, dek)
+    ciphertext = encrypt_secret(plaintext, data_key(dek, purpose))
     wrapped_dek = _key_provider().wrap_dek(dek)
     return ciphertext, wrapped_dek
 
 
-def decrypt_envelope(ciphertext: str, wrapped_dek: str) -> str:
+def decrypt_envelope(ciphertext: str, wrapped_dek: str, purpose: str | None = None) -> str:
     # The wrapped DEK names the provider that wrapped it (libs.vaultkeys), so a row
     # written before a provider change still opens while the re-wrap is under way.
     # VaultSealed is deliberately not caught here: "sealed" is a state to report
     # as such (503), not a decryption failure.
     try:
         dek = provider_for(_key_providers(), wrapped_dek).unwrap_dek(wrapped_dek)
-        return decrypt_secret(ciphertext, dek)
+        return decrypt_secret(ciphertext, data_key(dek, purpose))
     except (InvalidTag, ValueError) as exc:
         raise VaultDecryptError(
             "credential could not be decrypted — its wrapped DEK does not open "

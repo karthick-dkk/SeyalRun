@@ -29,7 +29,7 @@ import base64
 from dataclasses import dataclass
 from typing import Callable
 
-from . import ENV_PROVIDER, provider_of
+from . import ENV_PROVIDER, IDENTITY_FIELD, data_key, provider_of
 
 DEK_LEN = 32
 
@@ -44,6 +44,9 @@ class Location:
     # What a row looks like when the provider is env: an env-wrapped envelope
     # ("envelope") or the 3.0 single-key ciphertext ("single").
     env_form: str
+    # Key domain of the envelope (libs.vaultkeys.data_key). identity-service's
+    # fields have their own, so the API that opens them cannot open credentials.
+    purpose: str | None = None
 
 
 LOCATIONS: tuple[Location, ...] = (
@@ -52,9 +55,9 @@ LOCATIONS: tuple[Location, ...] = (
     Location("inventory", "za_credential_templates", "id", "secret_ciphertext", "wrapped_dek", "envelope"),
     Location("inventory", "za_log_backend_config", "id", "es_api_key", "es_api_key_dek", "single"),
     Location("inventory", "za_log_backend_config", "id", "s3_secret_access_key", "s3_secret_access_key_dek", "single"),
-    Location("identity", "za_users", "id", "totp_secret", "totp_secret_dek", "single"),
-    Location("identity", "za_mail_settings", "id", "smtp_password", "smtp_password_dek", "single"),
-    Location("identity", "za_mail_settings", "id", "graph_client_secret", "graph_client_secret_dek", "single"),
+    Location("identity", "za_users", "id", "totp_secret", "totp_secret_dek", "single", IDENTITY_FIELD),
+    Location("identity", "za_mail_settings", "id", "smtp_password", "smtp_password_dek", "single", IDENTITY_FIELD),
+    Location("identity", "za_mail_settings", "id", "graph_client_secret", "graph_client_secret_dek", "single", IDENTITY_FIELD),
 )
 
 
@@ -94,7 +97,7 @@ class Crypto:
     decrypt: Callable[[str, bytes], str]
     env_key: bytes
     rewrap: Callable[[str, str], str]
-    check: Callable[[str, str], bool]
+    check: Callable[[str, str, str | None], bool]
     new_dek: Callable[[], bytes]
 
 
@@ -117,17 +120,18 @@ def convert(loc: Location, secret: str, dek: str | None, target: str, c: Crypto)
             # wrapped under the env key here only so that it can be handed to the
             # vault for re-wrapping; it is never sent bare.
             new = c.new_dek()
-            return c.encrypt(c.decrypt(secret, c.env_key), new), c.rewrap(_env_wrap(new, c), target)
+            sealed = c.encrypt(c.decrypt(secret, c.env_key), data_key(new, loc.purpose))
+            return sealed, c.rewrap(_env_wrap(new, c), target)
         return secret, c.rewrap(dek, target)
     # target is env
     env_wrapped = dek if s == ENV_PROVIDER else c.rewrap(dek, ENV_PROVIDER)
     if loc.env_form == "envelope":
         return secret, env_wrapped
-    plaintext = c.decrypt(secret, _env_unwrap(env_wrapped, c))
+    plaintext = c.decrypt(secret, data_key(_env_unwrap(env_wrapped, c), loc.purpose))
     return c.encrypt(plaintext, c.env_key), None
 
 
-def opens(secret: str | None, dek: str | None, c: Crypto) -> bool:
+def opens(loc: Location, secret: str | None, dek: str | None, c: Crypto) -> bool:
     """Whether a stored secret can be read right now."""
     s = shape(secret, dek)
     if s == "empty":
@@ -142,4 +146,4 @@ def opens(secret: str | None, dek: str | None, c: Crypto) -> bool:
     # damaged": check() raises for the first and answers False only for the second,
     # so a sealed vault stops the job with its real reason instead of a list of
     # rows that look broken and are not.
-    return bool(c.check(secret, dek))
+    return bool(c.check(secret, dek, loc.purpose))

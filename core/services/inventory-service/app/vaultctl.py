@@ -24,10 +24,20 @@ _SCHEME = "https" if os.environ.get("UVICORN_SSL_CERTFILE") else "http"
 _BASE = f"{_SCHEME}://localhost:{os.environ.get('PORT', '8102')}/internal/vault"
 
 
+def _local_token() -> dict:
+    """The token inventory-service wrote for its console tools (0600, this container only)."""
+    path = os.environ.get("VAULT_LOCAL_TOKEN_FILE", "/tmp/seyalrun-vault-local.token")
+    try:
+        with open(path) as f:
+            return {"X-Vault-Local-Token": f.read().strip()}
+    except OSError:
+        return {}
+
+
 def _call(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
-        _BASE + path, data=data, method=method, headers={"Content-Type": "application/json"}
+        _BASE + path, data=data, method=method, headers={"Content-Type": "application/json", **_local_token()}
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:

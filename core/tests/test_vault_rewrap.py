@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from libs.vaultkeys import SealedVault, new_master_key, provider_for
+from libs.vaultkeys import IDENTITY_FIELD, SealedVault, data_key, new_master_key, provider_for
 from libs.vaultkeys.rewrap import LOCATIONS, Crypto, at_target, convert, opens, shape
 
 CORE = Path(__file__).resolve().parent.parent
@@ -46,17 +46,17 @@ def world(load_module):
     def rewrap(wrapped, to):
         return providers[to].wrap_dek(provider_for(providers, wrapped).unwrap_dek(wrapped))
 
-    def read(secret, dek):
+    def read(secret, dek, purpose=None):
         """What the services do to use a secret."""
         if not dek:
             return aes.decrypt_secret(secret, env_key)
-        return aes.decrypt_secret(secret, provider_for(providers, dek).unwrap_dek(dek))
+        return aes.decrypt_secret(secret, data_key(provider_for(providers, dek).unwrap_dek(dek), purpose))
 
-    def check(secret, dek):
+    def check(secret, dek, purpose=None):
         from libs.vaultkeys import VaultSealed
 
         try:
-            read(secret, dek)
+            read(secret, dek, purpose)
             return True
         except VaultSealed:
             raise
@@ -114,7 +114,7 @@ def test_env_to_sealed_and_back_keeps_every_plaintext(world):
         s2, d2 = convert(loc, s, d, "sealed", c)
         assert shape(s2, d2) == "sealed" and d2.startswith("kp1:sealed:")
         assert at_target(loc, s2, d2, "sealed")
-        assert opens(s2, d2, c) and world.read(s2, d2) == plain
+        assert opens(loc, s2, d2, c) and world.read(s2, d2, loc.purpose) == plain
         assert convert(loc, s2, d2, "sealed", c) == (s2, d2)  # running it again changes nothing
         rows[key] = (plain, s2, d2)
 
@@ -131,7 +131,7 @@ def test_env_to_sealed_and_back_keeps_every_plaintext(world):
 
     for (loc, _), (plain, s, d) in rows.items():
         with pytest.raises(VaultSealed):  # "sealed", not "this row is damaged"
-            opens(s, d, c)
+            opens(loc, s, d, c)
         with pytest.raises(VaultSealed):
             convert(loc, s, d, "env", c)
 
@@ -143,7 +143,7 @@ def test_sealed_to_env_restores_the_3_0_formats(world):
         s, d = convert(loc, *world.env_row(loc, plain), "sealed", c)
         s2, d2 = convert(loc, s, d, "env", c)
         assert at_target(loc, s2, d2, "env")
-        assert world.read(s2, d2) == plain
+        assert world.read(s2, d2, loc.purpose) == plain
         if loc.env_form == "single":
             # 3.0 has no wrapped-DEK column here: it decrypts the field with the env key.
             assert d2 is None and world.aes.decrypt_secret(s2, world.env_key) == plain
@@ -155,9 +155,30 @@ def test_empty_rows_are_left_alone_and_a_wrong_key_is_reported_not_raised(world)
     c = world.crypto
     for loc in LOCATIONS:
         for empty in ((None, None), ("", None)):
-            assert at_target(loc, *empty, "sealed") and opens(*empty, c)
+            assert at_target(loc, *empty, "sealed") and opens(loc, *empty, c)
             assert convert(loc, *empty, "sealed", c) == empty
     other = world.aes.derive_key("another-vault-password-that-is-long", "ffeeddccbbaa99887766554433221100")
     foreign = world.aes.encrypt_secret("x", other)
-    assert opens(foreign, None, c) is False
-    assert opens(foreign, "kp1:sealed:AAAA", c) is False
+    assert opens(LOCATIONS[0], foreign, None, c) is False
+    assert opens(LOCATIONS[0], foreign, "kp1:sealed:AAAA", c) is False
+
+
+def test_identity_fields_and_credentials_are_separate_key_domains(world):
+    """The API that opens identity's fields must not open a host credential, and
+    the reverse: same vault, same master key, different data keys."""
+    c = world.crypto
+    cred = next(l for l in LOCATIONS if l.table == "za_credentials")
+    totp = next(l for l in LOCATIONS if l.table == "za_users")
+    assert cred.purpose is None and totp.purpose == IDENTITY_FIELD
+    assert {l.purpose for l in LOCATIONS if l.db == "identity"} == {IDENTITY_FIELD}
+    cs, cd = convert(cred, *world.env_row(cred, "root-password"), "sealed", c)
+    ts, td = convert(totp, *world.env_row(totp, "totp-seed"), "sealed", c)
+    assert world.read(cs, cd, None) == "root-password" and world.read(ts, td, IDENTITY_FIELD) == "totp-seed"
+    with pytest.raises(Exception):
+        world.read(cs, cd, IDENTITY_FIELD)  # a credential handed to the field API
+    with pytest.raises(Exception):
+        world.read(ts, td, None)
+    assert c.check(cs, cd, IDENTITY_FIELD) is False and c.check(ts, td, None) is False
+    dek = os.urandom(32)
+    assert data_key(dek, None) == dek and data_key(dek, IDENTITY_FIELD) != dek
+    assert data_key(dek, IDENTITY_FIELD) != data_key(dek, "something-else")

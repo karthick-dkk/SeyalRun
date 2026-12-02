@@ -100,3 +100,8 @@ restoring the backup from step 1.
   unsealed.
 - `identity-service` never holds the master key. It asks `inventory-service` to
   seal and open its secrets.
+  Those secrets are in their own key domain: the request that opens an MFA seed
+  cannot open a host credential.
+- The unseal, seal and re-wrap controls answer only a caller on the container's
+  own loopback interface that also presents a token kept in a private file
+  inside the container. `seyalrunctl` does this for you.

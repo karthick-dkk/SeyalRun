@@ -17,13 +17,17 @@ with an opaque error.
 
 from __future__ import annotations
 
+import hmac
 import logging
+import os
+import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from libs.vaultkeys import (
+    IDENTITY_FIELD,
     SEALED_PROVIDER,
     KeyCheckFailed,
     ShareRejected,
@@ -43,16 +47,43 @@ logger = logging.getLogger(__name__)
 _LOOPBACK = {"127.0.0.1", "::1"}
 
 
-async def require_loopback(request: Request) -> None:
-    """Refuse anything that did not arrive on this container's loopback interface.
+# A request from loopback is not proof that the operator sent it: this service
+# itself makes outbound requests to admin-chosen URLs (log shipping), and one
+# pointed at localhost would arrive from 127.0.0.1 too. So the control routes
+# also want a token that exists only in a 0600 file inside this container. The
+# console tools read it; a request this service was tricked into sending cannot.
+LOCAL_TOKEN_FILE = os.environ.get("VAULT_LOCAL_TOKEN_FILE", "/tmp/seyalrun-vault-local.token")
+LOCAL_TOKEN_HEADER = "X-Vault-Local-Token"
+
+
+def _new_local_token() -> str:
+    token = secrets.token_urlsafe(32)
+    try:
+        os.unlink(LOCAL_TOKEN_FILE)
+    except FileNotFoundError:
+        pass
+    # O_EXCL: never write through a file or link somebody else put there.
+    fd = os.open(LOCAL_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token)
+    return token
+
+
+_LOCAL_TOKEN = _new_local_token()
+
+
+async def require_loopback(
+    request: Request, x_vault_local_token: str | None = Header(default=None)
+) -> None:
+    """Loopback peer AND the local token file's contents.
 
     uvicorn rewrites the client address from X-Forwarded-For only when the peer
     is itself 127.0.0.1 (its default trusted-proxy list), so a caller elsewhere
     on the Docker network cannot make itself look local. 404, not 403: these
-    routes do not exist as far as the network is concerned.
+    routes do not exist as far as anything else is concerned.
     """
     host = request.client.host if request.client else ""
-    if host not in _LOOPBACK:
+    if host not in _LOOPBACK or not hmac.compare_digest(x_vault_local_token or "", _LOCAL_TOKEN):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
 
@@ -190,6 +221,7 @@ class RewrapIn(BaseModel):
 class CheckIn(BaseModel):
     ciphertext: str = Field(min_length=1, max_length=1_000_000)
     wrapped_dek: str = Field(min_length=1, max_length=8192)
+    purpose: str | None = Field(default=None, max_length=40)
 
 
 @local_router.post("/rewrap")
@@ -218,7 +250,7 @@ async def check_envelope(payload: CheckIn):
     from ..vault import VaultDecryptError, decrypt_envelope
 
     try:
-        decrypt_envelope(payload.ciphertext, payload.wrapped_dek)
+        decrypt_envelope(payload.ciphertext, payload.wrapped_dek, payload.purpose)
     except VaultDecryptError:
         return {"ok": False}
     return {"ok": True}
@@ -228,8 +260,10 @@ async def check_envelope(payload: CheckIn):
 # identity-service keeps MFA seeds and mail credentials in its own database but
 # must not hold the master key. It sends the secret here to be sealed and stores
 # what comes back; to use the secret it sends that back. Only identity-service
-# may call these: any other service token is refused, so holding a service token
-# for something else does not turn this into a general decryption service.
+# may call these, and they work in their own key domain (IDENTITY_FIELD, see
+# libs.vaultkeys.data_key): a host credential's ciphertext and wrapped DEK sent
+# to open-field do not open, so this API cannot be used to read the credential
+# vault, whoever is calling.
 _FIELD_CALLERS = {"identity-service"}
 
 
@@ -252,7 +286,7 @@ class OpenIn(BaseModel):
 async def seal_field_api(payload: SealIn):
     from ..vault import encrypt_envelope
 
-    ciphertext, wrapped_dek = encrypt_envelope(payload.plaintext)
+    ciphertext, wrapped_dek = encrypt_envelope(payload.plaintext, IDENTITY_FIELD)
     return {"ciphertext": ciphertext, "wrapped_dek": wrapped_dek}
 
 
@@ -261,6 +295,6 @@ async def open_field_api(payload: OpenIn):
     from ..vault import VaultDecryptError, decrypt_envelope
 
     try:
-        return {"plaintext": decrypt_envelope(payload.ciphertext, payload.wrapped_dek)}
+        return {"plaintext": decrypt_envelope(payload.ciphertext, payload.wrapped_dek, IDENTITY_FIELD)}
     except VaultDecryptError as exc:
         raise HTTPException(status_code=422, detail="secret does not open under the vault key") from exc

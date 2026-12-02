@@ -221,9 +221,9 @@ def test_sealed_vault_end_to_end(world):
             from libs.vaultkeys import provider_for
             return providers[to].wrap_dek(provider_for(providers, wrapped).unwrap_dek(wrapped))
 
-        def check(ct, wrapped):
+        def check(ct, wrapped, purpose=None):
             try:
-                vault.decrypt_envelope(ct, wrapped)
+                vault.decrypt_envelope(ct, wrapped, purpose)
                 return True
             except vault.VaultDecryptError:
                 return False
@@ -245,9 +245,15 @@ def test_sealed_vault_end_to_end(world):
     async def scenario():
         engines = {"inventory": vdb.engine, "identity": idb.engine}
         rewrap_run = V("vault_rewrap").run
-        local = real_client(transport=httpx.ASGITransport(app=inv_app), base_url="http://inventory")
+        with open(VA.LOCAL_TOKEN_FILE) as f:
+            tok = {VA.LOCAL_TOKEN_HEADER: f.read()}
+        assert oct(os.stat(VA.LOCAL_TOKEN_FILE).st_mode & 0o777) == "0o600"
+        local = real_client(transport=httpx.ASGITransport(app=inv_app), base_url="http://inventory", headers=tok)
+        # Right token, wrong place; and right place, no token (a request this
+        # service was tricked into sending to itself).
         remote = real_client(transport=httpx.ASGITransport(app=inv_app, client=("172.18.0.9", 40000)),
-                             base_url="http://inventory")
+                             base_url="http://inventory", headers=tok)
+        ssrf = real_client(transport=httpx.ASGITransport(app=inv_app), base_url="http://inventory")
         c = real_client(transport=router, base_url="http://x")
         try:
             # ── On env, exactly as 3.0 ───────────────────────────────────────
@@ -296,8 +302,11 @@ def test_sealed_vault_end_to_end(world):
             # Only this container's loopback may touch the control routes.
             for path, method in (("/status", "GET"), ("/init", "POST"), ("/unseal", "POST"), ("/seal", "POST"),
                                  ("/rewrap", "POST"), ("/check", "POST")):
-                r = await remote.request(method, f"/internal/vault{path}", json={})
-                assert r.status_code == 404, (path, r.status_code)
+                for who in (remote, ssrf):
+                    r = await who.request(method, f"/internal/vault{path}", json={})
+                    assert r.status_code == 404, (path, r.status_code)
+            r = await ssrf.post("/internal/vault/seal", headers={VA.LOCAL_TOKEN_HEADER: "guess"})
+            assert r.status_code == 404
             assert (await remote.get("/api/v1/internal/vault/status")).status_code == 401
             r = await remote.get("/api/v1/internal/vault/status", headers=hdr("inventory-service", issuer="identity-service"))
             assert r.status_code == 200 and r.json()["ready"] is False
@@ -355,6 +364,18 @@ def test_sealed_vault_end_to_end(world):
             with pytest.raises(Exception):
                 I("vault").decrypt(ct2)  # the .env key does not open it
             await prove_totp(c, "u2", seeds["u2"])
+            # The field API works in its own key domain: it opens identity's seed
+            # and does not open a host credential, even for identity-service itself.
+            fh = hdr("inventory-service", issuer="identity-service")
+            k_ct, k_dek = vault.encrypt_envelope("root-password")
+            r = await c.post("http://inventory/api/v1/internal/vault/open-field", headers=fh,
+                             json={"ciphertext": k_ct, "wrapped_dek": k_dek})
+            assert r.status_code == 422, r.text
+            r = await c.post("http://inventory/api/v1/internal/vault/open-field", headers=fh,
+                             json={"ciphertext": e_ct, "wrapped_dek": e_dek})  # an env-wrapped credential
+            assert r.status_code == 422, r.text
+            with pytest.raises(vault.VaultDecryptError):
+                vault.decrypt_envelope(ct2, dek2)  # and a seed is not a credential
             seeds["u3"] = await enroll(c, "u3")
             n_ct, n_dek = vault.encrypt_envelope("cred-new")
             assert n_dek.startswith("kp1:sealed:") and vault.decrypt_envelope(n_ct, n_dek) == "cred-new"
@@ -468,7 +489,7 @@ def test_sealed_vault_end_to_end(world):
                 vault.encrypt_envelope("x")
             _set_provider(world, "env")
         finally:
-            for cl in (local, remote, c):
+            for cl in (local, remote, ssrf, c):
                 await cl.aclose()
             for db in (idb, vdb):
                 await db.engine.dispose()
