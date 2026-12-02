@@ -231,6 +231,30 @@ else
   sed -i.bak "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 16)|" .env
   rm -f .env.bak
   ok ".env generated with random secrets"
+
+  # Vault master key. Fresh installs only: an upgrade never changes the key
+  # provider, because existing secrets are wrapped under the one it already has
+  # (moving them is `seyalrunctl vault rewrap`, a deliberate step with a backup).
+  # SEYALRUN_VAULT=sealed|env answers this without a prompt; with no terminal to
+  # ask on, the default stands.
+  VAULT_CHOICE="${SEYALRUN_VAULT:-}"
+  if [[ -z "$VAULT_CHOICE" ]] && { : </dev/tty; } 2>/dev/null; then
+    echo ""
+    echo "    Stored passwords are encrypted. By default the key that opens them is kept"
+    echo "    in ${INSTALL_DIR}/.env, so a copy of this server's disk opens the vault."
+    echo "    A sealed vault keeps the key nowhere: it is split into recovery shares held"
+    echo "    by people, who enter them after every restart (seyalrunctl unseal). Until"
+    echo "    they do, nobody can sign in."
+    printf "    Use a sealed vault? [y/N] "
+    read -r _ans </dev/tty || _ans=""
+    case "$_ans" in y|Y|yes|YES) VAULT_CHOICE=sealed ;; *) VAULT_CHOICE=env ;; esac
+  fi
+  case "${VAULT_CHOICE:-env}" in
+    sealed) sed -i.bak "s|^KMS_PROVIDER=.*|KMS_PROVIDER=sealed|" .env; rm -f .env.bak
+            INIT_SEALED_VAULT=1; ok "vault: sealed (recovery shares are created at the end of the install)" ;;
+    env)    ok "vault: key in .env (default)" ;;
+    *)      fail "SEYALRUN_VAULT must be 'sealed' or 'env' (got '${VAULT_CHOICE}')" ;;
+  esac
 fi
 
 # Redis auth (F-4). Runs for a fresh AND a reused .env, so an in-place upgrade
@@ -471,22 +495,54 @@ set -euo pipefail
 # dirname then resolves to /usr/local/bin, which has no compose files.
 cd "${INSTALL_DIR}"
 COMPOSE=(${COMPOSE[@]})
+# compose exec wants a terminal unless told otherwise; shares piped in have none.
+TTY=""; [[ -t 0 ]] || TTY="-T"
+vaultctl() { "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vaultctl "\$@"; }
 cmd="\${1:-}"
 case "\$cmd" in
   start)   "\${COMPOSE[@]}" up -d ;;
   stop)    "\${COMPOSE[@]}" stop ;;
   restart) "\${COMPOSE[@]}" restart ;;
-  status|ps) "\${COMPOSE[@]}" ps ;;
+  status|ps) "\${COMPOSE[@]}" ps
+             echo ""
+             # vaultctl exits 3 for "sealed": a state it has already printed, not a failure.
+             rc=0; "\${COMPOSE[@]}" exec -T inventory-service python -m app.vaultctl status 2>/dev/null || rc=\$?
+             [[ \$rc -eq 0 || \$rc -eq 3 ]] || echo "vault: state unknown (inventory-service is not running)" ;;
+  # Recovery shares are typed at a hidden prompt (or piped on stdin, one per
+  # line). They are never taken as arguments: those show in ps and shell history.
+  unseal)  vaultctl unseal ;;
+  vault)   shift
+           case "\${1:-}" in
+             status|init|unseal|seal) vaultctl "\$@" ;;
+             rewrap) shift; "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap "\$@" ;;
+             forget) "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap --forget-sealed-key ;;
+             *) echo "usage: \$0 vault {status|init [--shares=N --threshold=K]|unseal|seal|rewrap [--dry-run|--verify-only|--confirm-backup]|forget}"; exit 1 ;;
+           esac ;;
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
   update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;
-  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update}"; exit 1 ;;
+  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|unseal|vault ...}"; exit 1 ;;
 esac
 CTLSCRIPT
 chmod +x "$CTL"
 # Best-effort symlink onto PATH so it can be called as 'seyalrunctl' from
 # anywhere; the /opt path keeps working regardless if this cannot be created.
 priv ln -sf "$CTL" /usr/local/bin/seyalrunctl 2>/dev/null || true
+
+# ── Sealed vault: make the master key and hand out the shares ────────────────
+# Last, once the stack is up, and on the terminal: the shares are shown once and
+# the operator then enters some of them, which both opens the vault and proves
+# they were written down correctly. Without a terminal the vault is left
+# uninitialised and the command to run is printed.
+if [[ -n "${INIT_SEALED_VAULT:-}" ]]; then
+  echo ""
+  info "Creating the vault master key..."
+  if { : </dev/tty; } 2>/dev/null; then
+    "$CTL" vault init </dev/tty || warn "vault not opened yet — run: seyalrunctl unseal"
+  else
+    warn "no terminal to show the recovery shares on — run: seyalrunctl vault init"
+  fi
+fi
 
 echo ""
 echo "======================================================"
@@ -505,4 +561,12 @@ echo ""
 echo "  Manage it:"
 echo "    ${INSTALL_DIR}/seyalrunctl start | stop | restart | status | logs | update"
 echo "    seyalrunctl status        # if /usr/local/bin is on your PATH"
+if grep -q '^KMS_PROVIDER=sealed' .env 2>/dev/null; then
+echo "    seyalrunctl unseal        # after EVERY restart or reboot: enter the recovery shares"
+else
+echo ""
+echo "  Vault: the key that opens stored passwords is in ${INSTALL_DIR}/.env."
+echo "         Protect that file and its backups. To keep the key off this server,"
+echo "         see docs/VAULT.md (sealed vault)."
+fi
 echo "======================================================"

@@ -616,6 +616,7 @@ async def reset_user_mfa(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
 
     user.totp_secret = ""
+    user.totp_secret_dek = None
     user.totp_enabled = False
     user.mfa_method = None
     await session.commit()

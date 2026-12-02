@@ -58,6 +58,9 @@ class ZAUser(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     totp_secret: Mapped[str] = mapped_column(Text, default="")  # base32 seed, vault-encrypted (v1.1)
+    # Wrapped DEK for totp_secret; NULL while it is in the 3.0 single-key format
+    # (see app/vault.py). The same pairing applies to the mail secrets below.
+    totp_secret_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)  # v1.1
     # Which second factor is active, if any — "totp" (authenticator app, uses totp_secret/
     # totp_enabled above) or "email" (OTP mailed on demand, no persistent secret needed).
@@ -396,11 +399,13 @@ class ZAMailSettings(Base):
     smtp_port: Mapped[int] = mapped_column(Integer, default=587)
     smtp_username: Mapped[str] = mapped_column(String(320), default="")
     smtp_password: Mapped[str] = mapped_column(Text, default="")  # vault-encrypted
+    smtp_password_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True)
 
     graph_tenant_id: Mapped[str] = mapped_column(String(100), default="")
     graph_client_id: Mapped[str] = mapped_column(String(100), default="")
     graph_client_secret: Mapped[str] = mapped_column(Text, default="")  # vault-encrypted
+    graph_client_secret_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
     graph_sender_upn: Mapped[str] = mapped_column(String(320), default="")
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

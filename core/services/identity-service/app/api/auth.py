@@ -234,6 +234,12 @@ def _client_ip(request: Request) -> str:
 async def login(payload: LoginRequest, request: Request, session: AsyncSession = Depends(get_session)):
     from .._lockout import attempt_key, check_locked, clear, distinct_username_failures, record_failure
 
+    # Before anything else: with a sealed vault no MFA code can be checked and no
+    # mail OTP sent, so say "vault sealed" now rather than "invalid code" later.
+    from ..vault import require_vault_open
+
+    await require_vault_open()
+
     settings = get_settings()
     ip = _client_ip(request)
     key = attempt_key(payload.username, ip)
@@ -554,14 +560,14 @@ async def mfa_setup(
     """Generate a new TOTP secret (not yet enabled). Returns the secret + otpauth URI for a QR app.
     Gateway-gated on the "mfa" role flag (services/api-gateway/app/rbac.py::is_authorized)."""
     import pyotp
-    from ..vault import encrypt
+    from ..vault import seal_field
 
     user = await _require_user(session, x_user_id)
     if user.mfa_method:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="MFA is already enabled — disable it first to switch methods")
     secret = pyotp.random_base32()
-    user.totp_secret = encrypt(secret)
+    user.totp_secret, user.totp_secret_dek = await seal_field(secret)
     user.totp_enabled = False
     await session.commit()
     uri = pyotp.TOTP(secret).provisioning_uri(name=user.username, issuer_name="SeyalRun")
@@ -597,7 +603,7 @@ async def mfa_enable(
     self-service enrollment case (that session was never gated to begin with);
     essential for the new group-enforced case, where this is what clears the gate."""
     import pyotp
-    from ..vault import decrypt
+    from ..vault import open_field
 
     user = await _require_user(session, x_user_id)
     if user.mfa_method:
@@ -609,7 +615,7 @@ async def mfa_enable(
     else:
         if not user.totp_secret:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="run /auth/mfa/setup first")
-        if not pyotp.TOTP(decrypt(user.totp_secret)).verify(payload.totp_code, valid_window=1):
+        if not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.totp_code, valid_window=1):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid code")
         user.totp_enabled = True
         user.mfa_method = "totp"
@@ -662,19 +668,20 @@ async def mfa_disable(
     """Disabling now requires proof of possession (a valid current code) — previously
     any authenticated session could clear MFA with zero verification."""
     import pyotp
-    from ..vault import decrypt
+    from ..vault import open_field
 
     user = await _require_user(session, x_user_id)
     if not user.mfa_method:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is not enabled")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(decrypt(user.totp_secret)).verify(payload.totp_code, valid_window=1):
+        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.totp_code, valid_window=1):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
     else:
         await _consume_otp(user.id, payload.totp_code, "disable")
 
     user.totp_secret = ""
+    user.totp_secret_dek = None
     user.totp_enabled = False
     user.mfa_method = None
     await session.commit()
@@ -695,14 +702,14 @@ async def mfa_verify_login(
     api-gateway/app/main.py). On success, mints a clean session with the claim
     cleared — mirrors /auth/change-password's re-mint, no re-login needed."""
     import pyotp
-    from ..vault import decrypt
+    from ..vault import open_field
 
     user = await _require_user(session, x_user_id)
     if not user.mfa_method:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is not enabled for this account")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(decrypt(user.totp_secret)).verify(payload.code, valid_window=1):
+        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.code, valid_window=1):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
     else:
         await _consume_otp(user.id, payload.code, "login")
@@ -774,7 +781,7 @@ async def mfa_verify(
     reveal token with zero MFA check when the caller had never enabled TOTP —
     that gap is the reason this endpoint now 403s here instead)."""
     import pyotp
-    from ..vault import decrypt
+    from ..vault import open_field
 
     if not payload.credential_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="credential_id required")
@@ -785,7 +792,7 @@ async def mfa_verify(
                             detail="MFA must be enabled to reveal credentials — enable it in Security settings")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(decrypt(user.totp_secret)).verify(payload.totp_code, valid_window=1):
+        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.totp_code, valid_window=1):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
     else:
         await _consume_otp(user.id, payload.totp_code, "reveal")
@@ -841,7 +848,7 @@ async def elevate_verify(
     import pyotp
 
     from .settings import _get_value, _PLATFORM_DEFAULTS, PLATFORM_KEY
-    from ..vault import decrypt
+    from ..vault import open_field
 
     user = await _require_user(session, x_user_id)
     roles, _ = await _resolve_roles(session, user.id, user.role_id)
@@ -853,7 +860,7 @@ async def elevate_verify(
                             detail="MFA must be enabled to use elevated access — enable it in Security settings")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(decrypt(user.totp_secret)).verify(payload.code, valid_window=1):
+        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.code, valid_window=1):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
     else:
         await _consume_otp(user.id, payload.code, "elevate")

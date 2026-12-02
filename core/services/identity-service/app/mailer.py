@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import ZAMailSettings
-from .vault import decrypt
+from .vault import VaultSealed, VaultUnavailable, open_field
 
 
 class MailError(Exception):
@@ -33,9 +33,13 @@ async def get_mail_settings(session: AsyncSession) -> ZAMailSettings:
     return cfg
 
 
-def _decrypt_or_blank(v: str) -> str:
+async def _open_or_blank(v: str, dek: str | None) -> str:
     try:
-        return decrypt(v) if v else ""
+        return await open_field(v, dek) if v else ""
+    except (VaultSealed, VaultUnavailable) as exc:
+        # A named mail failure, which every caller already handles, instead of a
+        # send attempted with a blank password.
+        raise MailError(f"mail credentials cannot be read: {exc}") from exc
     except Exception:
         return ""
 
@@ -72,6 +76,8 @@ async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str,
                      html: str | None = None, reply_to: str | None = None) -> None:
     import asyncio
 
+    password = await _open_or_blank(cfg.smtp_password, cfg.smtp_password_dek)
+
     def _do_send() -> None:
         if html:
             msg = MIMEMultipart("alternative")
@@ -84,7 +90,6 @@ async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str,
         msg["Subject"] = subject
         msg["From"] = f"{cfg.from_name} <{cfg.from_address}>" if cfg.from_name else cfg.from_address
         msg["To"] = to
-        password = _decrypt_or_blank(cfg.smtp_password)
         with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as smtp:
             if cfg.smtp_use_tls:
                 smtp.starttls()
@@ -100,7 +105,7 @@ async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str,
 
 async def _send_graph(cfg: ZAMailSettings, to: str, subject: str, body: str,
                       html: str | None = None, reply_to: str | None = None) -> None:
-    client_secret = _decrypt_or_blank(cfg.graph_client_secret)
+    client_secret = await _open_or_blank(cfg.graph_client_secret, cfg.graph_client_secret_dek)
     token_url = f"https://login.microsoftonline.com/{cfg.graph_tenant_id}/oauth2/v2.0/token"
     sendmail_url = f"https://graph.microsoft.com/v1.0/users/{cfg.graph_sender_upn}/sendMail"
     try:
