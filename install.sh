@@ -247,7 +247,7 @@ else
     echo "    they do, nobody can sign in."
     printf "    Use a sealed vault? [y/N] "
     read -r _ans </dev/tty || _ans=""
-    case "$_ans" in y|Y|yes|YES) VAULT_CHOICE=sealed ;; *) VAULT_CHOICE=env ;; esac
+    case "$_ans" in y|Y|yes|YES) VAULT_CHOICE="sealed" ;; *) VAULT_CHOICE="env" ;; esac
   fi
   case "${VAULT_CHOICE:-env}" in
     sealed) sed -i.bak "s|^KMS_PROVIDER=.*|KMS_PROVIDER=sealed|" .env; rm -f .env.bak
