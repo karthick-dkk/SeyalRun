@@ -66,6 +66,10 @@ RUN set -eu; . /tmp/versions.conf; arch=$(uname -m); eval "sum=\$NFPM_SHA256_${a
     /opt/seyalrun/python/bin/python3 /packaging/gen-units.py /packaging/services.txt /build-units; \
     mkdir -p /out; cd /packaging; \
     for fmt in deb rpm; do VERSION="$PKG_VERSION" PKGARCH="$pkgarch" nfpm package -f nfpm.yaml -p $fmt -t /out/; done; \
+    # File names only: "~" is the right pre-release marker inside the package \
+    # (it sorts before the release), but GitHub rewrites it to "." in a release \
+    # asset's name, which then no longer matches the checksum file. \
+    for f in /out/*~*; do [ -e "$f" ] && mv "$f" "$(echo "$f" | tr '~' '-')"; done; \
     ls -la /out
 
 FROM scratch AS out
