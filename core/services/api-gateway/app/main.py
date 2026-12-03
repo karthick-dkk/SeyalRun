@@ -9,6 +9,7 @@ import httpx
 import redis.asyncio as redis
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from libs.apiscopes import scope_allows
 from libs.mcpsettings import public_policy

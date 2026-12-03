@@ -32,6 +32,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import NoReturn
 
 PREFIX = Path("/opt/seyalrun")
 ENV_FILE = Path("/etc/seyalrun/seyalrun.env")
@@ -75,7 +76,7 @@ def ok(msg: str) -> None:
     print(f"[OK] {msg}")
 
 
-def die(msg: str, code: int = 1) -> "NoReturn":  # noqa: F821
+def die(msg: str, code: int = 1) -> NoReturn:
     print(f"[!!] {msg}", file=sys.stderr)
     raise SystemExit(code)
 
