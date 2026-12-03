@@ -198,3 +198,20 @@ def test_module_state_client_caches_and_keeps_the_last_answer(ttl_passes, expect
         return None
     fresh._fetch = down
     assert asyncio.run(fresh.enabled("zabbix")) is True  # never read at all: on
+
+
+def test_console_command_parses_and_refuses_what_the_page_refuses(load_module):
+    ctl = load_module("services/identity-service/app/modulesctl.py", "za_modulesctl")
+    assert ctl.parse([]) == ("list", "", "") and ctl.parse(["list"]) == ("list", "", "")
+    assert ctl.parse(["off", "server_policy", "--reason", "not rolled out"]) == ("off", "server_policy", "not rolled out")
+    assert ctl.parse(["on", "mcp", "--reason=agents approved"]) == ("on", "mcp", "agents approved")
+    for bad in (["off"], ["off", "vault", "--reason", "x y z"], ["off", "mcp"], ["off", "mcp", "--reason", " "],
+                ["delete", "mcp", "--reason", "abc"]):
+        with pytest.raises(ValueError):
+            ctl.parse(bad)
+    state = set_enabled(None, "zabbix", False, by="host-console", at="2026-12-03T10:00:00+00:00", reason="r")
+    out = ctl.table(state)
+    assert "zabbix" in out and "OFF" in out and out.count("on ") >= 7 and "host-console" in out
+    root = CORE.parent
+    assert 'python -m app.modulesctl "\\$@"' in (root / "install.sh").read_text()
+    assert '"app.modulesctl"' in (root / "packaging/seyalrunctl").read_text()

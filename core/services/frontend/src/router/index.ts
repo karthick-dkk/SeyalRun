@@ -238,12 +238,29 @@ const router = createRouter({
       component: () => import('@/views/ChangeDetailView.vue'),
     },
     {
+      path: '/module-off/:key',
+      name: 'module-off',
+      component: () => import('@/views/ModuleOffView.vue'),
+    },
+    {
       path: '/zbx/run',
       name: 'zbx-run',
       component: () => import('@/views/ZbxRunView.vue'),
     },
   ],
 })
+
+// The module (Admin › Modules) a page belongs to, if any. A page of a module that is
+// switched off is replaced by the "switched off" page; the gateway refuses its API anyway.
+function moduleFor(p: string): string | null {
+  if (p.startsWith('/patching')) return 'patching'
+  if (p.startsWith('/server-policy')) return 'server_policy'
+  if (p.startsWith('/changes')) return 'changes'
+  if (p.startsWith('/mcp')) return 'mcp'
+  if (p.startsWith('/posture/hosts')) return null   // host facts: shared by three modules
+  if (p.startsWith('/posture')) return 'posture'
+  return null
+}
 
 // Map a target route to its RBAC nav area (matches the gateway's nav_permissions keys).
 function areaFor(to: any): string | null {
@@ -339,6 +356,8 @@ router.beforeEach(async (to) => {
   // Per-area RBAC: never render a page the caller's role can't open — redirect to the
   // first page they can (the gateway is still the authoritative enforcer).
   if (!to.meta.public && auth.isAuthenticated) {
+    const mod = moduleFor(to.path)
+    if (mod && !auth.moduleOn(mod)) return { path: `/module-off/${mod}` }
     const area = areaFor(to)
     if (area && !auth.can(area)) {
       const dest = firstAllowedPath(auth)

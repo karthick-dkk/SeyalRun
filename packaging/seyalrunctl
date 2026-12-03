@@ -10,6 +10,7 @@
     seyalrunctl nginx                 re-render /etc/nginx/conf.d/seyalrun.conf from the settings
     seyalrunctl unseal                enter vault recovery shares (hidden prompt, or stdin)
     seyalrunctl vault status|init|unseal|seal|rewrap [...]|forget
+    seyalrunctl modules list | on <module> --reason "..." | off <module> --reason "..."
     seyalrunctl version
 
 Settings live in /etc/seyalrun/seyalrun.env. PostgreSQL (or MySQL) and Redis are
@@ -539,6 +540,9 @@ def main(argv: list[str]) -> int:
         if settings.get("KMS_PROVIDER") == "sealed":
             print("    The vault is sealed after this restart: run `seyalrunctl unseal`.")
         return 0
+    if cmd == "modules":
+        # Admin > Modules from the server: list | on <module> --reason .. | off <module> --reason ..
+        return run_as("seyalrun", "identity-service", ["-m", "app.modulesctl", *argv[1:]], read_settings()).returncode
     if cmd == "unseal":
         return vault("unseal")
     if cmd == "vault":

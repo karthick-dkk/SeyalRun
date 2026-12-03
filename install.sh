@@ -518,10 +518,12 @@ case "\$cmd" in
              forget) "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap --forget-sealed-key ;;
              *) echo "usage: \$0 vault {status|init [--shares=N --threshold=K]|unseal|seal|rewrap [--dry-run|--verify-only|--confirm-backup]|forget}"; exit 1 ;;
            esac ;;
+  # Module switches (Admin > Modules): list | on <module> --reason "..." | off <module> --reason "..."
+  modules) shift; "\${COMPOSE[@]}" exec -T identity-service python -m app.modulesctl "\$@" ;;
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
   update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;
-  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|unseal|vault ...}"; exit 1 ;;
+  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|unseal|vault ...|modules ...}"; exit 1 ;;
 esac
 CTLSCRIPT
 chmod +x "$CTL"
