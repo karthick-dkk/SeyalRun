@@ -28,10 +28,10 @@ runtime, so the system's Python version does not matter.
 
 ```
 # Debian / Ubuntu
-sudo apt install ./seyalrun_3.1.0_amd64.deb
+sudo apt install ./seyalrun_4.0.0_amd64.deb
 
 # RHEL / Rocky / AlmaLinux
-sudo dnf install ./seyalrun-3.1.0-1.x86_64.rpm
+sudo dnf install ./seyalrun-4.0.0-1.x86_64.rpm
 
 sudo seyalrunctl setup
 ```
@@ -127,7 +127,7 @@ too: deleting the vault key would make every stored password unreadable.
 ## Building the packages
 
 ```
-packaging/build.sh 3.1.0            # needs Docker; output in dist/
+packaging/build.sh 4.0.0            # needs Docker; output in dist/
 packaging/test-install.sh           # installs them on four distributions
 ```
 

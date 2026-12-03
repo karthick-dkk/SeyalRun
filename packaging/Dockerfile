@@ -1,7 +1,7 @@
 # Builds the bare-metal SeyalRun packages (.deb and .rpm) for the build machine's
 # architecture. Build context: the repository root.
 #
-#   packaging/build.sh 3.1.0            -> dist/seyalrun_3.1.0_<arch>.deb, .rpm
+#   packaging/build.sh 4.0.0            -> dist/seyalrun_4.0.0_<arch>.deb, .rpm
 #
 # The tree is assembled at its final path (/opt/seyalrun) so that every script
 # pip writes carries the right interpreter path, on the oldest C library the
