@@ -17,7 +17,16 @@ NET=sr-pkgtest; PG=sr-pkgtest-pg; RD=sr-pkgtest-redis
 DBPW="pkgtest-db-$(openssl rand -hex 6)"; RDPW="pkgtest-redis-$(openssl rand -hex 6)"
 FAILS=0
 pass() { echo "    ok: $*"; }
-fail() { echo "    FAIL: $*"; FAILS=$((FAILS + 1)); }
+fail() {
+  echo "    FAIL: $*"; FAILS=$((FAILS + 1))
+  # On GitHub Actions, also as an annotation: those can be read without the log.
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || echo "::error title=install test (${distro:-setup})::$*"
+}
+# Every service answering on its port. Ten services starting together take a
+# minute or two, longer on a busy runner; a check made before that is a check of
+# the test's patience, not of the package. `seyalrunctl status` is 0 only when
+# all ten answer (a sealed vault still counts: it is a state, not a failure).
+wait_services() { for _ in $(seq 1 150); do $X seyalrunctl status >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
 check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
 
 cleanup() {
@@ -102,23 +111,23 @@ DOCKERFILE
   check "root left nothing for a symlink to redirect: posture data is made by its service" $X sh -c '[ "$(stat -c %U /var/lib/seyalrun/posture)" = seyalrun ] && [ ! -L /var/lib/seyalrun/posture ]'
   check "the service user cannot read the vault service's memory" $X sh -c '! runuser -u seyalrun -- cat /proc/$(systemctl show -p MainPID --value seyalrun-inventory-service)/environ'
   $X sh -c "sed -i 's/^KMS_PROVIDER=.*/KMS_PROVIDER=sealed/' /etc/seyalrun/seyalrun.env && seyalrunctl restart" >/dev/null 2>&1
-  for _ in $(seq 1 30); do $X curl -sf http://127.0.0.1:8102/health >/dev/null 2>&1 && break; sleep 1; done
+  wait_services || fail "services did not come back after switching to the sealed vault"
   $X sh -c 'seyalrunctl vault init --shares=3 --threshold=2 </dev/null' >/tmp/sr-pkgtest-shares.log 2>&1
   SH=(); while read -r l; do SH+=("$l"); done < <(grep -o 'srk1-[a-z0-9-]*' /tmp/sr-pkgtest-shares.log)
-  [[ ${#SH[@]} -eq 3 ]] && pass "sealed vault initialised (3 shares)" || fail "vault init: $(tail -3 /tmp/sr-pkgtest-shares.log)"
+  if [[ ${#SH[@]} -eq 3 ]]; then pass "sealed vault initialised (3 shares)"; else fail "vault init: $(grep -v srk1- /tmp/sr-pkgtest-shares.log | tail -2 | tr '\n' ' ')"; fi
   check "sign-in is refused while sealed" $X sh -c 'curl -sk -X POST https://localhost:8443/api/v1/auth/login -H "Content-Type: application/json" -d "{\"username\":\"Admin\",\"password\":\"seyalrun\"}" | grep -q vault_sealed'
-  printf '%s\n%s\n' "${SH[0]:-}" "${SH[2]:-}" | docker exec -i "$C" seyalrunctl unseal >/dev/null 2>&1 && pass "seyalrunctl unseal (shares on stdin)" || fail "unseal"
+  if OUT=$(printf '%s\n%s\n' "${SH[0]:-}" "${SH[2]:-}" | docker exec -i "$C" seyalrunctl unseal 2>&1); then pass "seyalrunctl unseal (shares on stdin)"; else fail "unseal: $(echo "$OUT" | tail -1 | sed 's/srk1-[a-z0-9-]*/<share>/g')"; fi
   check "sign-in works again after unseal" $X sh -c 'curl -sk -X POST https://localhost:8443/api/v1/auth/login -H "Content-Type: application/json" -d "{\"username\":\"Admin\",\"password\":\"seyalrun\"}" | grep -q access_token'
   rm -f /tmp/sr-pkgtest-shares.log
   $X sh -c "sed -i 's/^KMS_PROVIDER=.*/KMS_PROVIDER=env/' /etc/seyalrun/seyalrun.env && seyalrunctl restart" >/dev/null 2>&1
-  for _ in $(seq 1 30); do $X seyalrunctl status >/dev/null 2>&1 && break; sleep 2; done
+  wait_services || fail "services did not come back after switching back to env"
 
   # ── reinstall (the upgrade path), then removal ─────────────────────────────
   SECRET_BEFORE=$($X sh -c 'grep ^ZA_VAULT_PASSWORD= /etc/seyalrun/seyalrun.env | sha256sum')
   if [[ $fmt == deb ]]; then $X sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall /root/$(basename "$pkg")" >/tmp/sr-pkgtest-up.log 2>&1
   else $X sh -c "dnf reinstall -y -q /root/$(basename "$pkg")" >/tmp/sr-pkgtest-up.log 2>&1; fi
   [[ $? -eq 0 ]] && pass "reinstall over a configured install" || { fail "reinstall"; tail -10 /tmp/sr-pkgtest-up.log; }
-  for _ in $(seq 1 40); do $X seyalrunctl status >/dev/null 2>&1 && break; sleep 2; done
+  wait_services || true   # reported by the next check
   check "services are back after the reinstall" $X seyalrunctl status
   [[ "$($X sh -c 'grep ^ZA_VAULT_PASSWORD= /etc/seyalrun/seyalrun.env | sha256sum')" == "$SECRET_BEFORE" ]] && pass "the vault key was not regenerated" || fail "vault key changed on reinstall"
   if [[ $fmt == deb ]]; then $X sh -c "DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq seyalrun" >/dev/null 2>&1; else $X dnf remove -y -q seyalrun >/dev/null 2>&1; fi
