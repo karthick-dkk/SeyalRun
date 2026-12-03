@@ -63,4 +63,4 @@ jobs:
       - name: Every compose combination renders; Redis fails closed
         run: bash .github/scripts/check-compose.sh
       - name: shellcheck (installer + ops)
-        run: shellcheck -x -S warning install.sh ops/*.sh .github/scripts/*.sh
+        run: shellcheck -x -S warning install.sh ops/*.sh .github/scripts/*.sh packaging/*.sh packaging/scripts/*.sh packaging/seyalrun-run

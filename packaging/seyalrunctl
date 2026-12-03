@@ -1,0 +1,556 @@
+#!/opt/seyalrun/python/bin/python3
+"""seyalrunctl: set up and operate a bare-metal SeyalRun install.
+
+    seyalrunctl setup                 first-time configuration (asks for DB and Redis)
+    seyalrunctl start|stop|restart [service]
+    seyalrunctl status
+    seyalrunctl logs [service]
+    seyalrunctl migrate               apply database migrations
+    seyalrunctl upgrade               migrations, nginx config, restart (run by the package on upgrade)
+    seyalrunctl nginx                 re-render /etc/nginx/conf.d/seyalrun.conf from the settings
+    seyalrunctl unseal                enter vault recovery shares (hidden prompt, or stdin)
+    seyalrunctl vault status|init|unseal|seal|rewrap [...]|forget
+    seyalrunctl version
+
+Settings live in /etc/seyalrun/seyalrun.env. PostgreSQL (or MySQL) and Redis are
+not installed by this package: `setup` asks where they are.
+
+Standard library only: this runs before any service is configured.
+"""
+
+from __future__ import annotations
+
+import getpass
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+PREFIX = Path("/opt/seyalrun")
+ENV_FILE = Path("/etc/seyalrun/seyalrun.env")
+TLS_DIR = Path("/etc/seyalrun/tls")
+NGINX_CONF = Path("/etc/nginx/conf.d/seyalrun.conf")
+RUN = str(PREFIX / "bin/seyalrun-run")
+VAULT_USER = "seyalrun-vault"
+VAULT_TOKEN_FILE = "/run/seyalrun-vault/local.token"
+
+# Every address a service uses to reach another one. In containers these are
+# service names on a private network; here everything is on this machine.
+LOCAL_URLS = {
+    "GATEWAY_URL": "http://127.0.0.1:8000",
+    "IDENTITY_SERVICE_URL": "http://127.0.0.1:8101",
+    "INVENTORY_SERVICE_URL": "http://127.0.0.1:8102",
+    "TERMINAL_SERVICE_URL": "http://127.0.0.1:8103",
+    "RECORDING_SERVICE_URL": "http://127.0.0.1:8104",
+    "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8105",
+    "ZABBIX_INTEGRATION_SERVICE_URL": "http://127.0.0.1:8106",
+    "METRICS_SERVICE_URL": "http://127.0.0.1:8107",
+    "POSTURE_SERVICE_URL": "http://127.0.0.1:8108",
+}
+# Generated once, at setup, and never replaced afterwards: replacing any of these
+# on a working install logs everyone out or (the vault pair) orphans every secret.
+SECRETS = {
+    "JWT_SECRET": lambda: secrets.token_hex(32),
+    "SERVICE_JWT_SECRET": lambda: secrets.token_hex(32),
+    "API_TOKEN_PEPPER": lambda: secrets.token_hex(32),
+    "ZA_VAULT_PASSWORD": lambda: secrets.token_hex(32),
+    "ZA_VAULT_SALT": lambda: secrets.token_hex(16),
+    "ZABBIX_WEBHOOK_HMAC_SECRET": lambda: secrets.token_hex(32),
+}
+_PLAIN = re.compile(r"^[A-Za-z0-9_./:@%+=,-]*$")
+
+
+def info(msg: str) -> None:
+    print(f"[*] {msg}")
+
+
+def ok(msg: str) -> None:
+    print(f"[OK] {msg}")
+
+
+def die(msg: str, code: int = 1) -> "NoReturn":  # noqa: F821
+    print(f"[!!] {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+# ── settings file ────────────────────────────────────────────────────────────
+# One format has to satisfy two readers: systemd's EnvironmentFile and this tool.
+# systemd does not strip a trailing "# comment" from a value (it becomes part of
+# it), so the file holds whole-line comments only, and any value with characters
+# outside a safe set is double-quoted with \ and " escaped.
+def quote(value: str) -> str:
+    if _PLAIN.match(value):
+        return value
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def unquote(raw: str) -> str:
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        return re.sub(r"\\(.)", r"\1", raw[1:-1])
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        return raw[1:-1]
+    return raw
+
+
+def parse_env(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        key, raw = s.split("=", 1)
+        key = key.strip()
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            out[key] = unquote(raw)
+    return out
+
+
+def from_example(text: str) -> list[str]:
+    """Lines of the shipped .env.example, with inline comments moved out of values.
+
+    `KEY=value   # note` becomes `KEY=value`; whole-line comments are kept."""
+    lines = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#") or "=" not in s:
+            lines.append(line.rstrip())
+            continue
+        key, raw = s.split("=", 1)
+        raw = re.split(r"\s+#", " " + raw, maxsplit=1)[0].strip()
+        lines.append(f"{key.strip()}={raw}")
+    return lines
+
+
+def set_values(lines: list[str], values: dict[str, str]) -> list[str]:
+    """Set KEY=value in place (first occurrence), appending keys that are absent."""
+    left = dict(values)
+    out = []
+    for line in lines:
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", line)
+        if m and m.group(1) in left:
+            out.append(f"{m.group(1)}={quote(left.pop(m.group(1)))}")
+        else:
+            out.append(line)
+    if left:
+        out.append("")
+        out.append("# Added by seyalrunctl")
+        out += [f"{k}={quote(v)}" for k, v in left.items()]
+    return out
+
+
+def read_settings() -> dict[str, str]:
+    if not ENV_FILE.exists():
+        die(f"{ENV_FILE} does not exist. Run: seyalrunctl setup")
+    return parse_env(ENV_FILE.read_text())
+
+
+def write_settings(lines: list[str]) -> None:
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ENV_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    shutil.chown(tmp, "root", "seyalrun")
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, ENV_FILE)
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+def services() -> list[tuple[str, int, str]]:
+    out = []
+    for line in (PREFIX / "share/services.txt").read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            name, port, user = line.split()
+            out.append((name, int(port), user))
+    return out
+
+
+def unit(service: str) -> str:
+    return f"seyalrun-{service}.service"
+
+
+def need_root() -> None:
+    if os.geteuid() != 0:
+        die("run this as root (sudo seyalrunctl ...)")
+
+
+def run_as(user: str, service: str, args: list[str], settings: dict[str, str], *, extra_env: dict | None = None,
+           stdin=None, capture: bool = False) -> subprocess.CompletedProcess:
+    """Run a service's Python as its service user, with the install's settings."""
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": os.environ.get("LANG", "C.UTF-8"), **settings,
+           **(extra_env or {})}
+    cmd = ["runuser", "-u", user, "--", RUN, service, *args]
+    return subprocess.run(cmd, env=env, stdin=stdin, text=True, capture_output=capture, cwd="/")
+
+
+def systemctl(*args: str, check: bool = True) -> int:
+    r = subprocess.run(["systemctl", *args])
+    if check and r.returncode != 0:
+        die(f"systemctl {' '.join(args)} failed")
+    return r.returncode
+
+
+# ── setup ────────────────────────────────────────────────────────────────────
+def ask(key: str, prompt: str, default: str, *, secret: bool = False, current: str = "") -> str:
+    """The value for a setting: the environment wins, then the current value on
+    a re-run, then a prompt when there is a terminal, then the default."""
+    if os.environ.get(key):
+        return os.environ[key]
+    if current:
+        default = current
+    if not sys.stdin.isatty():
+        return default
+    shown = "(hidden)" if secret and default else default
+    text = f"    {prompt}" + (f" [{shown}]" if shown else "") + ": "
+    value = (getpass.getpass(text) if secret else input(text)).strip()
+    return value or default
+
+
+_DB_CHECK = r'''
+import asyncio, os, sys
+names = [v for k, v in sorted(os.environ.items()) if k.endswith("_DB_NAME") and v]
+engine = os.environ["DB_ENGINE"]
+async def postgres():
+    import asyncpg
+    mode = os.environ.get("DB_SSLMODE", "require")
+    conn = await asyncpg.connect(host=os.environ["DB_HOST"], port=int(os.environ["DB_PORT"]), user=os.environ["DB_USER"],
+                                 password=os.environ["DB_PASSWORD"], database="postgres", timeout=10,
+                                 ssl=False if mode == "disable" else mode)
+    have = {r[0] for r in await conn.fetch("SELECT datname FROM pg_database")}
+    for n in names:
+        if n in have:
+            print(f"database {n}: exists"); continue
+        await conn.execute('CREATE DATABASE "%s"' % n.replace('"', '""'))
+        print(f"database {n}: created")
+    await conn.close()
+async def mysql():
+    import aiomysql
+    conn = await aiomysql.connect(host=os.environ["DB_HOST"], port=int(os.environ["DB_PORT"]), user=os.environ["DB_USER"],
+                                  password=os.environ["DB_PASSWORD"], connect_timeout=10)
+    async with conn.cursor() as cur:
+        for n in names:
+            await cur.execute("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4" % n.replace("`", "``"))
+            print(f"database {n}: ready")
+    conn.close()
+try:
+    asyncio.run(postgres() if engine == "postgres" else mysql())
+except Exception as exc:
+    print(f"{type(exc).__name__}: {exc}", file=sys.stderr); sys.exit(1)
+'''
+
+_REDIS_CHECK = r'''
+import os, sys
+import redis
+try:
+    redis.Redis.from_url(os.environ["REDIS_URL"], socket_connect_timeout=5, socket_timeout=5).ping()
+except Exception as exc:
+    print(f"{type(exc).__name__}: {exc}", file=sys.stderr); sys.exit(1)
+'''
+
+_SELF_SIGNED = r'''
+import datetime, ipaddress, os, sys
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+host, cert_path, key_path = sys.argv[1:4]
+key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
+try:
+    san = x509.IPAddress(ipaddress.ip_address(host))
+except ValueError:
+    san = x509.DNSName(host)
+now = datetime.datetime.now(datetime.timezone.utc)
+cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=365))
+        .add_extension(x509.SubjectAlternativeName([san]), critical=False).sign(key, hashes.SHA256()))
+fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "wb") as f:
+    f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                              serialization.NoEncryption()))
+with open(cert_path, "wb") as f:
+    f.write(cert.public_bytes(serialization.Encoding.PEM))
+'''
+
+
+def default_host() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # no packet is sent; this only picks the outgoing address
+            return s.getsockname()[0]
+    except OSError:
+        return socket.getfqdn() or "localhost"
+
+
+def origin(host: str, https_port: str) -> str:
+    return f"https://{host}" + ("" if https_port == "443" else f":{https_port}")
+
+
+def cmd_setup() -> int:
+    need_root()
+    first = not ENV_FILE.exists()
+    if first:
+        lines = from_example((PREFIX / "share/.env.example").read_text())
+        cur: dict[str, str] = {}
+    else:
+        lines = ENV_FILE.read_text().splitlines()
+        cur = parse_env(ENV_FILE.read_text())
+        info(f"{ENV_FILE} exists: keeping its secrets, asking only for the connection settings")
+
+    print("\n  Where SeyalRun is reached, and the PostgreSQL/MySQL and Redis servers it uses.")
+    print("  (Enter keeps the value in brackets.)\n")
+    v: dict[str, str] = {}
+    v["SEYALRUN_HOST"] = ask("SEYALRUN_HOST", "Name or address users open in the browser", default_host(),
+                             current=cur.get("SEYALRUN_HOST", ""))
+    v["EDGE_HTTPS_PORT"] = ask("EDGE_HTTPS_PORT", "HTTPS port", "443", current="" if first else cur.get("EDGE_HTTPS_PORT", ""))
+    v["EDGE_HTTP_PORT"] = ask("EDGE_HTTP_PORT", "HTTP port (redirects to HTTPS)", "80",
+                              current="" if first else cur.get("EDGE_HTTP_PORT", ""))
+    v["DB_ENGINE"] = ask("DB_ENGINE", "Database engine (postgres or mysql)", "postgres", current=cur.get("DB_ENGINE", ""))
+    if v["DB_ENGINE"] not in ("postgres", "mysql"):
+        die("DB_ENGINE must be 'postgres' or 'mysql'")
+    v["DB_HOST"] = ask("DB_HOST", "Database host", "127.0.0.1", current="" if first else cur.get("DB_HOST", ""))
+    v["DB_PORT"] = ask("DB_PORT", "Database port", "5432" if v["DB_ENGINE"] == "postgres" else "3306",
+                       current="" if first else cur.get("DB_PORT", ""))
+    v["DB_USER"] = ask("DB_USER", "Database user (must be allowed to create databases, or see below)", "seyalrun",
+                       current=cur.get("DB_USER", ""))
+    v["DB_PASSWORD"] = ask("DB_PASSWORD", "Database password", "", secret=True, current=cur.get("DB_PASSWORD", ""))
+    v["DB_SSLMODE"] = ask("DB_SSLMODE", "Database TLS (require, or disable for a local server)", "require",
+                          current="" if first else cur.get("DB_SSLMODE", ""))
+    v["REDIS_URL"] = ask("REDIS_URL", "Redis URL, e.g. redis://:password@127.0.0.1:6379/0", "",
+                         secret=True, current="" if first else cur.get("REDIS_URL", ""))
+    missing = [k for k in ("DB_PASSWORD", "REDIS_URL") if not v[k]]
+    if missing:
+        die("missing: " + ", ".join(missing) + ". Set them in the environment (DB_PASSWORD=... REDIS_URL=... "
+            "seyalrunctl setup) or run this at a terminal.")
+
+    v.update(LOCAL_URLS)
+    v["FRONTEND_ORIGIN"] = origin(v["SEYALRUN_HOST"], v["EDGE_HTTPS_PORT"])
+    v["TLS_CERT_PATH"] = cur.get("TLS_CERT_PATH") or str(TLS_DIR / "cert.pem")
+    v["TLS_KEY_PATH"] = cur.get("TLS_KEY_PATH") or str(TLS_DIR / "key.pem")
+    for key, make in SECRETS.items():
+        if not cur.get(key):
+            v[key] = make()
+    write_settings(set_values(lines, v))
+    ok(f"settings written to {ENV_FILE} (root:seyalrun, 0640)")
+    settings = read_settings()
+
+    info("Checking the database server and creating missing databases...")
+    r = run_as("seyalrun", "identity-service", ["-c", _DB_CHECK], settings, capture=True)
+    if r.returncode != 0:
+        names = ", ".join(val for k, val in sorted(settings.items()) if k.endswith("_DB_NAME") and val)
+        die("database check failed: " + r.stderr.strip().splitlines()[-1] +
+            f"\n     If the user may not create databases, create these first and re-run: {names}")
+    for line in r.stdout.strip().splitlines():
+        print(f"    {line}")
+    info("Checking Redis...")
+    r = run_as("seyalrun", "api-gateway", ["-c", _REDIS_CHECK], settings, capture=True)
+    if r.returncode != 0:
+        die("Redis check failed: " + r.stderr.strip().splitlines()[-1])
+    ok("database and Redis reachable")
+
+    migrate(settings)
+    info("Seeding the first administrator...")
+    if run_as("seyalrun", "identity-service", ["-m", "app.seed"], settings).returncode != 0:
+        die("seeding failed")
+
+    cert, key = Path(settings["TLS_CERT_PATH"]), Path(settings["TLS_KEY_PATH"])
+    if not (cert.exists() and key.exists()):
+        TLS_DIR.mkdir(parents=True, exist_ok=True)
+        env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(PREFIX / "services/identity-service/deps")}
+        r = subprocess.run([str(PREFIX / "python/bin/python3"), "-c", _SELF_SIGNED, settings["SEYALRUN_HOST"],
+                            str(cert), str(key)], env=env)
+        if r.returncode != 0:
+            die("could not create a TLS certificate")
+        os.chmod(key, 0o600)
+        ok(f"self-signed certificate created for {settings['SEYALRUN_HOST']} "
+           f"(replace {cert} and {key} with your own, then: seyalrunctl nginx)")
+
+    render_nginx(settings)
+    systemctl("daemon-reload")
+    systemctl("enable", "--quiet", "seyalrun.target", *[unit(s) for s, _, _ in services()])
+    systemctl("restart", "seyalrun.target", *[unit(s) for s, _, _ in services()])
+    healthy = wait_healthy()
+    print()
+    if healthy:
+        ok("all services are up")
+    else:
+        print("[!!] some services are not answering yet: seyalrunctl status", file=sys.stderr)
+    print(f"\n  URL:       {settings['FRONTEND_ORIGIN']}")
+    if first:
+        print("  Username:  Admin")
+        print("  Password:  seyalrun   <-- default; the first sign-in forces a change")
+    print("\n  The vault key is in /etc/seyalrun/seyalrun.env. Protect that file and its backups;")
+    print("  to keep the key off this server see docs/VAULT.md (seyalrunctl vault ...).\n")
+    return 0 if healthy else 1
+
+
+def migrate(settings: dict[str, str]) -> None:
+    for name, _, _ in services():
+        if not (PREFIX / "services" / name / "alembic.ini").exists():
+            continue
+        info(f"migrating {name}...")
+        if run_as("seyalrun", name, ["-m", "alembic", "upgrade", "head"], settings).returncode != 0:
+            die(f"{name} migration failed")
+    ok("all migrations applied")
+
+
+def render_nginx(settings: dict[str, str]) -> None:
+    text = (PREFIX / "share/nginx.conf.template").read_text()
+    values = {
+        "EDGE_HTTPS_PORT": settings.get("EDGE_HTTPS_PORT", "443"),
+        "EDGE_HTTP_PORT": settings.get("EDGE_HTTP_PORT", "80"),
+        "SERVER_NAME": settings.get("SEYALRUN_HOST", "_") or "_",
+        "TLS_CERT_PATH": settings["TLS_CERT_PATH"],
+        "TLS_KEY_PATH": settings["TLS_KEY_PATH"],
+        "FRAME_ANCESTORS": settings.get("FRAME_ANCESTORS", ""),
+    }
+    for key, value in values.items():
+        if re.search(r"[;{}\n\"]", value):
+            die(f"{key} contains a character that is not allowed in the nginx configuration")
+        text = text.replace(f"@@{key}@@", value)
+    left = re.findall(r"@@[A-Z_]+@@", text)
+    if left:
+        die(f"nginx template has unfilled placeholders: {sorted(set(left))}")
+    previous = NGINX_CONF.read_text() if NGINX_CONF.exists() else None
+    NGINX_CONF.parent.mkdir(parents=True, exist_ok=True)
+    NGINX_CONF.write_text(text)
+    # SELinux (RHEL family): nginx may not open connections to local services
+    # unless this boolean is on. Static files under /usr/share and the
+    # certificate under /etc are already readable by it.
+    if shutil.which("getenforce") and subprocess.run(["getenforce"], capture_output=True, text=True).stdout.strip() != "Disabled":
+        if shutil.which("setsebool"):
+            subprocess.run(["setsebool", "-P", "httpd_can_network_connect", "1"])
+            info("SELinux: allowed nginx to connect to the local SeyalRun services (httpd_can_network_connect)")
+    test = subprocess.run(["nginx", "-t"], capture_output=True, text=True)
+    if test.returncode != 0:
+        # Never leave nginx with a configuration it refuses: put back what was there.
+        if previous is None:
+            NGINX_CONF.unlink()
+        else:
+            NGINX_CONF.write_text(previous)
+        die("nginx rejected the SeyalRun configuration; nothing was changed:\n" + test.stderr.strip())
+    systemctl("enable", "--quiet", "nginx", check=False)
+    if subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0:
+        systemctl("reload", "nginx")
+    else:
+        systemctl("restart", "nginx")
+    ok(f"nginx configured ({NGINX_CONF})")
+
+
+def health(port: int) -> dict | None:
+    import json
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as resp:
+            return json.loads(resp.read() or b"{}")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def wait_healthy(seconds: int = 300) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if all(health(port) is not None for _, port, _ in services()):
+            return True
+        time.sleep(2)
+    return False
+
+
+# ── day-to-day ───────────────────────────────────────────────────────────────
+def targets(service: str | None) -> list[str]:
+    if not service:
+        return ["seyalrun.target", *[unit(s) for s, _, _ in services()]]
+    names = {s for s, _, _ in services()}
+    if service not in names:
+        die(f"no such service: {service} (one of: {', '.join(sorted(names))})")
+    return [unit(service)]
+
+
+def cmd_status() -> int:
+    bad = 0
+    for name, port, _ in services():
+        active = subprocess.run(["systemctl", "is-active", unit(name)], capture_output=True, text=True).stdout.strip()
+        h = health(port)
+        state = "healthy" if h is not None and h.get("status", "ok") == "ok" else ("degraded" if h else "no answer")
+        bad += active != "active" or h is None
+        print(f"  {name:<28} {active:<10} {state}")
+    print()
+    rc = vault("status")
+    return 1 if bad else (0 if rc in (0, 3) else rc)
+
+
+def vault(*args: str) -> int:
+    settings = read_settings()
+    module = "app.vault_rewrap" if args and args[0] in ("rewrap", "forget") else "app.vaultctl"
+    rest = list(args)
+    if rest and rest[0] == "rewrap":
+        rest = rest[1:]
+    elif rest and rest[0] == "forget":
+        rest = ["--forget-sealed-key"]
+    r = run_as(VAULT_USER, "inventory-service", ["-m", module, *rest], settings,
+               extra_env={"VAULT_LOCAL_TOKEN_FILE": VAULT_TOKEN_FILE, "PORT": "8102"})
+    return r.returncode
+
+
+USAGE = __doc__.split("Settings live")[0].rstrip()
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[0] if argv else ""
+    if cmd == "version":
+        print((PREFIX / "share/VERSION").read_text().strip())
+        return 0
+    if cmd in ("", "help", "-h", "--help"):
+        print(USAGE)
+        return 0 if cmd else 1
+    if cmd == "setup":
+        return cmd_setup()
+    if cmd == "logs":
+        units = [u for u in targets(argv[1] if len(argv) > 1 else None) if u.endswith(".service")]
+        os.execvp("journalctl", ["journalctl", "-f", "-n", "100", *[a for u in units for a in ("-u", u)]])
+    need_root()
+    if cmd == "status":
+        return cmd_status()
+    if cmd in ("start", "stop", "restart"):
+        systemctl(cmd, *targets(argv[1] if len(argv) > 1 else None))
+        return 0
+    if cmd == "migrate":
+        migrate(read_settings())
+        return 0
+    if cmd == "nginx":
+        render_nginx(read_settings())
+        return 0
+    if cmd == "upgrade":
+        settings = read_settings()
+        migrate(settings)
+        render_nginx(settings)
+        systemctl("daemon-reload")
+        systemctl("restart", "seyalrun.target", *[unit(s) for s, _, _ in services()])
+        ok("upgraded and restarted" if wait_healthy() else "restarted; some services are still starting (seyalrunctl status)")
+        if settings.get("KMS_PROVIDER") == "sealed":
+            print("    The vault is sealed after this restart: run `seyalrunctl unseal`.")
+        return 0
+    if cmd == "unseal":
+        return vault("unseal")
+    if cmd == "vault":
+        sub = argv[1] if len(argv) > 1 else ""
+        if sub in ("status", "init", "unseal", "seal", "rewrap", "forget"):
+            return vault(*argv[1:])
+        print("usage: seyalrunctl vault {status|init [--shares=N --threshold=K]|unseal|seal|"
+              "rewrap [--dry-run|--verify-only|--confirm-backup]|forget}", file=sys.stderr)
+        return 1
+    print(USAGE, file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

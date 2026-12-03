@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+# Config and keys: root writes, the services read. Logs and data: the services
+# write, through the shared group (setgid so files keep the group).
+install -d -m 0750 -o root -g seyalrun /etc/seyalrun /etc/seyalrun/tls
+install -d -m 2770 -o seyalrun -g seyalrun /var/log/seyalrun /var/lib/seyalrun
+install -d -m 2770 -o seyalrun -g seyalrun /var/lib/seyalrun/posture
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+fi
+
+if [ -f /etc/seyalrun/seyalrun.env ]; then
+  # An upgrade of a configured install: apply migrations and restart. A failure
+  # here must not leave the package half-installed, so it is reported, not fatal.
+  echo "SeyalRun: upgrading the configured install (migrations, restart)..."
+  /usr/bin/seyalrunctl upgrade || echo "SeyalRun: upgrade step failed. Fix the cause, then run: seyalrunctl upgrade" >&2
+else
+  cat <<'MSG'
+
+  SeyalRun is installed but not configured. You need a PostgreSQL (or MySQL)
+  server and a Redis server it can reach. Then run, as root:
+
+      seyalrunctl setup
+
+MSG
+fi

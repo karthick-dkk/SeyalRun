@@ -1,0 +1,61 @@
+# nfpm package definition: one self-contained tree, wrapped as .deb and .rpm.
+# VERSION and PKGARCH come from the build (packaging/Dockerfile).
+name: seyalrun
+arch: ${PKGARCH}
+platform: linux
+version: ${VERSION}
+section: admin
+priority: optional
+maintainer: SeyalRun <seyalrun@users.noreply.github.com>
+vendor: SeyalRun
+homepage: https://github.com/karthick-dkk/SeyalRun
+license: Apache-2.0
+description: |
+  SeyalRun privileged access and operations platform (bare-metal install).
+  Installs the SeyalRun services under /opt/seyalrun as systemd units behind
+  nginx. PostgreSQL (or MySQL) and Redis are not included: point SeyalRun at
+  existing servers with `seyalrunctl setup`.
+
+contents:
+  - src: /opt/seyalrun
+    dst: /opt/seyalrun
+    type: tree
+  - src: /usr/share/seyalrun
+    dst: /usr/share/seyalrun
+    type: tree
+  - src: /build-units/
+    dst: /usr/lib/systemd/system/
+  - src: /opt/seyalrun/bin/seyalrunctl
+    dst: /usr/bin/seyalrunctl
+    type: symlink
+
+scripts:
+  preinstall: scripts/preinstall.sh
+  postinstall: scripts/postinstall.sh
+  preremove: scripts/preremove.sh
+  postremove: scripts/postremove.sh
+
+overrides:
+  deb:
+    depends:
+      - nginx
+      - openssh-client
+      - adduser
+    recommends:
+      - sshpass
+  rpm:
+    depends:
+      - nginx
+      - openssh-clients
+      - shadow-utils
+    recommends:
+      - sshpass
+
+# gzip on purpose. xz took over 30 minutes to pack the tree and saves little on
+# already-compressed wheels' contents; zstd is not readable by every supported
+# release's package tools.
+rpm:
+  group: Applications/System
+  compression: gzip
+deb:
+  compression: gzip
