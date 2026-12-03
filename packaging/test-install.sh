@@ -96,6 +96,10 @@ DOCKERFILE
   check "vault status" $X seyalrunctl vault status
   check "the other service user cannot read the vault control token" $X sh -c '! runuser -u seyalrun -- cat /run/seyalrun-vault/local.token'
   check "the vault service runs as its own user" $X sh -c '[ "$(systemctl show -p User --value seyalrun-inventory-service)" = seyalrun-vault ] && [ "$(awk "/^Uid:/{print \$2}" /proc/$(systemctl show -p MainPID --value seyalrun-inventory-service)/status)" = "$(id -u seyalrun-vault)" ]'
+  check "service accounts have no home to plant files in" $X sh -c '[ "$(getent passwd seyalrun | cut -d: -f6)" = /nonexistent ] && [ "$(getent passwd seyalrun-vault | cut -d: -f6)" = /nonexistent ]'
+  check "the services' Python ignores per-user code" $X sh -c 'runuser -u seyalrun-vault -- /opt/seyalrun/bin/seyalrun-run inventory-service -c "import site,sys; sys.exit(0 if site.ENABLE_USER_SITE is False else 1)"'
+  check "the vault account cannot write the other account's data directory" $X sh -c '! runuser -u seyalrun-vault -- touch /var/lib/seyalrun/x'
+  check "root left nothing for a symlink to redirect: posture data is made by its service" $X sh -c '[ "$(stat -c %U /var/lib/seyalrun/posture)" = seyalrun ] && [ ! -L /var/lib/seyalrun/posture ]'
   check "the service user cannot read the vault service's memory" $X sh -c '! runuser -u seyalrun -- cat /proc/$(systemctl show -p MainPID --value seyalrun-inventory-service)/environ'
   $X sh -c "sed -i 's/^KMS_PROVIDER=.*/KMS_PROVIDER=sealed/' /etc/seyalrun/seyalrun.env && seyalrunctl restart" >/dev/null 2>&1
   for _ in $(seq 1 30); do $X curl -sf http://127.0.0.1:8102/health >/dev/null 2>&1 && break; sleep 1; done

@@ -13,5 +13,9 @@ dir="/opt/seyalrun/services/$svc"
 cd "$dir"
 export PYTHONPATH="$dir/deps"
 export PYTHONDONTWRITEBYTECODE=1
+# Never load code from the invoking account's own directories (user
+# site-packages, usercustomize, .pth files): only the root-owned tree above.
+export PYTHONNOUSERSITE=1
+unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
 export PATH="$dir/deps/bin:/opt/seyalrun/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-exec /opt/seyalrun/python/bin/python3 "$@"
+exec /opt/seyalrun/python/bin/python3 -s "$@"

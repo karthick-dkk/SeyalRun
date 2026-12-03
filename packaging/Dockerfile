@@ -70,3 +70,7 @@ RUN set -eu; . /tmp/versions.env; arch=$(uname -m); eval "sum=\$NFPM_SHA256_${ar
 
 FROM scratch AS out
 COPY --from=package /out/ /
+# This stage only carries the finished packages out of the build
+# (`docker build --output`); it is never run. Declared anyway so that the image
+# scanner's "no non-root USER" rule (DS-0002) holds for every Dockerfile here.
+USER 65534:65534

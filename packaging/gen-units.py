@@ -67,7 +67,7 @@ RestrictSUIDSGID=true
 RestrictNamespaces=true
 LockPersonality=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-ReadWritePaths=/var/log/seyalrun /var/lib/seyalrun
+ReadWritePaths={rw}
 
 [Install]
 WantedBy=seyalrun.target
@@ -101,7 +101,10 @@ def unit_name(service: str) -> str:
 
 def render(name: str, port: int, user: str) -> str:
     extra = "".join(f"{line}\n" for line in EXTRA.get(name, []))
-    return UNIT.format(name=name, port=port, user=user, extra=extra, uvicorn_extra=UVICORN_EXTRA.get(name, ""))
+    # The vault account gets the log directory and nothing else to write to.
+    rw = "/var/log/seyalrun" if user != "seyalrun" else "/var/log/seyalrun /var/lib/seyalrun"
+    return UNIT.format(name=name, port=port, user=user, extra=extra, rw=rw,
+                       uvicorn_extra=UVICORN_EXTRA.get(name, ""))
 
 
 def main(argv: list[str]) -> int:

@@ -119,14 +119,16 @@ def test_units_bind_to_loopback_and_only_the_vault_service_gets_the_vault_user(u
         assert f"--host 127.0.0.1 --port {port}" in text and "0.0.0.0" not in text
         assert "EnvironmentFile=/etc/seyalrun/seyalrun.env" in text
         for line in ("NoNewPrivileges=true", "CapabilityBoundingSet=", "ProtectSystem=strict", "PrivateTmp=true",
-                     "ReadWritePaths=/var/log/seyalrun /var/lib/seyalrun", "Group=seyalrun", "UMask=0007"):
+                     "ProtectHome=true", "Group=seyalrun", "UMask=0007"):
             assert line in text, (name, line)
         if name == "inventory-service":
             assert "User=seyalrun-vault\n" in text
+            assert "ReadWritePaths=/var/log/seyalrun\n" in text  # not the other account's data directory
             assert "RuntimeDirectoryMode=0700" in text
             assert "VAULT_LOCAL_TOKEN_FILE=/run/seyalrun-vault/local.token" in text
         else:
             assert "User=seyalrun\n" in text and "seyalrun-vault" not in text
+            assert "ReadWritePaths=/var/log/seyalrun /var/lib/seyalrun\n" in text
     assert "--workers 1" in units.render("posture-service", 8108, "seyalrun")
 
 
@@ -180,3 +182,25 @@ def test_package_keeps_keys_and_data_on_removal_and_stops_services_only_on_real_
     for dep in ("nginx", "openssh-client", "openssh-clients"):
         assert f"- {dep}\n" in nfpm
     assert "postgresql" not in nfpm and "redis" not in nfpm  # external by decision
+
+
+def test_one_service_account_cannot_feed_code_to_the_other():
+    """The vault account is separate so that the other services cannot reach the
+    master key. That fails if they can make its Python load their files."""
+    pre = (PKG / "scripts/preinstall.sh").read_text()
+    assert "--home-dir /nonexistent" in pre and "--home-dir /var/lib" not in pre
+    run = (PKG / "seyalrun-run").read_text()
+    assert "export PYTHONNOUSERSITE=1" in run and "python3 -s " in run
+    assert "unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE" in run
+
+
+def test_root_scripts_touch_nothing_inside_a_service_writable_directory():
+    """install/chown/chmod by root on a path under a directory a service account
+    owns follows whatever symlink that account put there."""
+    for script in ("preinstall.sh", "postinstall.sh", "preremove.sh", "postremove.sh"):
+        for line in (PKG / "scripts" / script).read_text().splitlines():
+            code = line.split("#", 1)[0]
+            if re.search(r"\b(install|chown|chmod|mkdir|rm|cp|mv)\b", code):
+                assert not re.search(r"/var/(lib|log)/seyalrun/\S", code), (script, line)
+    post = (PKG / "scripts/postinstall.sh").read_text()
+    assert "install -d -m 0750 -o seyalrun -g seyalrun /var/lib/seyalrun\n" in post
