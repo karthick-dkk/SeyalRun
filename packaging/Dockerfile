@@ -21,8 +21,8 @@ RUN npm run build
 
 FROM almalinux:8 AS tree
 RUN dnf install -y -q gcc make tar gzip findutils && dnf clean all
-COPY packaging/versions.env /tmp/versions.env
-RUN set -eu; . /tmp/versions.env; arch=$(uname -m); \
+COPY packaging/versions.sh /tmp/versions.sh
+RUN set -eu; . /tmp/versions.sh; arch=$(uname -m); \
     eval "sum=\$PBS_SHA256_${arch}"; \
     f="cpython-${PBS_PYTHON}+${PBS_RELEASE}-${arch}-unknown-linux-gnu-install_only_stripped.tar.gz"; \
     curl -fsSL --retry 5 -o /tmp/python.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}/${f}"; \
@@ -59,7 +59,7 @@ RUN chmod 755 /opt/seyalrun/bin/* && echo "$VERSION" > /opt/seyalrun/share/VERSI
 FROM tree AS package
 ARG PKG_VERSION=0.0.0
 COPY packaging /packaging
-RUN set -eu; . /tmp/versions.env; arch=$(uname -m); eval "sum=\$NFPM_SHA256_${arch}"; \
+RUN set -eu; . /tmp/versions.sh; arch=$(uname -m); eval "sum=\$NFPM_SHA256_${arch}"; \
     case "$arch" in x86_64) n=x86_64; pkgarch=amd64 ;; aarch64) n=arm64; pkgarch=arm64 ;; esac; \
     curl -fsSL --retry 5 -o /tmp/nfpm.tgz "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${n}.tar.gz"; \
     echo "${sum}  /tmp/nfpm.tgz" | sha256sum -c -; tar -xzf /tmp/nfpm.tgz -C /usr/local/bin nfpm; \

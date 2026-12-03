@@ -12,6 +12,14 @@ on:
   push:
     tags:
       - "v*"
+    # Also on the release branches when the packaging itself changes, so that a
+    # broken build is found before a tag is cut, not by it. Nothing is released
+    # from a branch build: the release job runs for tags only.
+    branches:
+      - "release/**"
+    paths:
+      - "packaging/**"
+      - ".github/workflows/packages.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -30,7 +38,7 @@ jobs:
   build:
     name: Build & install-test (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +55,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then v="${GITHUB_REF_NAME#v}"; else v="$INPUT_VERSION"; fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then v="${GITHUB_REF_NAME#v}"; else v="${INPUT_VERSION:-0.0.0-dev}"; fi
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a version: $v"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 

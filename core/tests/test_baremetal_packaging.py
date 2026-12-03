@@ -204,3 +204,30 @@ def test_root_scripts_touch_nothing_inside_a_service_writable_directory():
                 assert not re.search(r"/var/(lib|log)/seyalrun/\S", code), (script, line)
     post = (PKG / "scripts/postinstall.sh").read_text()
     assert "install -d -m 0750 -o seyalrun -g seyalrun /var/lib/seyalrun\n" in post
+
+
+def test_everything_the_package_build_copies_is_tracked_by_git():
+    """The build once passed locally and failed in CI in under a second: a file
+    it copies matched an ignore rule (*.env) and had never been committed."""
+    import subprocess
+
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True)
+    if tracked.returncode != 0:
+        pytest.skip("not a git checkout")
+    files = set(tracked.stdout.split("\n"))
+    needed = set()
+    for line in (PKG / "Dockerfile").read_text().splitlines():
+        m = re.match(r"COPY (?!--from)(.+) \S+$", line.strip())
+        if m:
+            needed.update(src for src in m.group(1).split() if not src.startswith("--"))
+    assert len(needed) >= 8, needed
+    for src in needed:
+        src = src.rstrip("*").rstrip("/")  # "package-lock.json*" is a glob for an optional file
+        present = src in files or any(f.startswith(src + "/") for f in files)
+        assert present, f"{src} is copied by packaging/Dockerfile but is not tracked by git"
+        ignored = subprocess.run(["git", "check-ignore", "-q", src], cwd=ROOT).returncode == 0
+        assert not ignored, f"{src} matches an ignore rule"
+    for f in PKG.rglob("*"):
+        if f.is_file() and "__pycache__" not in f.parts:
+            rel = f.relative_to(ROOT).as_posix()
+            assert rel in files, f"{rel} exists locally but is not tracked (ignored?)"
