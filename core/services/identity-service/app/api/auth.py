@@ -482,6 +482,10 @@ async def jumpserver_login(payload: JumpServerLoginRequest, request: Request, se
     IP and MFA gates, so this parallel credential path carries the same protections
     (a valid external token must not bypass a user's IP allowlist or enrolled MFA)."""
     await _require_idp_enabled(session, "jumpserver")
+    from .modules import module_enabled
+
+    if not await module_enabled(session, "jumpserver"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="JumpServer sign-in is switched off.")
     identity = await _jumpserver.authenticate(session=session, jms_token=payload.jms_token)
     if identity is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,

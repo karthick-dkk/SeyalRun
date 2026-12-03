@@ -109,7 +109,17 @@ def _file_offsets(state: dict, fname: str, targets: list[str]) -> dict[str, int]
     return {t: int(raw.get(t, 0)) for t in targets}
 
 
+# Module switch (libs/modules): "Log shipping" off means nothing leaves this server.
+# Offsets are not advanced, so shipping resumes from where it stopped.
+from libs.modules.client import ModuleState as _ModuleState  # noqa: E402
+
+_modules = _ModuleState("inventory-service", lambda: get_settings().identity_service_url,
+                        lambda: get_settings().service_jwt_secret)
+
+
 async def _ship_once() -> int:
+    if not await _modules.enabled("log_shipping"):
+        return 0
     conf = await _decrypted_config()
     if conf is None:
         return 0

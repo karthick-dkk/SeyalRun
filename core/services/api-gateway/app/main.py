@@ -225,7 +225,11 @@ async def mcp_policy(request: Request):
     if current is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="MCP settings are temporarily unavailable")
-    return public_policy(current)
+    from libs import modules as _modules
+
+    # mcp-server hides the tools of modules that are off (they would be refused here anyway).
+    return {**public_policy(current),
+            "disabled_modules": sorted(_modules.disabled_keys(await platform_settings.modules_state()))}
 
 
 @app.get("/api/v1/auth/nav")
@@ -237,7 +241,11 @@ async def auth_nav(request: Request):
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
     roles = identity.get("roles") or [identity.get("role", "user")]
-    return rbac.nav_permissions(roles)
+    from libs import modules as _modules
+
+    # RBAC says which areas this role may open; the module flags say which parts
+    # of the product this site has switched off for everyone.
+    return {**rbac.nav_permissions(roles), **_modules.nav_flags(await platform_settings.modules_state())}
 
 
 @app.get("/api/v1/auth/prefs")
@@ -601,6 +609,9 @@ async def gateway(path: str, request: Request):
     _audit_mcp_call(ctx.get("identity"), mcp_tool, request, path, response.status_code, None)
     if (path == "settings/mcp" and request.method == "PUT" and 200 <= response.status_code < 300):
         platform_settings.invalidate_mcp_settings()   # take effect now, not in ≤5 s
+    if (path.startswith("integrations/modules/") and request.method == "PUT" and 200 <= response.status_code < 300):
+        platform_settings.invalidate_modules()        # the switch applies to the very next request
+        platform_settings.invalidate_mcp_settings()
     return response
 
 
@@ -611,6 +622,13 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid path")
     if path == "internal" or path.startswith("internal/"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
+
+    # A module that is switched off does not exist for anyone, signed in or not
+    # (this also stops the mailed approval links of Change management). Checked
+    # before authentication on purpose: the answer is the same for every caller.
+    off = await platform_settings.module_refusal(path)
+    if off is not None:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content=off)
 
     identity: dict | None = None
     if path not in _PUBLIC_PATHS:

@@ -210,7 +210,7 @@ _state_cache: dict = {"at": 0.0, "value": None}
 _STATE_TTL = 30.0
 
 
-async def disabled_scanners() -> set[str]:
+async def _integration_state() -> dict | None:
     import time
 
     now = time.monotonic()
@@ -226,9 +226,22 @@ async def disabled_scanners() -> set[str]:
         except httpx.HTTPError as exc:
             logger.warning("integration state fetch failed: %s", type(exc).__name__)
         cached = _state_cache["value"]
+    return cached
+
+
+async def disabled_scanners() -> set[str]:
+    cached = await _integration_state()
     if cached is None:
         return set()
     return set(((cached.get("disabled") or {}).get("scanners")) or [])
+
+
+async def module_enabled(key: str) -> bool:
+    """Whether a module (libs/modules) is switched on. Same cache and the same
+    rule as above: never read at all = on. The gateway is what refuses a module's
+    API; this is for the work nobody calls, the engines' own ticks."""
+    cached = await _integration_state()
+    return key not in set((cached or {}).get("modules_disabled") or [])
 
 
 # ── M3/M4: host operations, hooks, Zabbix, notifications ─────────────────────

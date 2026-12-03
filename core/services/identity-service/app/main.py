@@ -10,7 +10,7 @@ from libs.obsmetrics import ServiceMetrics
 from libs.securelog import configure_logging
 from libs.pluginbase import describe_plugins, discover_plugins, IdentityProvider
 
-from .api import access_requests, access_review, audit, auth, authorizations, host_tree, command_filters, integrations, internal, login_acls, mail_settings, my_access, settings as settings_api, tokens, users
+from .api import access_requests, access_review, audit, auth, authorizations, host_tree, command_filters, integrations, internal, modules as modules_api, login_acls, mail_settings, my_access, settings as settings_api, tokens, users
 from .config import get_settings
 from .deps import require_service_token
 from .database import engine
@@ -62,6 +62,8 @@ app.include_router(settings_api.router, prefix="/api/v1")
 app.include_router(mail_settings.router, prefix="/api/v1")
 app.include_router(internal.router, prefix="/api/v1")
 app.include_router(access_review.router, prefix="/api/v1")
+app.include_router(modules_api.router, prefix="/api/v1")
+app.include_router(modules_api.internal_router, prefix="/api/v1")
 app.include_router(integrations.router, prefix="/api/v1")
 app.include_router(integrations.internal_router, prefix="/api/v1")
 

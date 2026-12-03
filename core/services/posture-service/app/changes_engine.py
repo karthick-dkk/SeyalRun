@@ -64,6 +64,11 @@ async def follow_rollout(session, cr: ChangeRequest) -> None:
 
 
 async def tick() -> None:
+    # Module switched off (libs/modules): no reminders, no expiry, nothing starts on schedule.
+    from . import clients as _module_clients
+
+    if not await _module_clients.module_enabled("changes"):
+        return
     await refresh_zone()
     at = core.now()
     async with SessionLocal() as session:
