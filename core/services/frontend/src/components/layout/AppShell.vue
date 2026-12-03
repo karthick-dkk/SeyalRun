@@ -223,6 +223,7 @@ const crumb = computed<[string, string]>(() => {
   const p = route.path
   if (p === '/') return ['Overview', 'Dashboard']
   if (p.startsWith('/approvals')) return ['Overview', 'Approvals']
+  if (p.startsWith('/module-off')) return ['Settings', 'Module switched off']
   if (p.startsWith('/hosts')) return ['Access', 'Hosts']
   if (p.startsWith('/assets')) return ['Access', 'Assets']
   if (p.startsWith('/sessions')) return ['Access', 'Sessions']

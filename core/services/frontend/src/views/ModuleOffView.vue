@@ -1,4 +1,5 @@
 <template>
+  <AppShell>
   <div class="moff">
     <div class="card moff-card">
       <h1 class="moff-title">{{ label }} is switched off</h1>
@@ -8,12 +9,14 @@
       <p v-else class="moff-text moff-small">Ask an administrator if you need it.</p>
     </div>
   </div>
+  </AppShell>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import AppShell from '@/components/layout/AppShell.vue'
 
 const LABELS: Record<string, string> = {
   patching: 'Patching', posture: 'Security posture', changes: 'Change management',

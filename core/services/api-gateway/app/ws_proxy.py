@@ -19,7 +19,7 @@ from libs.servicetoken import mint
 
 from . import rbac
 from .config import get_settings
-from .security import AuthError, resolve_identity_from_token
+from .security import AuthError, AuthUnavailable, resolve_identity_from_token
 
 # WS path segment → equivalent REST segment for the RBAC matrix check.
 _WS_RBAC_SEGMENT = {"ssh": "ssh", "jobs": "job-runs", "notifications": "notifications"}
@@ -52,6 +52,10 @@ async def ws_gateway(websocket: WebSocket, path: str):
         identity = await resolve_identity_from_token(token)
     except AuthError:
         await websocket.close(code=4401)
+        return
+    except AuthUnavailable:
+        # Could not check the token right now: "try again later", not "signed out".
+        await websocket.close(code=1013)
         return
 
     # Zero-trust: enforce the same RBAC matrix on the WS upgrade.

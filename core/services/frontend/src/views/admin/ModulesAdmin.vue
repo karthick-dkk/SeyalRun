@@ -1,7 +1,6 @@
 <template>
   <div class="mods">
-    <h1 class="mods-title">Modules</h1>
-    <div v-if="loadError" class="fp-error" role="alert">{{ loadError }}</div>
+    <div v-if="loadError" class="mod-error" role="alert">{{ loadError }}</div>
 
     <section class="mods-list" aria-label="Modules">
       <article v-for="m in modules" :key="m.key" class="card mod-card">
@@ -68,7 +67,7 @@
             <input id="mod-pw" v-model="password" class="input" type="password" autocomplete="current-password" />
             <span class="text-muted-sm">Leave empty if you sign in with single sign-on and have no SeyalRun password.</span>
           </div>
-          <div v-if="error" class="fp-error" role="alert">{{ error }}</div>
+          <div v-if="error" class="mod-error" role="alert">{{ error }}</div>
           <div class="mod-actions">
             <button class="btn" type="button" @click="close">{{ target.enabled ? 'Keep it on' : 'Cancel' }}</button>
             <button :class="['btn', target.enabled ? 'btn-danger' : 'btn-primary']" type="submit" :disabled="saving || reason.trim().length < 3">
@@ -207,7 +206,8 @@ onMounted(load)
 
 <style scoped>
 .mods { display: flex; flex-direction: column; gap: 24px; max-width: 1100px; }
-.mods-title { margin: 0; font-size: 24px; font-weight: 700; }
+/* .fp-error is scoped to other pages, so it does not reach this one. */
+.mod-error { color: var(--danger); font-size: 13.5px; font-weight: 600; margin-top: 8px; }
 .mods-sub { margin: 0; font-size: 19px; font-weight: 700; }
 .mods-list { display: flex; flex-direction: column; gap: 12px; }
 .mod-card { padding: 18px 20px; display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
