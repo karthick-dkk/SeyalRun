@@ -1,0 +1,62 @@
+import jwt, time, json, httpx, uuid
+SECRET="interop-secret-interop-secret-1234"
+tok=jwt.encode({"iss":"api-gateway","aud":"recording-service","iat":int(time.time()),"exp":int(time.time())+60},SECRET,algorithm="HS256")
+H={"X-Service-Token":tok}
+PY,RS="http://127.0.0.1:8104","http://127.0.0.1:8204"
+frames=[{"t":0.1,"d":"héllo 😀 \"q\"\n","k":"o"},{"t":1e-5,"d":"x","k":"o","n":{"b":2,"a":[1.0,100.0,1e16,-0.0,None,True]}},{"t":2,"d":"","k":"i"}]
+fails=0
+def check(name, ok, extra=""):
+    global fails; fails+= (not ok); print(("PASS " if ok else "FAIL ")+name, extra if not ok else "")
+def call(m,u,path,**kw): return httpx.request(m,u+path,headers=H,timeout=10,**kw)
+# 1. same payload through both writers -> same digest/size
+sids={}
+for name,u in (("py",PY),("rs",RS)):
+    sid=str(uuid.uuid4()); sids[name]=sid
+    r=call("POST",u,"/api/v1/internal/recordings",json={"session_id":sid,"frames":frames,"duration_seconds":12.34})
+    check(f"{name} write 201", r.status_code==201 and r.json()["created"] is True, r.text)
+import subprocess
+def row(sid):
+    o=subprocess.check_output(["/opt/homebrew/opt/postgresql@18/bin/psql","-h","127.0.0.1","-p","55432","-U","seyalrun","seyalrun_terminal","-Atc",f"select frames_sha256,size_bytes,duration_seconds,format from za_recordings where session_id='{sid}'"]).decode().strip()
+    return o.split("|")
+a,b=row(sids["py"]),row(sids["rs"])
+check("digest+size+duration identical across writers", a==b, f"{a} vs {b}")
+# 2. cross verify: each service verifies the other's row
+for sid in sids.values():
+    for name,u in (("py",PY),("rs",RS)):
+        r=call("GET",u,f"/api/v1/internal/recordings/{sid}/verify"); j=r.json()
+        check(f"{name} verifies {sid[:6]}", r.status_code==200 and j["ok"] is True, r.text)
+# 3. upsert returns created False
+for name,u in (("py",PY),("rs",RS)):
+    r=call("POST",u,"/api/v1/internal/recordings",json={"session_id":sids[name],"frames":frames,"duration_seconds":1})
+    check(f"{name} upsert created=false", r.status_code==201 and r.json()["created"] is False, r.text)
+# 4. tamper detection
+subprocess.check_call(["/opt/homebrew/opt/postgresql@18/bin/psql","-h","127.0.0.1","-p","55432","-U","seyalrun","seyalrun_terminal","-qc",f"update za_recordings set frames='[]'::json where session_id='{sids['py']}'"])
+for name,u in (("py",PY),("rs",RS)):
+    j=call("GET",u,f"/api/v1/internal/recordings/{sids['py']}/verify").json()
+    check(f"{name} detects tamper", j["ok"] is False and j["expected"]!=j["actual"], str(j))
+# 5. error shapes
+for name,u in (("py",PY),("rs",RS)):
+    r=httpx.get(u+"/api/v1/internal/recordings/nope/verify")
+    check(f"{name} no token 401", r.status_code==401 and r.json()=={"detail":"invalid service token"}, r.text)
+    r=call("GET",u,"/api/v1/internal/recordings/nope/verify")
+    check(f"{name} unknown 404", r.status_code==404 and r.json()=={"detail":"recording not found"}, r.text)
+    r=call("GET",u,"/api/v1/recordings")
+    check(f"{name} list needs user 401", r.status_code==401 and r.json()=={"detail":"missing user id"}, r.text)
+    r=httpx.get(u+"/api/v1/recordings",headers={"X-Service-Token":jwt.encode({"iss":"x","aud":"other","exp":int(time.time())+60},SECRET,algorithm="HS256")})
+    check(f"{name} wrong audience 401", r.status_code==401, r.text)
+# 6. list/get/frames as admin (session-info upstream down -> None in both)
+outs={}
+for name,u in (("py",PY),("rs",RS)):
+    hh={**H,"X-User-Id":"u1","X-User-Role":"admin"}
+    lst=httpx.get(u+"/api/v1/recordings",headers=hh,params={"session_id":sids["rs"]}).json()
+    rid=lst[0]["id"]
+    g=httpx.get(u+f"/api/v1/recordings/{rid}",headers=hh).json()
+    f=httpx.get(u+f"/api/v1/recordings/{rid}/frames",headers=hh).json()
+    outs[name]=(sorted(lst[0].keys()),sorted(g.keys()),f)
+    check(f"{name} frames roundtrip", f["frames"]==frames and f["duration_seconds"]==1.0, str(f)[:200])
+check("list/get key sets identical", outs["py"][:2]==outs["rs"][:2], str(outs))
+# 7. purge + metrics + health shape
+for name,u in (("py",PY),("rs",RS)):
+    r=call("POST",u,"/api/v1/internal/housekeeping/purge"); check(f"{name} purge shape", set(r.json())=={"purged"}, r.text)
+    m=httpx.get(u+"/metrics").json(); check(f"{name} metrics keys", set(m)=={"requests_total","errors_total","uptime_seconds"}, str(m))
+print("FAILS:",fails)

@@ -1,0 +1,359 @@
+//! Rust port of core/services/recording-service (spike).
+//!
+//! Same routes, headers, status codes and JSON shapes as the FastAPI service,
+//! same database (Alembic still owns the schema). Not yet ported: S3 tiering
+//! (see `tier_unavailable`) and the JSONL file log (logs go to stdout as JSON).
+
+mod canon;
+
+use axum::{
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use sqlx::{postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}, PgPool, Row};
+use std::{
+    sync::{atomic::{AtomicU64, Ordering}, Arc},
+    time::Instant,
+};
+use subtle::ConstantTimeEq;
+
+const SERVICE: &str = "recording-service";
+
+struct Cfg {
+    service_jwt_secret: String,
+    identity_url: String,
+    terminal_url: String,
+    retention_days: i64,
+}
+
+struct AppState {
+    db: PgPool,
+    cfg: Cfg,
+    http: reqwest::Client,
+    started: Instant,
+    requests: AtomicU64,
+    errors: AtomicU64,
+}
+type S = Arc<AppState>;
+
+fn env(k: &str, d: &str) -> String {
+    std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string())
+}
+fn require(k: &str) -> String {
+    let v = std::env::var(k).unwrap_or_default();
+    if v.trim().is_empty() {
+        eprintln!("Refusing to start: required secret(s) unset or empty: {k}.");
+        std::process::exit(1);
+    }
+    v
+}
+
+// FastAPI-shaped error: {"detail": "..."}
+struct ApiError(StatusCode, &'static str);
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "detail": self.1 }))).into_response()
+    }
+}
+fn internal<E: std::fmt::Display>(e: E) -> ApiError {
+    tracing::error!("{e}");
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+async fn count_requests(State(s): State<S>, req: Request, next: Next) -> Response {
+    s.requests.fetch_add(1, Ordering::Relaxed);
+    let resp = next.run(req).await;
+    if resp.status().is_server_error() {
+        s.errors.fetch_add(1, Ordering::Relaxed);
+    }
+    resp
+}
+
+async fn require_service_token(State(s): State<S>, req: Request, next: Next) -> Result<Response, ApiError> {
+    let tok = req.headers().get("x-service-token").and_then(|v| v.to_str().ok()).unwrap_or("");
+    sr_servicetoken::verify(tok, SERVICE, &s.cfg.service_jwt_secret)
+        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "invalid service token"))?;
+    Ok(next.run(req).await)
+}
+
+fn user_id(h: &HeaderMap) -> Result<String, ApiError> {
+    match h.get("x-user-id").and_then(|v| v.to_str().ok()) {
+        Some(v) if !v.is_empty() => Ok(v.to_string()),
+        _ => Err(ApiError(StatusCode::UNAUTHORIZED, "missing user id")),
+    }
+}
+fn is_admin(h: &HeaderMap) -> bool {
+    matches!(h.get("x-user-role").and_then(|v| v.to_str().ok()).unwrap_or("user"), "admin" | "superadmin")
+}
+
+fn digest_of(frames: &Value) -> (String, String) {
+    let c = canon::canonical(frames);
+    let d = hex::encode(Sha256::digest(c.as_bytes()));
+    (c, d)
+}
+
+// ---- upstream calls (identity / terminal) -------------------------------
+
+fn token_for(s: &AppState, aud: &str) -> String {
+    sr_servicetoken::mint(SERVICE, aud, &s.cfg.service_jwt_secret, 60, None).unwrap_or_default()
+}
+
+/// None = admin (all allowed); Some(ids) otherwise. Errors fail closed to Some([]).
+async fn authorized_host_ids(s: &AppState, uid: &str) -> Option<Vec<String>> {
+    let r = s.http
+        .get(format!("{}/api/v1/internal/authz/host-ids", s.cfg.identity_url))
+        .header("X-Service-Token", token_for(s, "identity-service"))
+        .query(&[("user_id", uid)])
+        .send().await;
+    if let Ok(resp) = r {
+        if resp.status() == 200 {
+            if let Ok(d) = resp.json::<Value>().await {
+                if d["is_admin"].as_bool().unwrap_or(false) {
+                    return None;
+                }
+                return Some(d["host_ids"].as_array().map(|a| {
+                    a.iter().filter_map(|x| x.as_str().map(String::from)).collect()
+                }).unwrap_or_default());
+            }
+        }
+    }
+    Some(vec![])
+}
+
+async fn session_info(s: &AppState, sid: &str) -> Option<Value> {
+    let resp = s.http
+        .get(format!("{}/api/v1/internal/sessions/{sid}", s.cfg.terminal_url))
+        .header("X-Service-Token", token_for(s, "terminal-service"))
+        .send().await.ok()?;
+    if resp.status() == 200 { resp.json().await.ok() } else { None }
+}
+
+// ---- public API ---------------------------------------------------------
+
+#[derive(Serialize)]
+struct RecordingOut {
+    id: String,
+    session_id: String,
+    format: String,
+    duration_seconds: f64,
+    size_bytes: i32,
+    created_at: DateTime<Utc>,
+    session_info: Option<Value>,
+}
+
+const COLS: &str = "id, session_id, format, duration_seconds::float8 AS duration_seconds, size_bytes, created_at";
+
+fn row_out(r: &sqlx::postgres::PgRow, info: Option<Value>) -> RecordingOut {
+    RecordingOut {
+        id: r.get("id"), session_id: r.get("session_id"), format: r.get("format"),
+        duration_seconds: r.get("duration_seconds"), size_bytes: r.get("size_bytes"),
+        created_at: r.get("created_at"), session_info: info,
+    }
+}
+
+#[derive(Deserialize)]
+struct ListQ { host_id: Option<String>, user_id_filter: Option<String>, session_id: Option<String> }
+
+async fn list_recordings(State(s): State<S>, h: HeaderMap, Query(q): Query<ListQ>) -> Result<Json<Vec<RecordingOut>>, ApiError> {
+    let uid = user_id(&h)?;
+    let admin = is_admin(&h);
+    let auth = if admin { None } else { authorized_host_ids(&s, &uid).await };
+
+    let rows = match &q.session_id {
+        Some(sid) => sqlx::query(&format!("SELECT {COLS} FROM za_recordings WHERE session_id = $1 ORDER BY created_at DESC")).bind(sid).fetch_all(&s.db).await,
+        None => sqlx::query(&format!("SELECT {COLS} FROM za_recordings ORDER BY created_at DESC")).fetch_all(&s.db).await,
+    }.map_err(internal)?;
+
+    let mut out = Vec::new();
+    for r in &rows {
+        let sid: String = r.get("session_id");
+        let info = session_info(&s, &sid).await;
+        if let Some(i) = &info {
+            let host = i["host_id"].as_str();
+            let owner = i["user_id"].as_str();
+            if !admin {
+                if let Some(a) = &auth {
+                    if !host.map_or(false, |x| a.iter().any(|y| y == x)) { continue; }
+                }
+            }
+            if let Some(hf) = &q.host_id { if host != Some(hf.as_str()) { continue; } }
+            if let Some(uf) = &q.user_id_filter { if !admin && owner != Some(uf.as_str()) { continue; } }
+            if !admin && owner != Some(uid.as_str()) && auth.is_none() { continue; }
+        }
+        out.push(row_out(r, info));
+    }
+    Ok(Json(out))
+}
+
+async fn authorize_view(s: &AppState, h: &HeaderMap, info: &Option<Value>) -> Result<(), ApiError> {
+    let uid = user_id(h)?;
+    if let Some(i) = info {
+        if !is_admin(h) && i["user_id"].as_str() != Some(uid.as_str()) {
+            if let Some(a) = authorized_host_ids(s, &uid).await {
+                if !i["host_id"].as_str().map_or(false, |x| a.iter().any(|y| y == x)) {
+                    return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn get_recording(State(s): State<S>, h: HeaderMap, Path(id): Path<String>) -> Result<Json<RecordingOut>, ApiError> {
+    user_id(&h)?;
+    let row = sqlx::query(&format!("SELECT {COLS} FROM za_recordings WHERE id = $1")).bind(&id)
+        .fetch_optional(&s.db).await.map_err(internal)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "recording not found"))?;
+    let info = session_info(&s, row.get("session_id")).await;
+    authorize_view(&s, &h, &info).await?;
+    Ok(Json(row_out(&row, info)))
+}
+
+async fn get_frames(State(s): State<S>, h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    user_id(&h)?;
+    let row = sqlx::query("SELECT session_id, storage_location, storage_key, frames::text AS frames, duration_seconds::float8 AS d FROM za_recordings WHERE id = $1")
+        .bind(&id).fetch_optional(&s.db).await.map_err(internal)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "recording not found"))?;
+    let info = session_info(&s, row.get("session_id")).await;
+    authorize_view(&s, &h, &info).await?;
+    let loc: String = row.get("storage_location");
+    let key: String = row.get("storage_key");
+    if loc == "s3" && !key.is_empty() {
+        return Err(tier_unavailable()); // S3 read not ported yet
+    }
+    let frames: Value = serde_json::from_str(&row.get::<String, _>("frames")).unwrap_or(json!([]));
+    Ok(Json(json!({ "frames": frames, "duration_seconds": row.get::<f64, _>("d") })))
+}
+
+fn tier_unavailable() -> ApiError {
+    ApiError(StatusCode::BAD_GATEWAY, "tiered recording unavailable")
+}
+
+// ---- internal API -------------------------------------------------------
+
+async fn verify_recording(State(s): State<S>, Path(sid): Path<String>) -> Result<Json<Value>, ApiError> {
+    let row = sqlx::query("SELECT frames::text AS frames, frames_sha256 FROM za_recordings WHERE session_id = $1")
+        .bind(&sid).fetch_optional(&s.db).await.map_err(internal)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "recording not found"))?;
+    let expected: Option<String> = row.get("frames_sha256");
+    let Some(expected) = expected.filter(|e| !e.is_empty()) else {
+        return Ok(Json(json!({ "ok": false, "reason": "no digest recorded", "session_id": sid })));
+    };
+    let frames: Value = serde_json::from_str(&row.get::<String, _>("frames")).unwrap_or(json!([]));
+    let (_, actual) = digest_of(&frames);
+    let ok: bool = actual.as_bytes().ct_eq(expected.as_bytes()).into();
+    if !ok { tracing::error!(session_id = %sid, "recording integrity check FAILED"); }
+    Ok(Json(json!({ "ok": ok, "session_id": sid, "expected": expected, "actual": actual })))
+}
+
+#[derive(Deserialize)]
+struct RecordingWrite { session_id: String, frames: Vec<Map<String, Value>>, duration_seconds: f64 }
+
+async fn write_recording(State(s): State<S>, Json(p): Json<RecordingWrite>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let frames = Value::Array(p.frames.into_iter().map(Value::Object).collect());
+    let (canonical, digest) = digest_of(&frames);
+    let size = canonical.len() as i32; // canonical form is pure ASCII: bytes == chars
+    // Atomic upsert; xmax = 0 means the row was inserted, not updated.
+    let row = sqlx::query(
+        "INSERT INTO za_recordings (id, session_id, format, frames, duration_seconds, size_bytes, frames_sha256, created_at)
+         VALUES ($1, $2, 'frames_v1', $3::text::json, $4::float8::numeric, $5, $6, now())
+         ON CONFLICT (session_id) DO UPDATE SET frames = EXCLUDED.frames, duration_seconds = EXCLUDED.duration_seconds,
+           size_bytes = EXCLUDED.size_bytes, format = 'frames_v1', frames_sha256 = EXCLUDED.frames_sha256
+         RETURNING id, (xmax = 0) AS created")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(&p.session_id).bind(frames.to_string())
+        .bind(p.duration_seconds).bind(size).bind(&digest)
+        .fetch_one(&s.db).await.map_err(internal)?;
+    let created: bool = row.get("created");
+    Ok((StatusCode::CREATED, Json(json!({ "id": row.get::<String, _>("id"), "created": created }))))
+}
+
+async fn purge(s: &AppState) -> Result<u64, sqlx::Error> {
+    let cutoff = Utc::now() - Duration::days(s.cfg.retention_days);
+    Ok(sqlx::query("UPDATE za_recordings SET frames = '[]'::json, format = 'purged', size_bytes = 0 WHERE created_at < $1 AND format <> 'purged'")
+        .bind(cutoff).execute(&s.db).await?.rows_affected())
+}
+
+async fn housekeeping_purge(State(s): State<S>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "purged": purge(&s).await.map_err(internal)? })))
+}
+
+async fn housekeeping_tier() -> Json<Value> {
+    // S3 tiering is not ported in the spike; behaves like "not routed to s3".
+    Json(json!({ "tiered": 0, "skipped": "recordings not routed to s3" }))
+}
+
+// ---- ops ----------------------------------------------------------------
+
+async fn health(State(s): State<S>) -> Json<Value> {
+    let ok = sqlx::query("SELECT 1").execute(&s.db).await.is_ok();
+    Json(json!({ "status": if ok { "ok" } else { "degraded" }, "db": ok }))
+}
+
+async fn metrics(State(s): State<S>) -> Json<Value> {
+    Json(json!({
+        "requests_total": s.requests.load(Ordering::Relaxed),
+        "errors_total": s.errors.load(Ordering::Relaxed),
+        "uptime_seconds": (s.started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+    }))
+}
+
+fn app(state: S) -> Router {
+    let protected = Router::new()
+        .route("/api/v1/recordings", get(list_recordings))
+        .route("/api/v1/recordings/:id", get(get_recording))
+        .route("/api/v1/recordings/:id/frames", get(get_frames))
+        .route("/api/v1/internal/recordings/:session_id/verify", get(verify_recording))
+        .route("/api/v1/internal/recordings", post(write_recording))
+        .route("/api/v1/internal/housekeeping/purge", post(housekeeping_purge))
+        .route("/api/v1/internal/housekeeping/tier", post(housekeeping_tier))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_service_token));
+    Router::new()
+        .route("/health", get(health))
+        .route("/metrics", get(metrics))
+        .merge(protected)
+        .layer(middleware::from_fn_with_state(state.clone(), count_requests))
+        .with_state(state)
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt().json().with_env_filter(env("LOG_LEVEL", "info").to_lowercase()).init();
+    let ssl = match env("DB_SSLMODE", "require").as_str() {
+        "disable" => PgSslMode::Disable, "prefer" => PgSslMode::Prefer,
+        "verify-ca" => PgSslMode::VerifyCa, "verify-full" => PgSslMode::VerifyFull,
+        _ => PgSslMode::Require,
+    };
+    let opts = PgConnectOptions::new()
+        .host(&env("DB_HOST", "localhost")).port(env("DB_PORT", "5432").parse().unwrap_or(5432))
+        .username(&env("DB_USER", "seyalrun")).password(&require("DB_PASSWORD"))
+        .database(&env("TERMINAL_DB_NAME", "seyalrun_terminal")).ssl_mode(ssl);
+    let db = PgPoolOptions::new().max_connections(10).connect_lazy_with(opts);
+    let state = Arc::new(AppState {
+        db,
+        cfg: Cfg {
+            service_jwt_secret: require("SERVICE_JWT_SECRET"),
+            identity_url: env("IDENTITY_SERVICE_URL", "http://identity-service:8101"),
+            terminal_url: env("TERMINAL_SERVICE_URL", "http://terminal-service:8103"),
+            retention_days: env("RECORDING_RETENTION_DAYS", "90").parse().unwrap_or(90),
+        },
+        http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().unwrap(),
+        started: Instant::now(), requests: AtomicU64::new(0), errors: AtomicU64::new(0),
+    });
+    let bg = state.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = purge(&bg).await { tracing::error!("retention purge error: {e}"); }
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(env("BIND", "0.0.0.0:8104")).await.expect("bind");
+    axum::serve(listener, app(state)).await.expect("serve");
+}

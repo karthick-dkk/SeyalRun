@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/sr-servicetoken", "crates/recording-service"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "Apache-2.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
