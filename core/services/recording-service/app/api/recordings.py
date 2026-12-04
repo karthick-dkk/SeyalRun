@@ -98,6 +98,8 @@ async def list_recordings(
     out = []
     for r in rows:
         sess_info = await _get_session_info(r.session_id, settings)
+        if sess_info is None and not is_admin:
+            continue  # fail closed: ownership unprovable without session info
         if sess_info:
             if not is_admin and authorized_host_ids is not None:
                 if sess_info.get("host_id") not in authorized_host_ids:
@@ -130,6 +132,8 @@ async def get_recording(
 
     sess_info = await _get_session_info(row.session_id, settings)
     is_admin = role in ("admin", "superadmin")
+    if not is_admin and sess_info is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     if not is_admin and sess_info:
         if sess_info.get("user_id") != user_id:
             authorized_host_ids = await _get_authorized_host_ids(user_id, settings)
@@ -156,6 +160,8 @@ async def get_recording_frames(
 
     sess_info = await _get_session_info(row.session_id, settings)
     is_admin = role in ("admin", "superadmin")
+    if not is_admin and sess_info is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     if not is_admin and sess_info and sess_info.get("user_id") != user_id:
         authorized_host_ids = await _get_authorized_host_ids(user_id, settings)
         if authorized_host_ids is not None and sess_info.get("host_id") not in authorized_host_ids:
