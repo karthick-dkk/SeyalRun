@@ -22,7 +22,15 @@ fn write_value(v: &Value, out: &mut String) {
             } else if let Some(u) = n.as_u64() {
                 let _ = write!(out, "{u}");
             } else {
-                out.push_str(&py_float(n.as_f64().unwrap_or(0.0)));
+                // arbitrary_precision keeps the literal text. A literal with no
+                // '.', 'e' or 'E' is an integer beyond i64/u64: Python prints it
+                // exactly, so print the digits, not a lossy float.
+                let lit = n.to_string();
+                if lit.bytes().all(|b| b == b'-' || b.is_ascii_digit()) {
+                    out.push_str(if lit == "-0" { "0" } else { &lit });
+                } else {
+                    out.push_str(&py_float(n.as_f64().unwrap_or(0.0)));
+                }
             }
         }
         Value::String(s) => write_str(s, out),
@@ -122,6 +130,15 @@ mod tests {
         assert_eq!(
             canonical(&v),
             "{\"a\":[true,null,\"\\u00e9\\u20ac\\ud83d\\ude00\\n\\\"x\\\"\"],\"b\":1,\"c\":{\"y\":2,\"z\":1.5}}"
+        );
+    }
+    #[test]
+    fn del_and_big_ints_match_python() {
+        // Python: json.dumps("\x7f") == '"\\u007f"'; ints are exact at any size.
+        let v: Value = serde_json::from_str(r#"{"d":"\u007f","n":1180591620717411303424,"m":-9223372036854775809,"k":18446744073709551616,"f":1e2}"#).unwrap();
+        assert_eq!(
+            canonical(&v),
+            "{\"d\":\"\\u007f\",\"f\":100.0,\"k\":18446744073709551616,\"m\":-9223372036854775809,\"n\":1180591620717411303424}"
         );
     }
     #[test]

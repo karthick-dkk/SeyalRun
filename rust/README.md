@@ -22,6 +22,6 @@ Python p50 10.7 ms / p99 46.6 ms / 23 MB RSS; Rust p50 1.9 ms / p99 3.7 ms / 13 
 - S3 tier/read is not ported: tiered recordings return 502, `housekeeping/tier` reports "not routed".
 - The retention loop does not yet drive tiering.
 - Logs go to stdout as JSON, not `/var/log/seyalrun/*.jsonl`.
-- Canonical JSON matches Python for floats, ASCII escapes and key order; integers beyond u64 are not handled.
+- Canonical JSON matches Python for floats, ASCII escapes and key order.
 - Deliberate divergence from Python: non-admin reads fail closed (403, or row hidden in lists) when terminal-service session info is unavailable. Python fails open; fix it there too.
 - `list_recordings` still calls terminal-service once per row (same as Python).
