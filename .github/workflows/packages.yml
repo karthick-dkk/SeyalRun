@@ -1,0 +1,101 @@
+name: packages
+
+# Bare-metal packages (.deb and .rpm) for each release tag, for amd64 and arm64.
+# Each architecture is built on a runner of that architecture (nothing is
+# cross-compiled), installed on real distributions with systemd as PID 1, and
+# only then attached to the GitHub release for the tag.
+#
+# Separate from docker-publish.yml on purpose: a packaging failure must not
+# block the container images, and the images must not wait for this.
+
+on:
+  push:
+    tags:
+      - "v*"
+    # Also on the release branches when the packaging itself changes, so that a
+    # broken build is found before a tag is cut, not by it. Nothing is released
+    # from a branch build: the release job runs for tags only.
+    branches:
+      - "release/**"
+    paths:
+      - "packaging/**"
+      - ".github/workflows/packages.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp on a trial build (nothing is released)"
+        required: true
+        default: "0.0.0-dev"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & install-test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then v="${GITHUB_REF_NAME#v}"; else v="${INPUT_VERSION:-0.0.0-dev}"; fi
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a version: $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Build packages
+        run: packaging/build.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Install on Ubuntu 24.04, Debian 12, Rocky 9 and AlmaLinux 8
+        run: packaging/test-install.sh ubuntu24 debian12 rocky9 alma8
+
+      - name: Checksums
+        run: cd dist && sha256sum seyalrun* > "SHA256SUMS-${{ matrix.arch }}" && cat "SHA256SUMS-${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: seyalrun-packages-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Attach to the GitHub release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          pre=""; [[ "$TAG" == *-* ]] && pre="--prerelease"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" $pre \
+                 --notes "Bare-metal packages for $TAG. Install guide: docs/BAREMETAL.md"
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

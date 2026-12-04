@@ -37,6 +37,16 @@ export interface SessionUser {
 // keep this in sync with libs/rbaccore.BUILTIN_ROLE_PERMS + api-gateway
 // rbac.py::_NAV_SEGMENTS, not the other way around.
 const ALL = '*'
+// Areas that belong to a module (libs/modules on the server). The gateway sends
+// `module.<key>` flags with the nav answer; an area whose module is off is hidden
+// whatever the role allows.
+const AREA_MODULE: Record<string, string> = {
+  mcp: 'mcp',
+  changes: 'changes',
+  'changes.raise': 'changes',
+  'admin.zabbix-integration': 'zabbix',
+}
+
 const AREA_ROLES: Record<string, string[]> = {
   dashboard:                ['superadmin', 'admin', 'support'],
   hosts:                    ['superadmin', 'admin', 'support', 'user'],
@@ -50,6 +60,7 @@ const AREA_ROLES: Record<string, string[]> = {
   // New console pages. No gateway nav key exists for these, so this static rule is the
   // gate (the services behind them enforce RBAC regardless).
   mcp:                      ['superadmin', 'admin'],
+  'admin.modules':          ['superadmin'],
   posture:                  ['superadmin', 'admin', 'support'],
   changes:                  ['superadmin', 'admin', 'support', 'user'],
   'changes.raise':          ['superadmin', 'admin', 'support'],
@@ -102,8 +113,15 @@ export const useAuthStore = defineStore('auth', {
   },
 
   actions: {
+    /** Is a module (Admin › Modules) switched on for this site? Unknown = on. */
+    moduleOn(key: string): boolean {
+      return this.nav[`module.${key}`] !== false
+    },
     /** Can the current user see/use a named area (nav item or admin.<section>). */
     can(area: string): boolean {
+      // A module that is switched off is off for every role.
+      const mod = AREA_MODULE[area]
+      if (mod && !this.moduleOn(mod)) return false
       // Prefer the authoritative permissions fetched from the gateway.
       if (this.navReady && area in this.nav) return !!this.nav[area]
       // Fallback (gateway perms not loaded yet / fetch failed). Deny areas we have no

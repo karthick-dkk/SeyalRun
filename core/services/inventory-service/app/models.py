@@ -248,12 +248,16 @@ class ZALogBackendConfig(Base):
     backend: Mapped[str] = mapped_column(String(20), default="local")  # local|elasticsearch|s3|es+s3
     es_url: Mapped[str] = mapped_column(Text, default="")
     es_api_key: Mapped[str] = mapped_column(Text, default="")
+    # Wrapped DEK for the field beside it; NULL while it is in the 3.0 single-key
+    # format (see app/vault.seal_field). Same for s3_secret_access_key_dek.
+    es_api_key_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
     es_index_prefix: Mapped[str] = mapped_column(String(100), default="seyalrun")
     es_verify_ssl: Mapped[bool] = mapped_column(Boolean, default=True)  # uncheck for self-signed ES
     s3_bucket: Mapped[str] = mapped_column(Text, default="")
     s3_region: Mapped[str] = mapped_column(String(50), default="")
     s3_access_key_id: Mapped[str] = mapped_column(Text, default="")
     s3_secret_access_key: Mapped[str] = mapped_column(Text, default="")
+    s3_secret_access_key_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
     s3_endpoint_url: Mapped[str] = mapped_column(Text, default="")
     # Content routing: log category -> list of backends ("local"|"elasticsearch"|"s3").
     # Categories: app, command, audit, recording. Admin-managed in the Log Backend UI.
@@ -273,3 +277,16 @@ class ZACredentialHostLink(Base):
 
     credential_id: Mapped[str] = mapped_column(String(36), ForeignKey("za_credentials.id", ondelete="CASCADE"), primary_key=True)
     host_id: Mapped[str] = mapped_column(String(36), ForeignKey("za_hosts.id", ondelete="CASCADE"), primary_key=True)
+
+
+class ZAVaultMeta(Base):
+    """What the built-in sealed vault needs to recognise its own master key: the
+    key check value and the share counts. Never the key (see libs/vaultkeys)."""
+
+    __tablename__ = "za_vault_meta"
+
+    provider: Mapped[str] = mapped_column(String(40), primary_key=True)
+    key_check: Mapped[str] = mapped_column(String(128), nullable=False)
+    threshold: Mapped[int] = mapped_column(Integer, nullable=False)
+    shares: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

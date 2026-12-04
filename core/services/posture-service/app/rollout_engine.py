@@ -915,6 +915,11 @@ async def _poll_package_op(op_id: str) -> None:
 
 
 async def tick() -> None:
+    # Module switched off (libs/modules): rollouts stay exactly where they are and carry on when it is switched back on.
+    from . import clients as _module_clients
+
+    if not await _module_clients.module_enabled("patching"):
+        return
     for job in (poll_package_ops, extend_maintenance):
         try:
             await job()

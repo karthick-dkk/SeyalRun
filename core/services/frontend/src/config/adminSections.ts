@@ -72,6 +72,8 @@ export const SECTIONS: Section[] = [
   // ── Settings: how the platform itself is configured and observed ──────────
   { slug: 'integration',      area: 'admin.integration',        label: 'Integration',       icon: ICONS.link,        group: 'Integration', shell: 'settings' },
   { slug: 'platform',         area: 'admin.platform',           label: 'SeyalRun Settings', icon: ICONS.gear,        group: 'Integration', shell: 'settings' },
+  // Which parts of SeyalRun this site uses at all. Super admin only.
+  { slug: 'modules',          area: 'admin.modules',            label: 'Modules',           icon: ICONS.archive,     group: 'Integration', shell: 'settings' },
   { slug: 'health',           area: 'admin.health',             label: 'Health',            icon: ICONS.pulse,       group: 'Platform',    shell: 'settings' },
   { slug: 'security',         area: 'admin.security',           label: 'Security',          icon: ICONS.shieldCheck, group: 'Platform',    shell: 'settings' },
   { slug: 'housekeeping',     area: 'admin.housekeeping',       label: 'Housekeeping',      icon: ICONS.trash,       group: 'Platform',    shell: 'settings' },

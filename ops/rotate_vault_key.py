@@ -68,6 +68,14 @@ async def main() -> None:
             # longer implies "legacy single-KEK row with a secret to re-encrypt".
             # Bucketing those as legacy would hand decrypt_secret(None) to the
             # pre-flight and abort a rotation over rows that hold nothing.
+            # A wrapped DEK tagged `kp1:<provider>:` (3.1) is not under the .env key
+            # at all: the sealed vault or an external key service wrapped it. This
+            # script rotates the .env key only, so those rows are not its business;
+            # treating them as env-wrapped would abort the whole run on the first one.
+            foreign = [r for r in rows if r.wrapped_dek and r.wrapped_dek.startswith("kp1:")]
+            rows = [r for r in rows if r not in foreign]
+            if foreign:
+                print(f"[*] {table}: {len(foreign)} row(s) under another key provider — left alone")
             plan[table] = {
                 "envelope": [r for r in rows if r.wrapped_dek],
                 "legacy": [r for r in rows if not r.wrapped_dek and r.secret_ciphertext],
@@ -133,6 +141,8 @@ async def main() -> None:
                 )
             ).all()
             for row in rows:
+                if row.wrapped_dek and row.wrapped_dek.startswith("kp1:"):
+                    continue   # another provider's row, untouched above
                 if row.wrapped_dek:
                     decrypt_secret(row.wrapped_dek, new_key)
                 elif row.secret_ciphertext:

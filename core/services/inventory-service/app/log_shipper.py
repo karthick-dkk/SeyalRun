@@ -28,7 +28,7 @@ from libs.securelog.backends import ElasticsearchBackend, S3Backend
 from .config import get_settings
 from .database import SessionLocal
 from .models import ZALogBackendConfig
-from .vault import decrypt
+from .vault import VaultSealed, open_field
 
 logger = logging.getLogger(__name__)
 
@@ -81,17 +81,19 @@ async def _decrypted_config() -> tuple[str, dict] | None:
         if cfg is None:
             return None
 
-        def d(v: str) -> str:
+        def d(v: str, dek: str | None) -> str:
             try:
-                return decrypt(v) if v else ""
+                return open_field(v, dek) if v else ""
+            except VaultSealed:
+                raise  # skip this round; shipping resumes from the saved offsets once unsealed
             except Exception:  # noqa: BLE001
                 return ""
         return cfg.backend, {
-            "es_url": cfg.es_url, "es_api_key": d(cfg.es_api_key),
+            "es_url": cfg.es_url, "es_api_key": d(cfg.es_api_key, cfg.es_api_key_dek),
             "es_index_prefix": cfg.es_index_prefix, "es_verify_ssl": cfg.es_verify_ssl,
             "s3_bucket": cfg.s3_bucket, "s3_region": cfg.s3_region,
             "s3_access_key_id": cfg.s3_access_key_id,
-            "s3_secret_access_key": d(cfg.s3_secret_access_key),
+            "s3_secret_access_key": d(cfg.s3_secret_access_key, cfg.s3_secret_access_key_dek),
             "s3_endpoint_url": cfg.s3_endpoint_url,
             "routing": cfg.routing or {},
         }
@@ -107,7 +109,17 @@ def _file_offsets(state: dict, fname: str, targets: list[str]) -> dict[str, int]
     return {t: int(raw.get(t, 0)) for t in targets}
 
 
+# Module switch (libs/modules): "Log shipping" off means nothing leaves this server.
+# Offsets are not advanced, so shipping resumes from where it stopped.
+from libs.modules.client import ModuleState as _ModuleState  # noqa: E402
+
+_modules = _ModuleState("inventory-service", lambda: get_settings().identity_service_url,
+                        lambda: get_settings().service_jwt_secret)
+
+
 async def _ship_once() -> int:
+    if not await _modules.enabled("log_shipping"):
+        return 0
     conf = await _decrypted_config()
     if conf is None:
         return 0

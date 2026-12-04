@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # Vault — shared with inventory-service; used to encrypt TOTP secrets (Feature 6).
     za_vault_password: str = ""
     za_vault_salt: str = ""
+    # Same variable inventory-service reads. `env`: MFA seeds and mail secrets stay
+    # encrypted under the key above, exactly as in 3.0. Anything else: they are
+    # sealed and opened by inventory-service's vault (see app/vault.py), and this
+    # service never holds the master key.
+    kms_provider: str = "env"
 
     zabbix_api_url: str = ""
     zabbix_api_token: str = ""

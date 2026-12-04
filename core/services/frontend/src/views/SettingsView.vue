@@ -33,6 +33,7 @@
 
         <IntegrationAdmin v-if="section === 'integration'" />
         <PlatformSettingsAdmin v-else-if="section === 'platform'" />
+        <ModulesAdmin v-else-if="section === 'modules'" />
         <HealthAdmin v-else-if="section === 'health'" />
         <SecurityAdmin v-else-if="section === 'security'" />
         <HousekeepingAdmin v-else-if="section === 'housekeeping'" />
@@ -51,6 +52,7 @@ import { useRoute } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import IntegrationAdmin from './admin/IntegrationAdmin.vue'
 import PlatformSettingsAdmin from './admin/PlatformSettingsAdmin.vue'
+import ModulesAdmin from './admin/ModulesAdmin.vue'
 import HealthAdmin from './admin/HealthAdmin.vue'
 import SecurityAdmin from './admin/SecurityAdmin.vue'
 import HousekeepingAdmin from './admin/HousekeepingAdmin.vue'

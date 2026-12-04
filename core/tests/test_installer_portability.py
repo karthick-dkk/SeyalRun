@@ -217,20 +217,83 @@ def test_privilege_helper_supports_unattended_sudo():
     assert "SUDO_PASSWORD" in fn and "sudo -S" in fn
 
 
+def _ctl_block(src: str) -> str:
+    """The control script's heredoc, whole. Cut at its terminator, not at a
+    character count: the script grows, and a fixed window silently stops
+    covering its tail."""
+    start = src.index("cat > \"$CTL\"")
+    return src[start:src.index("\nCTLSCRIPT\n", start)]
+
+
+def _render_ctl(tmp_path, compose_stub: str) -> Path:
+    """Write the control script exactly as install.sh would, with a stub compose."""
+    stub = tmp_path / "compose-stub"
+    stub.write_text(compose_stub)
+    stub.chmod(0o755)
+    block = _ctl_block(INSTALL.read_text())
+    out = tmp_path / "seyalrunctl"
+    gen = f'INSTALL_DIR="{tmp_path}"\nCTL="{out}"\nCOMPOSE=("{stub}")\n{block}\nCTLSCRIPT\n'
+    r = subprocess.run(["bash", "-c", gen], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert subprocess.run(["bash", "-n", str(out)], capture_output=True).returncode == 0
+    return out
+
+
+def test_control_script_vault_commands_reach_the_container_tools(tmp_path):
+    """Run the generated script for real against a stub `docker compose`."""
+    ctl = _render_ctl(tmp_path, '#!/bin/bash\necho "ARGS: $*"\n')
+
+    def run(*args, stdin=""):
+        return subprocess.run(["bash", str(ctl), *args], input=stdin, capture_output=True, text=True)
+
+    r = run("unseal", stdin="share-on-stdin\n")
+    assert r.returncode == 0 and "exec -T inventory-service python -m app.vaultctl unseal" in r.stdout
+    assert "share-on-stdin" not in r.stdout  # a share is never turned into an argument
+    assert "app.vaultctl init --shares=5 --threshold=3" in run("vault", "init", "--shares=5", "--threshold=3").stdout
+    assert "app.vault_rewrap --dry-run" in run("vault", "rewrap", "--dry-run").stdout
+    assert "app.vault_rewrap --forget-sealed-key" in run("vault", "forget").stdout
+    assert "app.vaultctl status" in run("status").stdout
+    bad = run("vault", "explode")
+    assert bad.returncode == 1 and "usage:" in bad.stdout
+
+
+def test_control_script_status_does_not_call_a_sealed_vault_a_failure(tmp_path):
+    """vaultctl exits 3 for "sealed" after printing it; only a real failure
+    (service not running) earns the "state unknown" line."""
+    for rc, expect_unknown in ((0, False), (3, False), (1, True)):
+        ctl = _render_ctl(tmp_path, f'#!/bin/bash\n[[ "$1" == exec ]] && exit {rc}\nexit 0\n')
+        r = subprocess.run(["bash", str(ctl), "status"], capture_output=True, text=True)
+        assert r.returncode == 0, (rc, r.stderr)
+        assert ("state unknown" in r.stdout) is expect_unknown, (rc, r.stdout)
+
+
+def test_sealed_vault_is_offered_on_fresh_installs_only():
+    src = INSTALL.read_text()
+    prompt = src.index("Use a sealed vault? [y/N]")
+    fresh = src.index("cp .env.example .env")
+    reuse = src.index(".env already exists")
+    redis = src.index("# Redis auth (F-4)")
+    # Inside the fresh-install branch: after the copy, before the code that runs for both.
+    assert reuse < fresh < prompt < redis
+    # An upgrade must never rewrite the provider an install already has.
+    assert src.count("s|^KMS_PROVIDER=") == 1 and src.index("s|^KMS_PROVIDER=") < redis
+    assert "KMS_PROVIDER=env" in (INSTALL.parent / ".env.example").read_text()
+
+
 def test_control_script_is_generated_with_lifecycle_commands():
     src = INSTALL.read_text()
     assert 'CTL="${INSTALL_DIR}/seyalrunctl"' in src
-    block = src[src.index("cat > \"$CTL\""):][:900]
-    for verb in ("start)", "stop)", "restart)", "status", "logs)"):
+    block = _ctl_block(src)
+    for verb in ("start)", "stop)", "restart)", "status", "logs)", "unseal)", "vault)"):
         assert verb in block, f"control script missing '{verb}'"
-    assert "chmod +x" in src[src.index("cat > \"$CTL\""):][:1100]
+    assert "chmod +x" in src[src.index("\nCTLSCRIPT\n"):][:200]
 
 
 def test_control_script_embeds_the_actual_compose_invocation():
     """It must match how THIS install brought the stack up (dockerized vs
     external DB, chosen ports), not a hardcoded guess."""
     src = INSTALL.read_text()
-    block = src[src.index("cat > \"$CTL\""):][:900]
+    block = _ctl_block(src)
     assert "COMPOSE=(${COMPOSE[@]})" in block, "the control script must embed the computed COMPOSE array"
 
 
@@ -244,6 +307,6 @@ def test_control_script_uses_absolute_dir_not_bash_source():
     to /usr/local/bin — which has no compose files, so every command silently
     operates on nothing. The install dir must be embedded absolutely."""
     src = INSTALL.read_text()
-    block = src[src.index("cat > \"$CTL\""):][:900]
+    block = _ctl_block(src)
     assert 'cd "${INSTALL_DIR}"' in block, "control script must cd to the embedded absolute dir"
     assert 'dirname "${BASH_SOURCE' not in block, "BASH_SOURCE-derived cd breaks under the symlink"

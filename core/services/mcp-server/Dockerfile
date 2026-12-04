@@ -11,6 +11,8 @@ COPY --from=build /deps /usr/local/lib/python3.12/site-packages
 # Only the one stdlib-only lib it needs (MCP settings shape/defaults) — not libs/*,
 # so this internet-facing image carries no service-token or crypto code.
 COPY libs/mcpsettings ./libs/mcpsettings
+# Module switches: which tools to hide when a module is off (libs/modules is pure).
+COPY libs/modules ./libs/modules
 COPY services/mcp-server/app ./app
 USER appuser
 EXPOSE 8110

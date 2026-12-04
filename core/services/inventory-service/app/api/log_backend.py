@@ -15,7 +15,7 @@ from libs.securelog.backends import test_elasticsearch, test_s3
 from ..database import get_session
 from ..deps import require_admin, require_service_token
 from ..models import ZALogBackendConfig
-from ..vault import decrypt, encrypt
+from ..vault import VaultSealed, open_field, seal_field
 
 router = APIRouter(prefix="/log-backend", tags=["log-backend"], dependencies=[Depends(require_service_token)])
 
@@ -56,16 +56,18 @@ def _public(cfg: ZALogBackendConfig) -> dict:
 
 
 def _decrypted(cfg: ZALogBackendConfig) -> dict:
-    def d(v: str) -> str:
+    def d(v: str, dek: str | None) -> str:
         try:
-            return decrypt(v) if v else ""
+            return open_field(v, dek) if v else ""
+        except VaultSealed:
+            raise  # report "sealed", do not pass blank credentials off as the real ones
         except Exception:
             return ""
     return {
-        "es_url": cfg.es_url, "es_api_key": d(cfg.es_api_key), "es_index_prefix": cfg.es_index_prefix,
+        "es_url": cfg.es_url, "es_api_key": d(cfg.es_api_key, cfg.es_api_key_dek), "es_index_prefix": cfg.es_index_prefix,
         "es_verify_ssl": cfg.es_verify_ssl,
         "s3_bucket": cfg.s3_bucket, "s3_region": cfg.s3_region,
-        "s3_access_key_id": cfg.s3_access_key_id, "s3_secret_access_key": d(cfg.s3_secret_access_key),
+        "s3_access_key_id": cfg.s3_access_key_id, "s3_secret_access_key": d(cfg.s3_secret_access_key, cfg.s3_secret_access_key_dek),
         "s3_endpoint_url": cfg.s3_endpoint_url, "routing": cfg.routing or {},
         "retention": cfg.retention or {},
     }
@@ -107,9 +109,11 @@ async def put_config(payload: LogBackendIn, session: AsyncSession = Depends(get_
     cfg.retention = payload.retention or {}
     # Secrets: only overwrite when a non-masked value is supplied.
     if payload.es_api_key is not None and payload.es_api_key != "••••••••":
-        cfg.es_api_key = encrypt(payload.es_api_key) if payload.es_api_key else ""
+        cfg.es_api_key, cfg.es_api_key_dek = seal_field(payload.es_api_key) if payload.es_api_key else ("", None)
     if payload.s3_secret_access_key is not None and payload.s3_secret_access_key != "••••••••":
-        cfg.s3_secret_access_key = encrypt(payload.s3_secret_access_key) if payload.s3_secret_access_key else ""
+        cfg.s3_secret_access_key, cfg.s3_secret_access_key_dek = (
+            seal_field(payload.s3_secret_access_key) if payload.s3_secret_access_key else ("", None)
+        )
     await session.commit()
     await session.refresh(cfg)
     return _public(cfg)

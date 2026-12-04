@@ -10,6 +10,7 @@ import time
 
 import httpx
 import redis.asyncio as redis
+from fastapi import HTTPException
 
 from libs.servicetoken import mint
 
@@ -42,6 +43,24 @@ SESSION_COOKIE_NAME = "sr_session"
 
 class AuthError(Exception):
     pass
+
+
+class AuthUnavailable(HTTPException):
+    """The caller's credential could not be CHECKED right now: the session store
+    or identity-service did not answer. That is 503, not 401.
+
+    Still fail closed: nothing is let through. But 401 says "you are not signed
+    in", and clients act on it (the web UI signs the user out, an agent throws its
+    token away). A five-second stall in identity-service right after a restart
+    once turned a valid access token into a 401; the caller's token was fine.
+
+    Deliberately not an AuthError: every `except AuthError` in this service maps
+    to 401, and this must pass through them untouched.
+    """
+
+    def __init__(self, what: str) -> None:
+        super().__init__(status_code=503, detail=f"Sign-in could not be checked right now ({what}). Try again.",
+                         headers={"Retry-After": "2"})
 
 
 # Live role cache: user_id → (roles, expiry). Roles are baked into the JWT at login, so a
@@ -126,7 +145,7 @@ async def lookup_session(token: str) -> dict:
     try:
         raw = await redis_client.get(key)
     except redis.RedisError as exc:
-        raise AuthError(f"session store unreachable: {exc}") from exc
+        raise AuthUnavailable("session store unreachable") from exc
     if raw is None:
         raise AuthError("invalid or expired session")
     try:
@@ -182,8 +201,10 @@ async def verify_pat(token: str) -> dict:
             timeout=5.0,
         )
     except httpx.HTTPError as exc:
-        raise AuthError(f"identity-service unreachable: {exc}") from exc
+        raise AuthUnavailable("identity-service did not answer") from exc
 
+    if resp.status_code >= 500:
+        raise AuthUnavailable(f"identity-service answered {resp.status_code}")
     if resp.status_code != 200:
         raise AuthError("token verification failed")
 

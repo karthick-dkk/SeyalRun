@@ -26,11 +26,17 @@ system that has to answer "what was running on this date", set an immutable
 version instead:
 
 ```sh
-SEYALRUN_VERSION=3.0.0 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+SEYALRUN_VERSION=4.0.0 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-Current release: **v3.0.0**. Images are published for `linux/amd64` and
+Current release: **v4.0.0**. Images are published for `linux/amd64` and
 `linux/arm64`.
+
+New in 4.0: a master key for the credential vault with three providers
+(`env`, `sealed`, and HashiCorp Vault Transit; see [docs/VAULT.md](docs/VAULT.md)),
+Modules to switch whole parts of SeyalRun off (admin page and `seyalrunctl
+modules`), and bare-metal `.deb`/`.rpm` packages that run SeyalRun as systemd
+services (see [docs/BAREMETAL.md](docs/BAREMETAL.md)).
 
 New in 3.0: patching (rollouts in waves inside maintenance windows, pre- and
 post-checks, mirrors and package proxies), security findings per host, host
@@ -39,13 +45,13 @@ change requests with approval by mail, and IST as the default time zone. See
 [docs/PATCHING.md](docs/PATCHING.md), [docs/POLICY.md](docs/POLICY.md) and
 [docs/CHANGE-MANAGEMENT.md](docs/CHANGE-MANAGEMENT.md).
 
-### Upgrade (for example 2.0.x to 3.0.0)
+### Upgrade (for example 3.0.x to 4.0.0)
 
 Back up first (`ops/backup-db.sh`, or a dump of the Dockerized Postgres), then
 re-run the installer in the same directory with the new version:
 
 ```sh
-SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=3.0.0 \
+SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.0.0 \
   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 

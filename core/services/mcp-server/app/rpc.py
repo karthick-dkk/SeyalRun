@@ -213,8 +213,16 @@ def _reset_policy_cache() -> None:
     _policy, _policy_at = None, 0.0
 
 
+def _module_of(tool: dict) -> str | None:
+    from libs import modules
+
+    return modules.module_for(tool["path"].removeprefix("/api/v1/"))
+
+
 def visible_tools(policy: dict) -> list[dict]:
-    return [t for t in TOOLS if policy.get("allow_write_tools", True) or t["kind"] == "read"]
+    off = set(policy.get("disabled_modules") or [])
+    return [t for t in TOOLS
+            if (policy.get("allow_write_tools", True) or t["kind"] == "read") and _module_of(t) not in off]
 
 
 def _public_tool(t: dict) -> dict:

@@ -809,6 +809,13 @@ async def _change_for_rollout(session: AsyncSession, payload: RolloutIn, plan: d
     """The CR a new rollout carries out, checked and locked; None when there is none
     and no CR policy asks for one. Writes plan["change_id"] (part of the plan hash)."""
     host_ids = [h["host_id"] for h in plan["hosts"]]
+    if not await clients.module_enabled("changes"):
+        # Change management is switched off: there is nothing to link to and no CR
+        # policy to satisfy. The rollout's own approval rule still applies (a
+        # second admin, unless an admin created it).
+        if payload.change_id is not None:
+            raise _bad("Change management is switched off: create the rollout without a change request", 409)
+        return None
     if payload.change_id is None:
         policy = await changes_core.match_policy(session, "patching", host_ids)
         if policy is not None and policy.required:
@@ -1016,8 +1023,13 @@ async def approve_rollout(rollout_id: str, payload: ApproveIn, request: Request,
         r = await _get(session, PatchRollout, rollout_id, "rollout")
         if r.status != "pending_approval":
             raise _bad(f"the rollout is {r.status}", 409)
-        if (r.plan or {}).get("change_id"):
-            raise _bad(f"this rollout is approved through change request #{r.plan['change_id']}", 409)
+        via_cr = (r.plan or {}).get("change_id")
+        cr_module_on = await clients.module_enabled("changes")
+        if via_cr and cr_module_on:
+            raise _bad(f"this rollout is approved through change request #{via_cr}", 409)
+        # With Change management switched off its change request can no longer be
+        # approved, so the rollout falls back to the ordinary rule below: a
+        # different admin reviews this exact plan. It never starts unapproved.
         # F-2: whoever asked for it, or edited the baseline, window or mirror it uses.
         if caller.user_id in {r.created_by, *(r.accountable_ids or [])}:
             raise _bad("a different admin must approve this: you created it or edited something it uses", 403)
@@ -1027,7 +1039,10 @@ async def approve_rollout(rollout_id: str, payload: ApproveIn, request: Request,
                               {"plan_hash": r.plan_hash, "requested_by": r.created_by, "hosts": len(r.plan["hosts"])})
         r.status, r.approved_by, r.approved_by_name = "approved", caller.user_id, caller.username
         r.approved_at = engine.now()
-        engine.add_event(session, r.id, "approved", by=caller.username, detail=f"plan {r.plan_hash[:12]}")
+        engine.add_event(session, r.id, "approved", by=caller.username,
+                         detail=f"plan {r.plan_hash[:12]}" + (
+                             f"; change request #{via_cr} could not be used: Change management is switched off"
+                             if via_cr else ""))
         await session.commit()
         return _rollout_out(r)
 

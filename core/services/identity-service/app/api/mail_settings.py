@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import get_session
 from ..deps import require_admin, require_service_token, require_superadmin
 from ..mailer import MailError, get_mail_settings, send_mail
-from ..vault import encrypt
+from ..vault import seal_field
 
 router = APIRouter(prefix="/settings/mail", tags=["mail-settings"], dependencies=[Depends(require_service_token)])
 
@@ -86,9 +86,13 @@ async def put_settings(payload: MailSettingsIn, session: AsyncSession = Depends(
     cfg.graph_client_id = payload.graph_client_id
     cfg.graph_sender_upn = payload.graph_sender_upn
     if payload.smtp_password is not None and payload.smtp_password != _MASK:
-        cfg.smtp_password = encrypt(payload.smtp_password) if payload.smtp_password else ""
+        cfg.smtp_password, cfg.smtp_password_dek = (
+            await seal_field(payload.smtp_password) if payload.smtp_password else ("", None)
+        )
     if payload.graph_client_secret is not None and payload.graph_client_secret != _MASK:
-        cfg.graph_client_secret = encrypt(payload.graph_client_secret) if payload.graph_client_secret else ""
+        cfg.graph_client_secret, cfg.graph_client_secret_dek = (
+            await seal_field(payload.graph_client_secret) if payload.graph_client_secret else ("", None)
+        )
     await session.commit()
     await session.refresh(cfg)
     return _public(cfg)

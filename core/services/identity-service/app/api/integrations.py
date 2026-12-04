@@ -187,4 +187,11 @@ async def internal_integration_state(session: AsyncSession = Depends(get_session
     Never reachable from the browser: api-gateway does not route /internal.
     """
     value = await _load(session)
-    return {"disabled": value["disabled"], "config": value["config"]}
+    # Module switches ride along: every service already polls this endpoint, so
+    # none of them needs a second poller to learn that its module is off.
+    from libs import modules as _modules
+
+    from .modules import load_state as _module_state
+
+    return {"disabled": value["disabled"], "config": value["config"],
+            "modules_disabled": sorted(_modules.disabled_keys(await _module_state(session)))}

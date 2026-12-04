@@ -190,11 +190,26 @@ async def _dispatch_run(binding, target_host_ids: list[str], triggered_by: str,
         return None
 
 
+# ── Module switch (libs/modules) ─────────────────────────────────────────────
+# Webhooks arrive here straight from the edge, not through the API gateway, so
+# this service has to refuse them itself when Zabbix integration is switched off.
+from libs.modules.client import ModuleState as _ModuleState  # noqa: E402
+
+_modules = _ModuleState("zabbix-integration-service", lambda: get_settings().identity_service_url,
+                        lambda: get_settings().service_jwt_secret)
+
+
+async def _require_module() -> None:
+    if not await _modules.enabled("zabbix"):
+        raise HTTPException(status_code=404, detail="Zabbix integration is switched off.")
+
+
 # ── Auto webhook (Zabbix Action) ─────────────────────────────────────────────
 
 @router.post("/webhook/zabbix", status_code=202)
 async def zabbix_webhook(request: Request) -> dict:
     settings = get_settings()
+    await _require_module()
     raw_body = await request.body()
     await _authenticate(request, raw_body, settings)
     payload = _parse_event(raw_body)
@@ -237,6 +252,7 @@ async def zabbix_execute(request: Request) -> dict:
     """Run the pre-bound remediation playbook for a Problem, on demand from the
     Zabbix UI, and stream the full output back into that Problem. Same HMAC auth
     as the auto webhook; only pre-bound trigger→playbook mappings are eligible."""
+    await _require_module()
     settings = get_settings()
     raw_body = await request.body()
     await _authenticate(request, raw_body, settings)

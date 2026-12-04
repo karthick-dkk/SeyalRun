@@ -464,6 +464,11 @@ async def schedule_nightly(at: datetime | None = None) -> int:
 # ── loop ─────────────────────────────────────────────────────────────────────
 
 async def tick() -> None:
+    # Module switched off (libs/modules): no nightly checks, no applies; results so far are kept.
+    from . import clients as _module_clients
+
+    if not await _module_clients.module_enabled("server_policy"):
+        return
     async with _tick_lock:
         try:
             await schedule_nightly()

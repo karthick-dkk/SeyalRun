@@ -1,0 +1,21 @@
+#!/bin/sh
+# Run a SeyalRun service's Python with that service's own code and dependencies.
+#
+#   seyalrun-run <service> <python arguments...>
+#   seyalrun-run identity-service -m alembic upgrade head
+#
+# Mirrors the container layout: the working directory holds `app` and `libs`,
+# and the service's pinned dependencies are the only third-party code on the path.
+set -eu
+svc="${1:?usage: seyalrun-run <service> <python args...>}"; shift
+dir="/opt/seyalrun/services/$svc"
+[ -d "$dir/app" ] || { echo "seyalrun-run: no such service: $svc" >&2; exit 2; }
+cd "$dir"
+export PYTHONPATH="$dir/deps"
+export PYTHONDONTWRITEBYTECODE=1
+# Never load code from the invoking account's own directories (user
+# site-packages, usercustomize, .pth files): only the root-owned tree above.
+export PYTHONNOUSERSITE=1
+unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+export PATH="$dir/deps/bin:/opt/seyalrun/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+exec /opt/seyalrun/python/bin/python3 -s "$@"

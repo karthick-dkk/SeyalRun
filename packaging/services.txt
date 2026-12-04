@@ -1,0 +1,11 @@
+# name port user  (user: seyalrun, or seyalrun-vault for the service that holds the vault key)
+api-gateway 8000 seyalrun
+identity-service 8101 seyalrun
+inventory-service 8102 seyalrun-vault
+terminal-service 8103 seyalrun
+recording-service 8104 seyalrun
+automation-service 8105 seyalrun
+zabbix-integration-service 8106 seyalrun
+metrics-service 8107 seyalrun
+posture-service 8108 seyalrun
+mcp-server 8110 seyalrun
