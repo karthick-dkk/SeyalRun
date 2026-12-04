@@ -176,6 +176,7 @@ async fn list_recordings(State(s): State<S>, h: HeaderMap, Query(q): Query<ListQ
     for r in &rows {
         let sid: String = r.get("session_id");
         let info = session_info(&s, &sid).await;
+        if info.is_none() && !admin { continue; } // fail closed
         if let Some(i) = &info {
             let host = i["host_id"].as_str();
             let owner = i["user_id"].as_str();
@@ -195,6 +196,10 @@ async fn list_recordings(State(s): State<S>, h: HeaderMap, Query(q): Query<ListQ
 
 async fn authorize_view(s: &AppState, h: &HeaderMap, info: &Option<Value>) -> Result<(), ApiError> {
     let uid = user_id(h)?;
+    // Fail closed: without session info we cannot prove ownership, so only admins pass.
+    if info.is_none() && !is_admin(h) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+    }
     if let Some(i) = info {
         if !is_admin(h) && i["user_id"].as_str() != Some(uid.as_str()) {
             if let Some(a) = authorized_host_ids(s, &uid).await {
