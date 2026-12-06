@@ -14,8 +14,11 @@ pub struct ServiceTokenError(pub String);
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
+    // PyJWT only requires what the validator asks for (aud, exp); iss/iat are optional.
+    #[serde(default)]
     pub iss: String,
     pub aud: String,
+    #[serde(default)]
     pub iat: u64,
     pub exp: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,6 +87,13 @@ mod tests {
         let expired = mint("a", "b", "s", 0, None).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         assert!(verify(&expired, "b", "s").is_err());
+    }
+    #[test]
+    fn token_without_iss_and_iat_verifies_like_pyjwt() {
+        let c = Claims { iss: String::new(), aud: "b".into(), iat: 0, exp: now() + 60, sub: None };
+        let t = jsonwebtoken::encode(&Header::new(Algorithm::HS256),
+            &serde_json::json!({"aud": c.aud, "exp": c.exp}), &EncodingKey::from_secret(b"s")).unwrap();
+        assert!(verify(&t, "b", "s").is_ok());
     }
     #[test]
     fn python_minted_token_verifies() {

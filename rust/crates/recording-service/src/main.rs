@@ -1,10 +1,11 @@
 //! Rust port of core/services/recording-service (spike).
 //!
 //! Same routes, headers, status codes and JSON shapes as the FastAPI service,
-//! same database (Alembic still owns the schema). Not yet ported: S3 tiering
-//! (see `tier_unavailable`) and the JSONL file log (logs go to stdout as JSON).
+//! same database (Alembic still owns the schema). Not yet ported: the JSONL file log
+//! (logs go to stdout as JSON).
 
 mod canon;
+mod s3;
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -32,6 +33,9 @@ struct Cfg {
     identity_url: String,
     terminal_url: String,
     retention_days: i64,
+    tier_after_days: i64,
+    inventory_url: String,
+    env_s3: s3::S3Target,
 }
 
 struct AppState {
@@ -232,7 +236,9 @@ async fn get_frames(State(s): State<S>, h: HeaderMap, Path(id): Path<String>) ->
     let loc: String = row.get("storage_location");
     let key: String = row.get("storage_key");
     if loc == "s3" && !key.is_empty() {
-        return Err(tier_unavailable()); // S3 read not ported yet
+        let target = resolve_s3(&s).await.ok_or_else(tier_unavailable)?;
+        let frames = s3::get(&s.http, &target, &key).await.map_err(|e| { tracing::error!("{e}"); tier_unavailable() })?;
+        return Ok(Json(json!({ "frames": frames, "duration_seconds": row.get::<f64, _>("d") })));
     }
     let frames: Value = serde_json::from_str(&row.get::<String, _>("frames")).unwrap_or(json!([]));
     Ok(Json(json!({ "frames": frames, "duration_seconds": row.get::<f64, _>("d") })))
@@ -290,9 +296,57 @@ async fn housekeeping_purge(State(s): State<S>) -> Result<Json<Value>, ApiError>
     Ok(Json(json!({ "purged": purge(&s).await.map_err(internal)? })))
 }
 
-async fn housekeeping_tier() -> Json<Value> {
-    // S3 tiering is not ported in the spike; behaves like "not routed to s3".
-    Json(json!({ "tiered": 0, "skipped": "recordings not routed to s3" }))
+/// Where recordings tier to: the admin's Log Backend routing (inventory-service),
+/// falling back to this service's own env S3 when inventory is unreachable.
+async fn resolve_s3(s: &AppState) -> Option<s3::S3Target> {
+    let r = s.http
+        .get(format!("{}/api/v1/log-backend/internal/shipping", s.cfg.inventory_url))
+        .header("X-Service-Token", token_for(s, "inventory-service"))
+        .send().await.and_then(|r| r.error_for_status());
+    let cfg: Value = match r {
+        Ok(resp) => resp.json().await.ok()?,
+        Err(e) => {
+            tracing::warn!("recording tier: could not read log-backend config ({e}), using env S3");
+            return s.cfg.env_s3.configured().then(|| s.cfg.env_s3.clone());
+        }
+    };
+    let routed_to_s3 = match cfg["routing"]["recording"].as_array() {
+        Some(a) => a.iter().any(|x| x == "s3"),
+        None => matches!(cfg["backend"].as_str().unwrap_or(""), "s3" | "es+s3"), // legacy single backend
+    };
+    if !routed_to_s3 { return None; }
+    let g = |k: &str| cfg[k].as_str().unwrap_or("").to_string();
+    let t = s3::S3Target { bucket: g("s3_bucket"), region: g("s3_region"), access_key_id: g("s3_access_key_id"),
+        secret_access_key: g("s3_secret_access_key"), endpoint_url: g("s3_endpoint_url") };
+    t.configured().then_some(t)
+}
+
+async fn tier(s: &AppState) -> Result<Option<u64>, String> {
+    let Some(target) = resolve_s3(s).await else { return Ok(None) };
+    let cutoff = Utc::now() - Duration::days(s.cfg.tier_after_days);
+    let rows = sqlx::query("SELECT id, frames::text AS frames FROM za_recordings
+        WHERE created_at < $1 AND storage_location = 'local' AND format = 'frames_v1'")
+        .bind(cutoff).fetch_all(&s.db).await.map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for r in rows {
+        let frames: Value = serde_json::from_str(&r.get::<String, _>("frames")).unwrap_or(json!([]));
+        if frames.as_array().map_or(true, |a| a.is_empty()) { continue; }
+        let id: String = r.get("id");
+        let key = s3::key_for(&id);
+        s3::put(&s.http, &target, &key, &frames).await?;
+        sqlx::query("UPDATE za_recordings SET storage_location = 's3', storage_key = $2, tiered_at = now(), frames = '[]'::json WHERE id = $1")
+            .bind(&id).bind(&key).execute(&s.db).await.map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    Ok(Some(n))
+}
+
+async fn housekeeping_tier(State(s): State<S>) -> Result<Json<Value>, ApiError> {
+    match tier(&s).await {
+        Ok(Some(n)) => Ok(Json(json!({ "tiered": n }))),
+        Ok(None) => Ok(Json(json!({ "tiered": 0, "skipped": "recordings not routed to s3" }))),
+        Err(e) => Err(internal(e)),
+    }
 }
 
 // ---- ops ----------------------------------------------------------------
@@ -330,6 +384,15 @@ fn app(state: S) -> Router {
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--healthcheck") {
+        use std::io::{Read, Write};
+        let ok = std::net::TcpStream::connect_timeout(&"127.0.0.1:8104".parse().unwrap(), std::time::Duration::from_secs(3))
+            .and_then(|mut c| {
+                c.write_all(b"GET /health HTTP/1.0\r\n\r\n")?;
+                let mut b = String::new(); c.read_to_string(&mut b)?; Ok(b.starts_with("HTTP/1.1 200") || b.starts_with("HTTP/1.0 200"))
+            }).unwrap_or(false);
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     tracing_subscriber::fmt().json().with_env_filter(env("LOG_LEVEL", "info").to_lowercase()).init();
     let ssl = match env("DB_SSLMODE", "require").as_str() {
         "disable" => PgSslMode::Disable, "prefer" => PgSslMode::Prefer,
@@ -348,6 +411,13 @@ async fn main() {
             identity_url: env("IDENTITY_SERVICE_URL", "http://identity-service:8101"),
             terminal_url: env("TERMINAL_SERVICE_URL", "http://terminal-service:8103"),
             retention_days: env("RECORDING_RETENTION_DAYS", "90").parse().unwrap_or(90),
+            tier_after_days: env("RECORDING_TIER_AFTER_DAYS", "7").parse().unwrap_or(7),
+            inventory_url: env("INVENTORY_SERVICE_URL", "http://inventory-service:8102"),
+            env_s3: s3::S3Target {
+                bucket: env("S3_BUCKET", ""), region: env("S3_REGION", ""),
+                access_key_id: env("S3_ACCESS_KEY_ID", ""), secret_access_key: env("S3_SECRET_ACCESS_KEY", ""),
+                endpoint_url: env("S3_ENDPOINT_URL", ""),
+            },
         },
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().unwrap(),
         started: Instant::now(), requests: AtomicU64::new(0), errors: AtomicU64::new(0),
@@ -356,6 +426,7 @@ async fn main() {
     tokio::spawn(async move {
         loop {
             if let Err(e) = purge(&bg).await { tracing::error!("retention purge error: {e}"); }
+            if let Err(e) = tier(&bg).await { tracing::error!("recording tier loop error: {e}"); }
             tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }
     });

@@ -14,6 +14,8 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.10"
 hex = "0.4"
 subtle = "2"
+rusty-s3 = "0.5"
+flate2 = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
