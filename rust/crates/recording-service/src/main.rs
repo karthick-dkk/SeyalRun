@@ -293,8 +293,10 @@ async fn write_recording(State(s): State<S>, Json(p): Json<RecordingWrite>) -> R
 async fn purge(s: &AppState) -> Result<u64, sqlx::Error> {
     let cutoff = Utc::now() - Duration::days(s.cfg.retention_days);
     // Recordings tiered to S3 keep their bytes there: delete the objects first,
-    // and only clear the row's pointer for the ones that are really gone.
-    let tiered = sqlx::query("SELECT id, storage_key FROM za_recordings WHERE created_at < $1 AND format <> 'purged' AND storage_location = 's3'")
+    // and only clear the row's pointer for the ones that are really gone. The
+    // pointer, not the format, selects the rows, so a row already marked purged
+    // whose delete failed (S3 down) is retried on every run until the object is gone.
+    let tiered = sqlx::query("SELECT id, storage_key FROM za_recordings WHERE created_at < $1 AND storage_location = 's3' AND storage_key <> ''")
         .bind(cutoff).fetch_all(&s.db).await?;
     if !tiered.is_empty() {
         match resolve_s3(s).await {

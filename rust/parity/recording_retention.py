@@ -27,3 +27,11 @@ httpx.post(RS+"/api/v1/internal/housekeeping/tier",headers=H,timeout=30)
 rid2,key2=sql(f"select id,storage_key from za_recordings where session_id='{sid2}'").split("|")
 sql(f"update za_recordings set format='purged' where session_id='{sid2}'")
 f=httpx.get(RS+f"/api/v1/recordings/{rid2}/frames",headers=AH).json(); ok("purged+still-in-S3 row serves nothing",f["frames"]==[],str(f))
+
+# a purged row whose S3 delete never happened is retried by the next purge
+sql(f"update za_recordings set created_at=now()-interval '120 days' where session_id='{sid2}'")
+httpx.post(RS+"/api/v1/internal/housekeeping/purge",headers=H,timeout=30)
+try: s3.head_object(Bucket="recs",Key=key2); gone2=False
+except Exception: gone2=True
+ok("orphaned object of an already-purged row is deleted on retry",gone2)
+ok("its pointer is cleared",sql(f"select storage_location||storage_key from za_recordings where session_id='{sid2}'")=="local")
