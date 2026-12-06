@@ -21,6 +21,7 @@ Run the Rust one in Docker: `docker compose -f docker-compose.yml -f docker-comp
 Python p50 10.7 ms / p99 46.6 ms / 23 MB RSS; Rust p50 1.9 ms / p99 3.7 ms / 13 MB RSS.
 
 ## Known gaps
+- The Python service has the same retention gap this port fixed: after a purge, a recording tiered to S3 keeps its object and `/frames` still serves it. Fix there too (4.0.1 or 4.1).
 - S3 request signing is not verified by the test stand-in (moto does not check signatures); try it once against real S3 or MinIO before relying on it.
 - Logs go to stdout as JSON, not `/var/log/seyalrun/*.jsonl`.
 - Canonical JSON matches Python for floats, ASCII escapes and key order.

@@ -228,13 +228,17 @@ async fn get_recording(State(s): State<S>, h: HeaderMap, Path(id): Path<String>)
 
 async fn get_frames(State(s): State<S>, h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
     user_id(&h)?;
-    let row = sqlx::query("SELECT session_id, storage_location, storage_key, frames::text AS frames, duration_seconds::float8 AS d FROM za_recordings WHERE id = $1")
+    let row = sqlx::query("SELECT session_id, format, storage_location, storage_key, frames::text AS frames, duration_seconds::float8 AS d FROM za_recordings WHERE id = $1")
         .bind(&id).fetch_optional(&s.db).await.map_err(internal)?
         .ok_or(ApiError(StatusCode::NOT_FOUND, "recording not found"))?;
     let info = session_info(&s, row.get("session_id")).await;
     authorize_view(&s, &h, &info).await?;
     let loc: String = row.get("storage_location");
     let key: String = row.get("storage_key");
+    // Retention wins over wherever the bytes were stored: a purged recording has no frames.
+    if row.get::<String, _>("format") == "purged" {
+        return Ok(Json(json!({ "frames": [], "duration_seconds": row.get::<f64, _>("d") })));
+    }
     if loc == "s3" && !key.is_empty() {
         let target = resolve_s3(&s).await.ok_or_else(tier_unavailable)?;
         let frames = s3::get(&s.http, &target, &key).await.map_err(|e| { tracing::error!("{e}"); tier_unavailable() })?;
@@ -288,6 +292,24 @@ async fn write_recording(State(s): State<S>, Json(p): Json<RecordingWrite>) -> R
 
 async fn purge(s: &AppState) -> Result<u64, sqlx::Error> {
     let cutoff = Utc::now() - Duration::days(s.cfg.retention_days);
+    // Recordings tiered to S3 keep their bytes there: delete the objects first,
+    // and only clear the row's pointer for the ones that are really gone.
+    let tiered = sqlx::query("SELECT id, storage_key FROM za_recordings WHERE created_at < $1 AND format <> 'purged' AND storage_location = 's3'")
+        .bind(cutoff).fetch_all(&s.db).await?;
+    if !tiered.is_empty() {
+        match resolve_s3(s).await {
+            Some(target) => {
+                for r in &tiered {
+                    let (id, key): (String, String) = (r.get("id"), r.get("storage_key"));
+                    match s3::delete(&s.http, &target, &key).await {
+                        Ok(()) => { sqlx::query("UPDATE za_recordings SET storage_location = 'local', storage_key = '' WHERE id = $1").bind(&id).execute(&s.db).await?; }
+                        Err(e) => tracing::error!(recording = %id, "retention: could not delete S3 object: {e}"),
+                    }
+                }
+            }
+            None => tracing::error!("retention: {} tiered recording(s) past retention but S3 is not reachable; objects remain, reads are blocked", tiered.len()),
+        }
+    }
     Ok(sqlx::query("UPDATE za_recordings SET frames = '[]'::json, format = 'purged', size_bytes = 0 WHERE created_at < $1 AND format <> 'purged'")
         .bind(cutoff).execute(&s.db).await?.rows_affected())
 }
