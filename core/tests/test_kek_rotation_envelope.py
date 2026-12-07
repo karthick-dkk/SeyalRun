@@ -137,6 +137,10 @@ def test_history_table_must_rotate_too(crypto):
 
 def test_rotation_covers_every_table_carrying_wrapped_dek():
     """The script must enumerate both tables; missing one is silent and permanent."""
+    from libs.vaultkeys.rewrap import LOCATIONS
+
     script = (pathlib.Path(__file__).resolve().parents[2] / "ops" / "rotate_vault_key.py").read_text()
+    assert "for loc in LOCATIONS" in script or "enumerate(LOCATIONS)" in script
+    tables = {loc.table for loc in LOCATIONS}
     for table in ("za_credentials", "za_credential_history"):
-        assert table in script, f"rotate_vault_key.py never touches {table}"
+        assert table in tables, f"rewrap.LOCATIONS never names {table}"
