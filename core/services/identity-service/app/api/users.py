@@ -10,7 +10,7 @@ from libs.servicetoken import mint
 from ..audit import log_action
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_admin, require_service_token, require_superadmin
+from ..deps import current_user_id, require_admin, require_service_token, require_superadmin
 from ..models import ZAGroupIpRestriction, ZAGroupNotifyConfig, ZAGroupRole, ZARole, ZAUser, ZAUserGroup, ZAUserGroupMember, ZAUserRole
 from ..schemas import (
     GroupIpRestrictionUpdate,
@@ -109,7 +109,7 @@ def _guard_group_mfa_enforce(current: bool, new: bool, actor_role: str) -> None:
                             detail="only a superadmin may change MFA enforcement for a group")
 
 
-@router.get("/users/groups/{group_id}/roles")
+@router.get("/users/groups/{group_id}/roles", dependencies=[Depends(current_user_id)])
 async def get_group_roles(group_id: str, session: AsyncSession = Depends(get_session)):
     rows = await session.execute(select(ZAGroupRole.role_id).where(ZAGroupRole.group_id == group_id))
     return {"group_id": group_id, "role_ids": [r for (r,) in rows.all()]}
@@ -396,7 +396,7 @@ async def delete_role(
                  )
 
 
-@router.get("/users", response_model=list[UserOut])
+@router.get("/users", response_model=list[UserOut], dependencies=[Depends(current_user_id)])
 async def list_users(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAUser))
     return [await _user_out(session, u) for u in result.scalars().all()]
@@ -658,7 +658,7 @@ async def unlock_login_lockout(
     return {"username": username, "cleared": removed}
 
 
-@router.get("/users/groups", response_model=list[UserGroupOut])
+@router.get("/users/groups", response_model=list[UserGroupOut], dependencies=[Depends(current_user_id)])
 async def list_groups(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAUserGroup))
     return result.scalars().all()
@@ -852,7 +852,7 @@ async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
     }
 
 
-@router.get("/users/groups/{group_id}/members")
+@router.get("/users/groups/{group_id}/members", dependencies=[Depends(current_user_id)])
 async def get_group_members(group_id: str, session: AsyncSession = Depends(get_session)):
     if (await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")

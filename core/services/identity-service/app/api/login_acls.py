@@ -6,14 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import log_action
 from ..database import get_session
-from ..deps import require_admin, require_service_token
+from ..deps import current_user_id, require_admin, require_service_token
 from ..models import ZALoginAcl
 from ..schemas import LoginAclCreate, LoginAclOut
 
 router = APIRouter(prefix="/login-acls", tags=["login-acls"], dependencies=[Depends(require_service_token)])
 
 
-@router.get("", response_model=list[LoginAclOut])
+@router.get("", response_model=list[LoginAclOut], dependencies=[Depends(current_user_id)])
 async def list_login_acls(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZALoginAcl))
     return result.scalars().all()

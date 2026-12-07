@@ -19,7 +19,7 @@ from ..approvalmail import build_approval_email
 from ..audit import log_action
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_admin, require_service_token
+from ..deps import current_user_id, require_admin, require_service_token
 from ..models import ZAAuthorization, ZAAuthorizationApprovalToken, ZAUser
 from ..schemas import AuthorizationCreate, AuthorizationOut
 
@@ -134,7 +134,7 @@ async def _default_ttl_days(session: AsyncSession) -> int:
     return int(platform.get("authorization_default_ttl_days", 90))
 
 
-@router.get("", response_model=list[AuthorizationOut])
+@router.get("", response_model=list[AuthorizationOut], dependencies=[Depends(current_user_id)])
 async def list_authorizations(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAAuthorization))
     return result.scalars().all()
