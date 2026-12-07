@@ -45,6 +45,9 @@ def recsvc(monkeypatch):
         import app.api.recordings as recordings
         yield SimpleNamespace(models=models, retention=retention, storage=storage, recordings=recordings)
     finally:
+        from libs.dbcore import Base
+        if "za_recordings" in Base.metadata.tables:
+            Base.metadata.remove(Base.metadata.tables["za_recordings"])
         sys.path.remove(str(SVC))
         for k in [k for k in sys.modules if k == "app" or k.startswith("app.")]:
             del sys.modules[k]

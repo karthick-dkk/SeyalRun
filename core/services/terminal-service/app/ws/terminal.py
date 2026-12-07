@@ -34,6 +34,7 @@ from .. import sftp_registry, supervision
 from . import _expiry, _zmodem
 from ..config import get_settings
 from ..database import SessionLocal
+from ..api.internal import session_info
 from ..models import ZASSHSession, ZASessionCommand
 from ._lineguard import clear_remote_line as _clear_remote_line
 
@@ -128,13 +129,17 @@ async def _inventory_get(path: str, settings, subject: str | None = None) -> Any
     return resp.json()
 
 
-async def _post_recording(session_id: str, frames: list[dict], duration: float, settings) -> None:
+async def _post_recording(session_id: str, frames: list[dict], duration: float, settings,
+                          session: dict | None = None) -> None:
+    """`session` (owner, host, times) is stored on the recording row so reads can
+    authorize without asking terminal-service again."""
     token = mint("terminal-service", "recording-service", settings.service_jwt_secret)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(
                 f"{settings.recording_service_url}/api/v1/internal/recordings",
-                json={"session_id": session_id, "frames": frames, "duration_seconds": round(duration, 2)},
+                json={"session_id": session_id, "frames": frames, "duration_seconds": round(duration, 2),
+                      "session": session},
                 headers={"X-Service-Token": token},
             )
     except httpx.HTTPError as exc:
@@ -817,7 +822,7 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
 
             # Post recording to recording-service (best-effort)
             if frames:
-                asyncio.create_task(_post_recording(session_id, frames, duration, settings))
+                asyncio.create_task(_post_recording(session_id, frames, duration, settings, session_info(sess)))
 
             # Guarded: this is inside `finally`, so anything escaping here would
             # mask whatever actually ended the session. log_action already swallows

@@ -15,7 +15,7 @@ from . import storage
 from .config import get_settings
 from .database import engine, SessionLocal
 from .models import ZARecording
-from .retention import purge_expired
+from .retention import backfill_owners, purge_expired
 from .api.recordings import router as recordings_router
 from .api.internal import router as internal_router
 
@@ -31,6 +31,10 @@ async def _retention_loop() -> None:
         try:
             async with SessionLocal() as db:
                 await purge_expired(db, settings)
+            async with SessionLocal() as db:
+                filled = await backfill_owners(db, settings)
+                if filled:
+                    logger.info("recording owners backfilled: %d", filled)
         except Exception:
             logger.exception("retention purge error")
         await asyncio.sleep(3600)

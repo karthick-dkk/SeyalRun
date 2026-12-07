@@ -56,3 +56,19 @@ async def purge_expired(db: AsyncSession, settings: Any) -> int:
     )
     await db.commit()
     return result.rowcount or 0
+
+
+async def backfill_owners(db: AsyncSession, settings: Any, limit: int = 500) -> int:
+    """Fill owner/host on rows written before 4.1 (or by a writer that omits them).
+    Rows whose session terminal-service no longer knows stay empty and keep
+    failing closed for non-admins."""
+    from .api.recordings import session_info_for
+
+    rows = (await db.execute(
+        select(ZARecording).where(ZARecording.owner_user_id.is_(None)).limit(limit)
+    )).scalars().all()
+    filled = 0
+    for row in rows:
+        if await session_info_for(row, settings, db) and row.owner_user_id:
+            filled += 1
+    return filled
