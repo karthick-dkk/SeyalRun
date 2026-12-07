@@ -38,6 +38,7 @@ _docker_direct || fail "${SSH_USER} cannot run docker on ${HOST} without sudo â€
 rssh "cd ${REMOTE_DIR} && VERSION_OVERRIDE='${VERSION}' bash -s" <<'REMOTE'
 set -euo pipefail
 bash ops/ensure-redis-password.sh .env   # F-4: an older .env has no Redis password yet
+bash ops/ensure-vault-field-secret.sh .env   # 4.1: identity-service needs it for the vault field API
 set -a; source .env; set +a
 export INTERNAL_TLS_DIR="${INTERNAL_TLS_DIR:-$(pwd)/tls/internal}"
 [[ -n "${VERSION_OVERRIDE:-}" ]] && export SEYALRUN_VERSION="$VERSION_OVERRIDE"
