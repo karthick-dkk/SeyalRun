@@ -152,3 +152,40 @@ restoring the backup from step 1.
 - The unseal, seal and re-wrap controls answer only a caller on the container's
   own loopback interface that also presents a token kept in a private file
   inside the container. `seyalrunctl` does this for you.
+- The seal and open requests carry a second token, signed with
+  `VAULT_FIELD_SECRET`. Only `identity-service` and `inventory-service` receive
+  that key (4.1). Every service holds `SERVICE_JWT_SECRET`, so a service token
+  alone could claim to be `identity-service`. If the key is missing, the
+  requests are refused. `install.sh`, `ops/ensure-vault-field-secret.sh` and
+  `seyalrunctl setup|upgrade` generate it.
+
+## Which service gets which secret
+
+Since 4.1, each secret goes only to the services that use it. The map is in
+`core/libs/secrets/scope.py`.
+
+- In Docker, the compose files set every other secret to empty for each
+  service. Run `ops/gen-secret-scope.py` after you change the map.
+- On bare metal, the systemd units unset them.
+- `core/tests/test_secret_scope.py` fails when a new secret is not in the map.
+
+On bare metal, services that run as the same `seyalrun` user can still read
+each other's `/proc/<pid>/environ`. There, unsetting the variables keeps
+secrets out of the wrong environments, but it does not stop a determined
+process.
+
+## Rotating the `.env` key
+
+`ops/rotate-vault-key.sh` moves every secret under `ZA_VAULT_PASSWORD` /
+`ZA_VAULT_SALT` to a new value of both. That covers:
+
+- credentials, their history and templates
+- MFA seeds
+- mail secrets
+- log-backend keys
+
+It uses the same list of columns as `seyalrunctl vault rewrap`. Secrets under
+the sealed vault or Vault Transit do not use this key and are left alone.
+
+An interrupted run can simply be repeated: values that are already under the
+new key are skipped.
