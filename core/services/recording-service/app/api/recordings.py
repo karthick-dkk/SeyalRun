@@ -167,6 +167,10 @@ async def get_recording_frames(
         if authorized_host_ids is not None and sess_info.get("host_id") not in authorized_host_ids:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
 
+    # Retention wins over wherever the bytes were stored: a purged recording has no frames.
+    if row.format == "purged":
+        return {"frames": [], "duration_seconds": row.duration_seconds}
+
     # Tiered to S3 (Feature 4): fetch frames back transparently for playback.
     if getattr(row, "storage_location", "local") == "s3" and row.storage_key:
         from .. import storage

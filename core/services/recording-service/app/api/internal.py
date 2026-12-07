@@ -19,6 +19,7 @@ from ..config import get_settings
 from ..database import get_session
 from ..deps import require_service_token
 from ..models import ZARecording
+from ..retention import purge_expired
 from .. import storage
 
 logger = logging.getLogger(__name__)
@@ -100,20 +101,8 @@ async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(ge
 
 @router.post("/housekeeping/purge")
 async def housekeeping_purge(db: AsyncSession = Depends(get_session)):
-    """Purge frame data from recordings older than RECORDING_RETENTION_DAYS (keeps the audit row)."""
-    settings = get_settings()
-    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.recording_retention_days)
-    result = await db.execute(select(ZARecording).where(ZARecording.created_at < cutoff))
-    purged = 0
-    for rec in result.scalars().all():
-        if rec.format == "purged":
-            continue
-        rec.frames = []
-        rec.format = "purged"
-        rec.size_bytes = 0
-        purged += 1
-    await db.commit()
-    return {"purged": purged}
+    """Purge recordings older than RECORDING_RETENTION_DAYS (keeps the audit row; deletes tiered S3 objects)."""
+    return {"purged": await purge_expired(db, get_settings())}
 
 
 @router.post("/housekeeping/tier")
