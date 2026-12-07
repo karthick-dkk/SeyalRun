@@ -50,6 +50,13 @@ server {
     ssl_certificate_key /etc/nginx/ssl/key.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
     ssl_ciphers         HIGH:!aNULL:!MD5;
+    # Key exchange: X25519MLKEM768 first, a hybrid of X25519 and ML-KEM-768
+    # (FIPS 203), so a session recorded today stays secret against a future
+    # quantum computer as long as either half holds. Clients that do not offer it
+    # (older browsers, curl on LibreSSL) get classical X25519 or P-256. Needs
+    # OpenSSL >= 3.5 (see Dockerfile); bare-metal packaging/nginx.conf.template
+    # leaves this to the distro's OpenSSL.
+    ssl_ecdh_curve      X25519MLKEM768:X25519:prime256v1:secp384r1;
     # Upstream TLS (docker-compose.internal-tls.yml). Inert while INTERNAL_PROTO
     # is http. proxy_ssl_name is set per-location to the upstream's service name,
     # which is what its certificate is issued for.

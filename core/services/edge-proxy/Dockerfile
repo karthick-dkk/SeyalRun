@@ -1,4 +1,6 @@
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+# 1.30 on Alpine ships OpenSSL 3.5, the first with ML-KEM: needed for the hybrid
+# post-quantum key exchange in templates/default.conf.template (ssl_ecdh_curve).
+FROM nginxinc/nginx-unprivileged:1.30-alpine
 # The base image already defaults to a non-root user (that's the point of
 # "-unprivileged"), so apk needs an explicit root switch to write its database.
 # Picks up Alpine security patches published after the base image tag was last
