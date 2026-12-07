@@ -62,8 +62,10 @@ class HostSession:
                    cred.get("secret") or {}, sudo_pw)
 
     @staticmethod
-    async def _secret_of(c: httpx.AsyncClient, cred_id: str) -> dict:
-        r = await c.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers=caller_headers())
+    async def _secret_of(c: httpx.AsyncClient, cred_id: str, subject: str | None = None) -> dict:
+        """`subject`: the user this fetch is made for, signed into the caller token
+        so inventory records it as verified in the credential audit."""
+        r = await c.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers=caller_headers(subject))
         if r.status_code != 200:
             raise HostSessionError("credential lookup failed")
         cred = r.json()

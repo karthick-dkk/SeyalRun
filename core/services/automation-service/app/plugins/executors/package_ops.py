@@ -50,13 +50,13 @@ async def operation_secrets(op: str, args: dict, request: RunRequest) -> str:
         return ""
     s = get_settings()
     who = (request.triggered_by or "")
-    tok = mint("automation-service", "inventory-service", s.service_jwt_secret,
-               subject=who.split(":", 1)[1] if who.startswith("user:") else None)
+    subject = who.split(":", 1)[1] if who.startswith("user:") else None
+    tok = mint("automation-service", "inventory-service", s.service_jwt_secret, subject=subject)
     logins: dict[str, tuple[str, str]] = {}
     async with httpx.AsyncClient(base_url=s.inventory_service_url, timeout=10, headers={"X-Service-Token": tok}) as c:
         for cid in ids:
             try:
-                cred = await HostSession._secret_of(c, cid)
+                cred = await HostSession._secret_of(c, cid, subject)
             except httpx.HTTPError as exc:
                 raise HostSessionError(f"the proxy credential could not be read: {type(exc).__name__}") from exc
             if cred.get("secret_type") != "password":

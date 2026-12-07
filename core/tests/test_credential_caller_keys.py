@@ -194,7 +194,7 @@ def test_every_caller_signs_its_credential_fetches():
         for m in re.finditer(r'internal/credentials/\{[^}]+\}/secret"', src):
             sites += 1
             window = src[m.end():m.end() + 160]
-            assert "caller_headers()" in window, f"{f.relative_to(CORE)} fetches a credential unsigned"
+            assert "caller_headers(" in window, f"{f.relative_to(CORE)} fetches a credential unsigned"
     assert sites >= 10
     term = (CORE / "services/terminal-service/app/ws/terminal.py").read_text()
     assert 'mint_signed("terminal-service", CREDENTIAL_AUDIENCE' in term
