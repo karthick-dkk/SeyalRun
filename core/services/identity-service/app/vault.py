@@ -54,16 +54,27 @@ def uses_central_vault() -> bool:
     return get_settings().kms_provider != "env"
 
 
+FIELD_AUDIENCE = "inventory-service/vault-field"
+
+
 async def _vault_call(method: str, path: str, body: dict | None = None) -> dict:
     settings = get_settings()
     token = mint("identity-service", "inventory-service", settings.service_jwt_secret)
+    headers = {"X-Service-Token": token}
+    if path in ("/seal-field", "/open-field"):
+        # Second credential that only identity- and inventory-service hold: the
+        # service token alone can be minted by any service (shared secret).
+        if not settings.vault_field_secret:
+            raise VaultUnavailable("VAULT_FIELD_SECRET is not set")
+        headers["X-Vault-Field-Token"] = mint(
+            "identity-service", FIELD_AUDIENCE, settings.vault_field_secret)
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.request(
                 method,
                 f"{settings.inventory_service_url}/api/v1/internal/vault{path}",
                 json=body,
-                headers={"X-Service-Token": token},
+                headers=headers,
             )
     except httpx.HTTPError as exc:
         raise VaultUnavailable("the vault service is unreachable") from exc

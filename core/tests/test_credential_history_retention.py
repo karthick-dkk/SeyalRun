@@ -63,9 +63,9 @@ def test_archived_secret_is_ciphertext_with_its_own_dek():
 def test_rotation_script_covers_the_history_table():
     """A table holding wrapped secrets that KEK rotation skips becomes
     permanently undecryptable at the next rotation — this is R-6's shape."""
-    src = ROTATE.read_text()
-    m = re.search(r"TABLES\s*=\s*\(([^)]*)\)", src)
-    assert m, "rotate_vault_key.py must declare the tables it rotates"
-    assert "za_credential_history" in m.group(1), (
+    from libs.vaultkeys.rewrap import LOCATIONS
+
+    assert "LOCATIONS" in ROTATE.read_text(), "rotate_vault_key.py must rotate every rewrap.LOCATIONS entry"
+    assert "za_credential_history" in {loc.table for loc in LOCATIONS}, (
         "credential history holds wrapped secrets and must be rewrapped on KEK rotation"
     )

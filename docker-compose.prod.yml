@@ -53,6 +53,14 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     depends_on:
@@ -75,6 +83,15 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -94,6 +111,21 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -120,6 +152,20 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -144,6 +190,22 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      DB_PASSWORD: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     networks: [seyalrun_net]
     volumes:
       - seyalrun_logs:/var/log/seyalrun
@@ -245,6 +307,21 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -272,6 +349,19 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -296,6 +386,22 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -323,6 +429,21 @@ services:
     security_opt: ["no-new-privileges:true"]
     env_file: .env
     environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
       # Upload spool on the data volume: the root fs is read-only and /tmp is RAM.
       TMPDIR: /var/lib/seyalrun/posture/uploads
       # Findings page warns when the active feed is older than this (days).

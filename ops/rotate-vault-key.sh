@@ -1,7 +1,9 @@
 #!/bin/bash
-# Re-encrypts every za_credentials.secret_ciphertext under a new
-# ZA_VAULT_PASSWORD/ZA_VAULT_SALT, decrypting with the OLD key supplied via
-# environment variables.
+# Moves every secret under the .env vault key (credentials, their history and
+# templates, identity's MFA seeds and mail secrets, the log-backend keys) to a
+# new ZA_VAULT_PASSWORD/ZA_VAULT_SALT, decrypting with the OLD key supplied via
+# environment variables. Secrets under the sealed vault or Vault Transit are not
+# touched (they do not use this key). Safe to run again after an interruption.
 #
 # Usage:
 #   1. Edit .env: set ZA_VAULT_PASSWORD/ZA_VAULT_SALT to their NEW values.
@@ -21,7 +23,7 @@ cd "$REPO_ROOT"
 
 [[ -f .env ]] || { echo ".env not found — copy .env.example to .env first" >&2; exit 1; }
 
-echo "[*] Rotating za_credentials encryption to the new ZA_VAULT_PASSWORD/ZA_VAULT_SALT in .env..."
+echo "[*] Moving every .env-key secret to the new ZA_VAULT_PASSWORD/ZA_VAULT_SALT in .env..."
 docker compose run --rm \
   -e OLD_ZA_VAULT_PASSWORD="$OLD_ZA_VAULT_PASSWORD" \
   -e OLD_ZA_VAULT_SALT="$OLD_ZA_VAULT_SALT" \
@@ -32,4 +34,4 @@ docker compose run --rm \
   inventory-service /ops/rotate_vault_key.py
 
 echo "[OK] Done. Restart services so they use the new vault key for new writes:"
-echo "    docker compose restart inventory-service"
+echo "    docker compose restart identity-service inventory-service"

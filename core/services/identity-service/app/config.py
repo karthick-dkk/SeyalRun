@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     session_idle_minutes: int = 30
 
     service_jwt_secret: str = ""
+    # Signs identity-service's calls to inventory's vault field API. Only these two
+    # services hold it (core/libs/secrets/scope.py); empty = the field API refuses.
+    vault_field_secret: str = ""
     api_token_pepper: str = ""
 
     # Vault — shared with inventory-service; used to encrypt TOTP secrets (Feature 6).

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -72,6 +71,21 @@ async def _get_session_info(session_id: str, settings) -> dict | None:
     return None
 
 
+async def session_info_for(row: ZARecording, settings, db: AsyncSession) -> dict | None:
+    """Owner/host of a recording: from the row when it was written with them,
+    else one lookup at terminal-service, which then fills the row so the next
+    read needs none. None = unknown, and callers fail closed for non-admins."""
+    if row.session_meta:
+        return row.session_meta
+    info = await _get_session_info(row.session_id, settings)
+    if info and info.get("user_id") and info.get("host_id"):
+        row.owner_user_id = info["user_id"]
+        row.host_id = info["host_id"]
+        row.session_meta = info
+        await db.commit()
+    return info
+
+
 @router.get("/recordings", response_model=list[RecordingOut])
 async def list_recordings(
     host_id: str | None = None,
@@ -97,7 +111,9 @@ async def list_recordings(
 
     out = []
     for r in rows:
-        sess_info = await _get_session_info(r.session_id, settings)
+        sess_info = await session_info_for(r, settings, db)
+        if sess_info is None and not is_admin:
+            continue  # fail closed: ownership unprovable without session info
         if sess_info:
             if not is_admin and authorized_host_ids is not None:
                 if sess_info.get("host_id") not in authorized_host_ids:
@@ -128,8 +144,10 @@ async def get_recording(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="recording not found")
 
-    sess_info = await _get_session_info(row.session_id, settings)
+    sess_info = await session_info_for(row, settings, db)
     is_admin = role in ("admin", "superadmin")
+    if not is_admin and sess_info is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     if not is_admin and sess_info:
         if sess_info.get("user_id") != user_id:
             authorized_host_ids = await _get_authorized_host_ids(user_id, settings)
@@ -154,12 +172,18 @@ async def get_recording_frames(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="recording not found")
 
-    sess_info = await _get_session_info(row.session_id, settings)
+    sess_info = await session_info_for(row, settings, db)
     is_admin = role in ("admin", "superadmin")
+    if not is_admin and sess_info is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     if not is_admin and sess_info and sess_info.get("user_id") != user_id:
         authorized_host_ids = await _get_authorized_host_ids(user_id, settings)
         if authorized_host_ids is not None and sess_info.get("host_id") not in authorized_host_ids:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+
+    # Retention wins over wherever the bytes were stored: a purged recording has no frames.
+    if row.format == "purged":
+        return {"frames": [], "duration_seconds": row.duration_seconds}
 
     # Tiered to S3 (Feature 4): fetch frames back transparently for playback.
     if getattr(row, "storage_location", "local") == "s3" and row.storage_key:

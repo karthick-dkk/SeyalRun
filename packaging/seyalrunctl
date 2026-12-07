@@ -64,6 +64,7 @@ SECRETS = {
     "ZA_VAULT_PASSWORD": lambda: secrets.token_hex(32),
     "ZA_VAULT_SALT": lambda: secrets.token_hex(16),
     "ZABBIX_WEBHOOK_HMAC_SECRET": lambda: secrets.token_hex(32),
+    "VAULT_FIELD_SECRET": lambda: secrets.token_hex(32),
 }
 _PLAIN = re.compile(r"^[A-Za-z0-9_./:@%+=,-]*$")
 
@@ -533,6 +534,13 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "upgrade":
         settings = read_settings()
+        # Secrets added by a newer release (e.g. VAULT_FIELD_SECRET in 4.1). Never
+        # replaces one that is set: see SECRETS.
+        added = {k: make() for k, make in SECRETS.items() if not settings.get(k)}
+        if added:
+            write_settings(set_values(ENV_FILE.read_text().splitlines(), added))
+            ok("generated " + ", ".join(sorted(added)))
+            settings = read_settings()
         migrate(settings)
         render_nginx(settings)
         systemctl("daemon-reload")
