@@ -66,6 +66,42 @@ SECRETS = {
     "ZABBIX_WEBHOOK_HMAC_SECRET": lambda: secrets.token_hex(32),
     "VAULT_FIELD_SECRET": lambda: secrets.token_hex(32),
 }
+# Per-service Ed25519 keys for inventory's credential secret route (4.1, see
+# libs/servicetoken/signed.py). A pair, so not in SECRETS: the private key is
+# generated once and the public half is always derived from it again.
+SIGNERS = ("AUTOMATION", "TERMINAL")
+_SIGNING_KEY = r'''
+import base64, sys
+from cryptography.hazmat.primitives import serialization as s
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+cur = sys.stdin.read().strip()
+try:
+    key = s.load_der_private_key(base64.b64decode(cur), None)
+    assert isinstance(key, Ed25519PrivateKey)
+except Exception:
+    key = Ed25519PrivateKey.generate()
+priv = key.private_bytes(s.Encoding.DER, s.PrivateFormat.PKCS8, s.NoEncryption())
+pub = key.public_key().public_bytes(s.Encoding.DER, s.PublicFormat.SubjectPublicKeyInfo)
+print(base64.b64encode(priv).decode()); print(base64.b64encode(pub).decode())
+'''
+
+
+def signing_keys(settings: dict[str, str]) -> dict[str, str]:
+    """The <SVC>_SIGNING_KEY/_PUB values that are missing or out of step."""
+    env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(PREFIX / "services/identity-service/deps")}
+    out: dict[str, str] = {}
+    for svc in SIGNERS:
+        r = subprocess.run([str(PREFIX / "python/bin/python3"), "-c", _SIGNING_KEY], env=env, text=True,
+                           input=settings.get(f"{svc}_SIGNING_KEY", ""), capture_output=True)
+        if r.returncode != 0:
+            die(f"could not create the {svc.lower()} signing key: {r.stderr.strip()[-200:]}")
+        priv, pub = r.stdout.split()
+        for k, v in ((f"{svc}_SIGNING_KEY", priv), (f"{svc}_SIGNING_PUB", pub)):
+            if settings.get(k) != v:
+                out[k] = v
+    return out
+
+
 _PLAIN = re.compile(r"^[A-Za-z0-9_./:@%+=,-]*$")
 
 
@@ -350,6 +386,7 @@ def cmd_setup() -> int:
     for key, make in SECRETS.items():
         if not cur.get(key):
             v[key] = make()
+    v.update(signing_keys(cur))
     write_settings(set_values(lines, v))
     ok(f"settings written to {ENV_FILE} (root:root, 0600)")
     settings = read_settings()
@@ -546,6 +583,7 @@ def main(argv: list[str]) -> int:
         # Secrets added by a newer release (e.g. VAULT_FIELD_SECRET in 4.1). Never
         # replaces one that is set: see SECRETS.
         added = {k: make() for k, make in SECRETS.items() if not settings.get(k)}
+        added.update(signing_keys(settings))
         if added:
             write_settings(set_values(ENV_FILE.read_text().splitlines(), added))
             ok("generated " + ", ".join(sorted(added)))

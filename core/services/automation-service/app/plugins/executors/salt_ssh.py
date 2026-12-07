@@ -49,6 +49,12 @@ from app import _masking
 _SSH_OPTIONS_BASE = ["StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null"]
 
 
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
+
+
 def proxy_jump_spec(chain: list[dict]) -> str:
     """`ssh -J` value for a gateway chain: root ancestor first, target's own zone last.
 
@@ -246,7 +252,7 @@ async def _resolve_targets(request: RunRequest, publish_line: Callable) -> list:
             if not cid:
                 return None
             r = await client.get(f"/api/v1/internal/credentials/{cid}/secret",
-                                 headers={"X-Service-Token": tok})
+                                 headers={"X-Service-Token": tok, **_caller_headers()})
             return r.json() if r.status_code == 200 else None
 
         shared_sudo_cred = await _cred(sudo_credential_id) if sudo_credential_id else None

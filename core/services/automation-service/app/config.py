@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     automation_db_name: str = "seyalrun_automation"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs this service's calls to inventory's credential
+    # secret route (libs/servicetoken/signed.py). Only automation-service holds it.
+    automation_signing_key: str = ""
     identity_service_url: str = "http://identity-service:8101"
     inventory_service_url: str = "http://inventory-service:8102"
     recording_service_url: str = "http://recording-service:8104"

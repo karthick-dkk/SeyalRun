@@ -20,7 +20,7 @@ from libs.secrets.scope import HOLDERS, SERVICES, withheld_from
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "core"
-SECRET_NAME = re.compile(r"SECRET|PASSWORD|TOKEN|PEPPER|SALT|ACCESS_KEY")
+SECRET_NAME = re.compile(r"SECRET|PASSWORD|TOKEN|PEPPER|SALT|ACCESS_KEY|SIGNING_KEY$")
 NOT_SECRET = {"POSTURE_FEED_TRUSTED_KEYS"}  # public keys
 
 

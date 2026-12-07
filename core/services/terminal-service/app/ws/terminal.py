@@ -120,10 +120,18 @@ async def _inventory_get(path: str, settings, subject: str | None = None) -> Any
     signed token so inventory-service can attribute the credential fetch without
     trusting an unsigned header."""
     token = mint("terminal-service", "inventory-service", settings.service_jwt_secret, subject=subject)
+    headers = {"X-Service-Token": token}
+    if path.startswith("/internal/credentials/") and path.endswith("/secret") and settings.terminal_signing_key:
+        # inventory also wants proof that THIS service is calling, signed with
+        # terminal-service's own key (libs/servicetoken/signed.py). No key: no
+        # header, and inventory refuses the fetch with 403.
+        from libs.servicetoken.signed import CREDENTIAL_AUDIENCE, HEADER, mint_signed
+        headers[HEADER] = mint_signed("terminal-service", CREDENTIAL_AUDIENCE,
+                                      settings.terminal_signing_key, subject=subject)
     async with httpx.AsyncClient(timeout=5.0) as client:
         resp = await client.get(
             f"{settings.inventory_service_url}/api/v1{path}",
-            headers={"X-Service-Token": token},
+            headers=headers,
         )
     resp.raise_for_status()
     return resp.json()

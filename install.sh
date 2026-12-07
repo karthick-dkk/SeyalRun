@@ -269,6 +269,28 @@ if ! grep -qE '^VAULT_FIELD_SECRET=.+' .env; then
   ok "generated VAULT_FIELD_SECRET"
 fi
 
+# Per-service Ed25519 keys for inventory's credential secret route (4.1): each
+# private key goes only to its own service, so a token signed with it proves
+# which service is calling. The public half is always derived from the private
+# one. Same logic as ops/ensure-signing-keys.sh (inline: this script runs standalone).
+_sk_b64() { base64 | tr -d '\n'; }
+_sk_set() {
+  if grep -q "^$1=" .env; then
+    awk -v k="$1" -v v="$2" 'BEGIN{FS=OFS="="} $1==k {print k "=" v; next} {print}' .env > .env.sk && cat .env.sk > .env && rm -f .env.sk
+  else printf '%s=%s\n' "$1" "$2" >> .env; fi
+}
+for _svc in AUTOMATION TERMINAL; do
+  _priv=$(grep -E "^${_svc}_SIGNING_KEY=" .env | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
+  if [[ -z "$_priv" ]] || ! printf '%s' "$_priv" | base64 -d | openssl pkey -inform DER -noout 2>/dev/null; then
+    _priv=$(openssl genpkey -algorithm ed25519 -outform DER | _sk_b64)
+    _sk_set "${_svc}_SIGNING_KEY" "$_priv"
+    ok "generated ${_svc}_SIGNING_KEY"
+  fi
+  _pub=$(printf '%s' "$_priv" | base64 -d | openssl pkey -inform DER -pubout -outform DER | _sk_b64)
+  _cur=$(grep -E "^${_svc}_SIGNING_PUB=" .env | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
+  [[ "$_cur" == "$_pub" ]] || _sk_set "${_svc}_SIGNING_PUB" "$_pub"
+done
+
 # Redis auth (F-4). Runs for a fresh AND a reused .env, so an in-place upgrade
 # gains a password too; compose refuses to start Redis without one. Same logic
 # as ops/ensure-redis-password.sh (inline because this script runs standalone).

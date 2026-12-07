@@ -174,6 +174,32 @@ each other's `/proc/<pid>/environ`. There, unsetting the variables keeps
 secrets out of the wrong environments, but it does not stop a determined
 process.
 
+## Who may fetch a credential
+
+`GET /internal/credentials/{id}/secret` hands a host login to whoever calls it.
+Every service holds `SERVICE_JWT_SECRET`, so that service token only proves "some
+SeyalRun service". Since 4.1 the route also wants an `X-Caller-Token` signed with
+the caller's own Ed25519 key (`core/libs/servicetoken/signed.py`):
+
+| Caller | May | Key it holds |
+|---|---|---|
+| automation-service | read and write (`GET`, `PUT`) | `AUTOMATION_SIGNING_KEY` |
+| terminal-service | read (`GET`) | `TERMINAL_SIGNING_KEY` |
+| anyone else | nothing | none |
+
+inventory-service holds only the public halves, `AUTOMATION_SIGNING_PUB` and
+`TERMINAL_SIGNING_PUB`. If those are missing the route answers 503 rather than
+falling back to the shared secret. A missing or forged caller token gets 403.
+
+`install.sh`, `seyalrunctl setup` / `upgrade` and `ops/ensure-signing-keys.sh`
+create the keys. They derive each public half from its private key every time, so
+the two cannot drift apart. To replace a key, delete its `*_SIGNING_KEY` line and
+run one of them again, then restart the stack.
+
+This does not limit which credential automation or terminal can read: each
+still reaches every credential, because jobs and sessions need them. The same
+`/proc` caveat as above applies on bare metal.
+
 ## Rotating the `.env` key
 
 `ops/rotate-vault-key.sh` moves every secret under `ZA_VAULT_PASSWORD` /

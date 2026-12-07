@@ -37,6 +37,7 @@ fi
 # Redis auth (F-4): fresh or reused .env alike — compose won't start Redis without it.
 bash ops/ensure-redis-password.sh .env
 bash ops/ensure-vault-field-secret.sh .env
+bash ops/ensure-signing-keys.sh .env   # 4.1: per-service keys for the credential secret route
 
 # ── TLS cert (self-signed, staging only) ────────────────────────────────────
 mkdir -p tls

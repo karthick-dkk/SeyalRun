@@ -19,6 +19,7 @@ from libs.servicetoken import mint
 from . import _masking
 from ._ssh_exec import _known_hosts
 from .config import get_settings
+from app.credcaller import caller_headers
 
 LOST_ERRORS = (OSError, asyncssh.Error, asyncio.TimeoutError)
 
@@ -62,7 +63,7 @@ class HostSession:
 
     @staticmethod
     async def _secret_of(c: httpx.AsyncClient, cred_id: str) -> dict:
-        r = await c.get(f"/api/v1/internal/credentials/{cred_id}/secret")
+        r = await c.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers=caller_headers())
         if r.status_code != 200:
             raise HostSessionError("credential lookup failed")
         cred = r.json()

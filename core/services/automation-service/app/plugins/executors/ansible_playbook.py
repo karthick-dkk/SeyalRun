@@ -21,6 +21,12 @@ _TASK_RE = re.compile(r"^TASK \[(.*)\] \*+$")
 _RESULT_RE = re.compile(r"^(changed|ok|failed|fatal|skipping): \[([^\]\s]+)")
 
 
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
+
+
 class _DiffCollector:
     """Parses --check --diff output into {host: [{"task": ..., "diff": ...}]},
     for PCI DSS Phase D's change-control diff_summary. Ansible's default
@@ -226,7 +232,7 @@ class AnsiblePlaybookExecutor(ActionExecutor):
             if not cid:
                 return None
             cr = await client.get(f"/api/v1/internal/credentials/{cid}/secret",
-                                  headers={"X-Service-Token": tok})
+                                  headers={"X-Service-Token": tok, **_caller_headers()})
             return cr.json() if cr.status_code == 200 else None
 
         async def _resolve_login_cred(client, tok, hid):

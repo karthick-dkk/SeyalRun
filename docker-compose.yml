@@ -53,9 +53,11 @@ services:
     env_file: .env
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
+      AUTOMATION_SIGNING_KEY: ""
       REDIS_PASSWORD: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""
       ZABBIX_WEBHOOK_HMAC_SECRET: ""
@@ -86,10 +88,12 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       REDIS_PASSWORD: ""
       REDIS_URL: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       ZABBIX_MODULE_SECRET: ""
       ZABBIX_WEBHOOK_HMAC_SECRET: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -116,6 +120,7 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       JWT_SECRET: ""
       REDIS_PASSWORD: ""
       S3_ACCESS_KEY_ID: ""
@@ -159,9 +164,11 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       JWT_SECRET: ""
       REDIS_PASSWORD: ""
       REDIS_URL: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_FIELD_SECRET: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""
@@ -199,11 +206,13 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       DB_PASSWORD: ""
       JWT_SECRET: ""
       REDIS_PASSWORD: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_FIELD_SECRET: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""
@@ -330,6 +339,7 @@ services:
       REDIS_PASSWORD: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_FIELD_SECRET: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""
@@ -370,10 +380,12 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       JWT_SECRET: ""
       REDIS_PASSWORD: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_FIELD_SECRET: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""
@@ -409,11 +421,13 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       JWT_SECRET: ""
       REDIS_PASSWORD: ""
       REDIS_URL: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_FIELD_SECRET: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""
@@ -453,11 +467,13 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
       JWT_SECRET: ""
       REDIS_PASSWORD: ""
       REDIS_URL: ""
       S3_ACCESS_KEY_ID: ""
       S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
       VAULT_FIELD_SECRET: ""
       VAULT_SECRET_ID: ""
       VAULT_TOKEN: ""

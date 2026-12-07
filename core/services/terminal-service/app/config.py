@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     terminal_db_name: str = "seyalrun_terminal"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs this service's calls to inventory's credential
+    # secret route (libs/servicetoken/signed.py). Only terminal-service holds it.
+    terminal_signing_key: str = ""
 
     # SSH host-key verification. Empty = no verification (logs a warning). Set to a
     # known_hosts file path to enforce strict host-key checking (mitigates MITM).

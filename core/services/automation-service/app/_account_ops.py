@@ -15,6 +15,7 @@ import httpx
 
 from app import _masking
 from app._ssh_exec import run_command as _ssh_run
+from app.credcaller import caller_headers
 
 
 def _inv_token():
@@ -25,7 +26,7 @@ def _inv_token():
 
 
 async def get_secret(client: httpx.AsyncClient, token: str, cred_id: str) -> dict | None:
-    r = await client.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers={"X-Service-Token": token})
+    r = await client.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers={"X-Service-Token": token, **caller_headers()})
     if r.status_code != 200:
         return None
     data = r.json()
@@ -39,7 +40,7 @@ async def get_secret(client: httpx.AsyncClient, token: str, cred_id: str) -> dic
 async def host_admin_cred_id(client: httpx.AsyncClient, token: str, host_id: str) -> str | None:
     """Privileged login linked to the host ("default = the host's push account"): prefer a
     credential flagged as a push account, then any sudo-capable one, then the first linked."""
-    r = await client.get(f"/api/v1/credentials", params={"host_id": host_id}, headers={"X-Service-Token": token})
+    r = await client.get(f"/api/v1/credentials", params={"host_id": host_id}, headers={"X-Service-Token": token, **caller_headers()})
     if r.status_code != 200 or not r.json():
         return None
     creds = r.json()
@@ -86,7 +87,7 @@ def sudo_exec(cred: dict, script: str) -> tuple[str, str]:
 
 
 async def get_host(client: httpx.AsyncClient, token: str, host_id: str) -> dict | None:
-    r = await client.get(f"/api/v1/internal/hosts/{host_id}", headers={"X-Service-Token": token})
+    r = await client.get(f"/api/v1/internal/hosts/{host_id}", headers={"X-Service-Token": token, **caller_headers()})
     return r.json() if r.status_code == 200 else None
 
 

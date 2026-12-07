@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.deps import require_service_token
 from app.plugins.executors.ansible_playbook import run_ansible_playbook
+from app.credcaller import caller_headers
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
 
@@ -63,7 +64,7 @@ async def test_connection(payload: TestConnectionRequest):
             return TestConnectionResult(ok=False, output="no credential available to connect")
 
         cr = await client.get(f"/api/v1/internal/credentials/{cred_id}/secret",
-                              headers={"X-Service-Token": tok})
+                              headers={"X-Service-Token": tok, **caller_headers()})
         if cr.status_code != 200:
             return TestConnectionResult(ok=False, output="credential secret lookup failed")
         cred = cr.json()

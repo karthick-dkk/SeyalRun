@@ -12,6 +12,12 @@ from app import _masking
 from app._ssh_exec import run_command as _ssh_run
 
 
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
+
+
 class RotateSecretExecutor(ActionExecutor):
     name = "rotate_secret"
 
@@ -38,7 +44,7 @@ class RotateSecretExecutor(ActionExecutor):
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=10) as client:
             tok = mint("automation-service", "inventory-service", settings.service_jwt_secret)
 
-            subj_resp = await client.get(f"/api/v1/internal/credentials/{subject_cred_id}/secret", headers={"X-Service-Token": tok})
+            subj_resp = await client.get(f"/api/v1/internal/credentials/{subject_cred_id}/secret", headers={"X-Service-Token": tok, **_caller_headers()})
             if subj_resp.status_code != 200:
                 return RunResult(ok=False, output=f"subject credential lookup failed: {subj_resp.status_code}", exit_code=1)
             subject = subj_resp.json()
@@ -53,7 +59,7 @@ class RotateSecretExecutor(ActionExecutor):
                 admin_id = host_cred_map.get(hid) or request.credential_id or await host_admin_cred_id(client, tok, hid)
                 admin = None
                 if admin_id:
-                    ar = await client.get(f"/api/v1/internal/credentials/{admin_id}/secret", headers={"X-Service-Token": tok})
+                    ar = await client.get(f"/api/v1/internal/credentials/{admin_id}/secret", headers={"X-Service-Token": tok, **_caller_headers()})
                     if ar.status_code == 200:
                         admin = ar.json()
                 targets.append((resp.json(), admin))
@@ -144,7 +150,7 @@ class RotateSecretExecutor(ActionExecutor):
             upd_resp = await client.put(
                 f"/api/v1/internal/credentials/{subject_cred_id}/secret",
                 json={"secret": new_secret},
-                headers={"X-Service-Token": tok},
+                headers={"X-Service-Token": tok, **_caller_headers()},
             )
             if upd_resp.status_code not in (200, 204):
                 await publish_line(f"[warn] secret rotated on hosts but DB update failed: {upd_resp.status_code}")

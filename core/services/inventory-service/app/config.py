@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     # Signs identity-service's calls to inventory's vault field API. Only these two
     # services hold it (core/libs/secrets/scope.py); empty = the field API refuses.
     vault_field_secret: str = ""
+    # Public halves of the per-service Ed25519 keys that sign calls to the
+    # credential secret route (libs/servicetoken/signed.py). Not secret; empty =
+    # that service is refused.
+    automation_signing_pub: str = ""
+    terminal_signing_pub: str = ""
 
     za_vault_password: str = ""
     za_vault_salt: str = ""

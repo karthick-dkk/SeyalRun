@@ -16,6 +16,12 @@ from app import _masking
 from app._ssh_exec import run_command as _ssh_run
 
 
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
+
+
 def _kill_process_group(pid: int, sig: int) -> None:
     """See ansible_playbook.py's identical helper — a script can fork its own
     children (backgrounded commands, pipelines); killing only the tracked bash
@@ -143,7 +149,7 @@ class BashScriptExecutor(ActionExecutor):
                 await publish_line(f"[host:{host_id}] no credential available to connect")
                 return False, ""
 
-            cred_resp = await client.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers={"X-Service-Token": tok})
+            cred_resp = await client.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers={"X-Service-Token": tok, **_caller_headers()})
             if cred_resp.status_code != 200:
                 await publish_line(f"[host:{host_id}] credential lookup failed")
                 return False, ""
@@ -165,7 +171,7 @@ class BashScriptExecutor(ActionExecutor):
                     sudo_cred = cred
                 else:
                     sc_resp = await client.get(f"/api/v1/internal/credentials/{sudo_cred_id}/secret",
-                                               headers={"X-Service-Token": tok})
+                                               headers={"X-Service-Token": tok, **_caller_headers()})
                     if sc_resp.status_code != 200:
                         await publish_line(f"[host:{host_id}] sudo credential lookup failed")
                         return False, ""

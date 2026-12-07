@@ -35,6 +35,39 @@ async def service_token_claims(x_service_token: str | None = Header(default=None
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"invalid service token: {exc}") from exc
 
 
+def credential_caller(*allowed: str):
+    """Dependency: the X-Caller-Token signed with the calling service's OWN
+    Ed25519 key (libs.servicetoken.signed). The HS256 service token above only
+    proves "some SeyalRun service", and every service can mint one, so on the
+    credential secret routes it is not enough on its own.
+
+    503 when inventory has no verify keys (fail closed, never fall back to
+    HS256-only); 403 when the token is missing, forged or from a service that
+    may not call this route."""
+    from libs.servicetoken.signed import CREDENTIAL_AUDIENCE, CREDENTIAL_SIGNERS
+
+    allowed_set = set(allowed)
+
+    async def dep(x_caller_token: str | None = Header(default=None)) -> dict:
+        from libs.servicetoken.signed import verify_signed
+
+        settings = get_settings()
+        keys = {svc: getattr(settings, f"{prefix.lower()}_signing_pub", "")
+                for svc, prefix in CREDENTIAL_SIGNERS.items() if svc in allowed_set}
+        keys = {k: v for k, v in keys.items() if v}
+        if not keys:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail="credential caller keys are not configured")
+        if not x_caller_token:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="missing X-Caller-Token")
+        try:
+            return verify_signed(x_caller_token, CREDENTIAL_AUDIENCE, keys, allowed_set)
+        except ServiceTokenError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"caller not accepted: {exc}") from exc
+
+    return dep
+
+
 async def service_token_issuer(x_service_token: str | None = Header(default=None)) -> str:
     """Which service made this call, from the token's verified `iss`."""
     claims = await service_token_claims(x_service_token)

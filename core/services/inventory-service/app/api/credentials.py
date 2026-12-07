@@ -12,7 +12,7 @@ from libs.pluginbase import discover_plugins, CredentialKind
 from .. import audit
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_admin, require_service_token, service_token_claims
+from ..deps import credential_caller, require_admin, require_service_token
 from ..models import (
     ZACredential,
     ZACredentialHistory,
@@ -623,7 +623,7 @@ async def credential_reveal_authorized(
 async def get_credential_secret(
     credential_id: str,
     session: AsyncSession = Depends(get_session),
-    claims: dict = Depends(service_token_claims),
+    claims: dict = Depends(credential_caller("automation-service", "terminal-service")),
     x_user_id: str | None = Header(default=None),
     x_session_id: str | None = Header(default=None),
 ):
@@ -634,6 +634,10 @@ async def get_credential_secret(
     in the platform. It is audited as `credential.secret_issued`: without it the
     only recorded credential access is the human `/reveal` UI path, and the
     question "who used credential X, and when" has no answer for machine access.
+
+    The caller must also present an X-Caller-Token signed with its own Ed25519
+    key (deps.credential_caller): the shared HS256 service token alone would let
+    any compromised service read every credential. `claims` are that token's.
 
     Actor attribution comes from the token's signed `sub` claim. The X-User-Id
     header is only a migration fallback for callers not yet minting with a
@@ -699,6 +703,7 @@ async def update_credential_secret(
     payload: _SecretUpdatePayload,
     session: AsyncSession = Depends(get_session),
     actor_id: str = Header("", alias="X-User-Id"),
+    _caller: dict = Depends(credential_caller("automation-service")),
 ):
     """Re-encrypt and overwrite a credential secret — called exclusively by rotate_secret executor after all hosts updated."""
     result = await session.execute(select(ZACredential).where(ZACredential.id == credential_id))
