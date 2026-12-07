@@ -68,6 +68,15 @@ def get_user_id(x_user_id: str = Header(..., alias="X-User-Id")) -> str:
     return x_user_id
 
 
+def require_user(x_user_id: str = Header(default="", alias="X-User-Id")) -> str:
+    """A person must be behind this call. X-User-Id survives only when api-gateway
+    signed it (libs/servicetoken/gateway.py), so a service holding the shared
+    secret cannot use a route guarded by this on its own."""
+    if not x_user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="a signed-in user is required")
+    return x_user_id
+
+
 def get_user_name(x_user_name: str = Header(default="", alias="X-User-Name")) -> str:
     """Display name for audit rows only — never use it for an authorization decision."""
     return x_user_name

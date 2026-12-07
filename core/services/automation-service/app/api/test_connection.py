@@ -5,7 +5,7 @@ import asyncio
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.deps import require_service_token
+from app.deps import require_service_token, require_user
 from app.plugins.executors.ansible_playbook import run_ansible_playbook
 from app.credcaller import caller_headers
 
@@ -34,7 +34,7 @@ class TestConnectionResult(BaseModel):
     exit_code: int | None = None
 
 
-@router.post("/test-connection", response_model=TestConnectionResult)
+@router.post("/test-connection", response_model=TestConnectionResult, dependencies=[Depends(require_user)])
 async def test_connection(payload: TestConnectionRequest):
     """Synchronous Ansible-ping connectivity check — deliberately NOT routed
     through the job-run pipeline (no za_job_runs row, no Redis/WebSocket
