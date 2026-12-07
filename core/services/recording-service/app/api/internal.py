@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -75,7 +75,10 @@ class RecordingWrite(BaseModel):
     session_id: str
     frames: list[dict]
     duration_seconds: float
-    session: SessionMeta | None = None  # 4.1 terminal-service; older writers omit it
+    # 4.1 terminal-service; older writers omit it. Not validated here: a bad block
+    # must not cost the recording (terminal-service does not read the answer), so
+    # it is checked below and ignored when it does not fit.
+    session: dict | None = None
 
 
 @router.post("/recordings", status_code=status.HTTP_201_CREATED)
@@ -89,7 +92,14 @@ async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(ge
     size_bytes = len(canonical)
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    meta = payload.session.model_dump() if payload.session and payload.session.id == payload.session_id else None
+    meta = None
+    if payload.session is not None:
+        try:
+            m = SessionMeta.model_validate(payload.session)
+            if m.id == payload.session_id:
+                meta = m.model_dump()
+        except ValidationError:
+            logger.warning("recording %s: session block ignored (malformed)", payload.session_id)
     owner = {"owner_user_id": meta["user_id"], "host_id": meta["host_id"], "session_meta": meta} if meta else {}
 
     if existing:

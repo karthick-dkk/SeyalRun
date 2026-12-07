@@ -55,7 +55,9 @@ Type=simple
 User={user}
 Group=seyalrun
 EnvironmentFile=/etc/seyalrun/seyalrun.env
-{unset}{extra}ExecStart=/opt/seyalrun/bin/seyalrun-run {name} -m uvicorn app.main:app --host 127.0.0.1 --port {port}{uvicorn_extra}
+{unset}# The settings file holds every service's secrets: systemd reads it, the service may not.
+InaccessiblePaths=-/etc/seyalrun/seyalrun.env
+{extra}ExecStart=/opt/seyalrun/bin/seyalrun-run {name} -m uvicorn app.main:app --host 127.0.0.1 --port {port}{uvicorn_extra}
 Restart=on-failure
 RestartSec=3
 # Log files are shared between the two service users through the group.
@@ -115,8 +117,8 @@ def render(name: str, port: int, user: str) -> str:
     rw = "/var/log/seyalrun" if user != "seyalrun" else "/var/log/seyalrun /var/lib/seyalrun"
     withheld = withheld_from(name) if name in SCOPED else []
     # Secrets this service may not hold (core/libs/secrets/scope.py). Services
-    # that share the `seyalrun` user can still read each other's /proc/*/environ;
-    # this keeps them out of the process environment, it is not a boundary.
+    # that share the `seyalrun` user can still read each other's /proc/*/environ,
+    # so between those this is not a boundary; the settings file itself is root-only.
     unset = f"UnsetEnvironment={' '.join(withheld)}\n" if withheld else ""
     return UNIT.format(name=name, port=port, user=user, extra=extra, rw=rw, unset=unset,
                        uvicorn_extra=UVICORN_EXTRA.get(name, ""))

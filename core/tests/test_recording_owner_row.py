@@ -96,6 +96,11 @@ def test_owner_on_row_replaces_per_row_lookups(recsvc, monkeypatch):
             # A session block for another session id is ignored, not trusted.
             await recsvc.internal.write_recording(
                 W(session_id="mismatch", frames=[{"t": 0}], duration_seconds=1, session={**meta, "id": "other"}), db=db)
+            # A malformed block (null host) keeps the recording and is ignored.
+            r = await recsvc.internal.write_recording(
+                W(session_id="badblock", frames=[{"t": 0}], duration_seconds=1,
+                  session={**meta, "id": "badblock", "host_id": None}), db=db)
+            assert r["created"] is True
             # Pre-4.1 writers (old terminal-service, the Rust port) send no owner.
             await recsvc.internal.write_recording(W(session_id="old", frames=[{"t": 0}], duration_seconds=1), db=db)
             await recsvc.internal.write_recording(W(session_id="gone", frames=[{"t": 0}], duration_seconds=1), db=db)
@@ -106,19 +111,20 @@ def test_owner_on_row_replaces_per_row_lookups(recsvc, monkeypatch):
         assert (rows["new"].owner_user_id, rows["new"].host_id) == ("u1", "h1")
         assert rows["new"].session_meta["host_name"] == "web1"
         assert rows["mismatch"].owner_user_id is None
+        assert rows["badblock"].owner_user_id is None and rows["badblock"].frames == [{"t": 0}]
         assert rows["old"].owner_user_id is None
 
         # Admin list: only the rows without an owner are looked up.
         async with Session() as db:
             out = await recsvc.recordings.list_recordings(user_id="admin", role="admin", db=db)
-        assert sorted(calls) == ["gone", "mismatch", "old"]
+        assert sorted(calls) == ["badblock", "gone", "mismatch", "old"]
         assert {r.session_id: (r.session_info or {}).get("username") for r in out}["new"] == "alice"
 
         # The lookup filled "old"; a second list asks terminal-service only for the unknown ones.
         calls.clear()
         async with Session() as db:
             await recsvc.recordings.list_recordings(user_id="admin", role="admin", db=db)
-        assert sorted(calls) == ["gone", "mismatch"]
+        assert sorted(calls) == ["badblock", "gone", "mismatch"]
         async with Session() as db:
             old = (await db.execute(select(R).where(R.session_id == "old"))).scalar_one()
             assert (old.owner_user_id, old.host_id) == ("u1", "h1")
@@ -139,8 +145,14 @@ def test_owner_on_row_replaces_per_row_lookups(recsvc, monkeypatch):
 
         # Hourly backfill fills what terminal-service still knows.
         known["mismatch"] = {**known["old"], "id": "mismatch"}
-        async with Session() as db:
-            assert await recsvc.retention.backfill_owners(db, settings) == 1
+        recsvc.retention._backfill_before = None
+        # limit=1, newest first: "gone" and "badblock" stay unknown; the cursor moves
+        # past them instead of retrying them, so the third run reaches "mismatch".
+        got = []
+        for _ in range(3):
+            async with Session() as db:
+                got.append(await recsvc.retention.backfill_owners(db, settings, limit=1))
+        assert got == [0, 0, 1], got
         await engine.dispose()
 
     asyncio.run(run())
