@@ -46,6 +46,9 @@ struct AppState {
     started: Instant,
     requests: AtomicU64,
     errors: AtomicU64,
+    /// Owner backfill cursor: rows terminal-service no longer knows stay empty, so
+    /// each run continues below the last page instead of retrying them (as Python).
+    backfill_before: std::sync::Mutex<Option<DateTime<Utc>>>,
 }
 type S = Arc<AppState>;
 
@@ -159,8 +162,14 @@ async fn info_for(s: &AppState, id: &str, sid: &str, stored: Option<String>) -> 
 
 /// Hourly: fill owner/host on rows written without them. Returns how many were filled.
 async fn backfill_owners(s: &AppState) -> Result<u64, sqlx::Error> {
-    let rows = sqlx::query("SELECT id, session_id FROM za_recordings WHERE owner_user_id IS NULL LIMIT 500")
-        .fetch_all(&s.db).await?;
+    const LIMIT: usize = 500;
+    let before = *s.backfill_before.lock().unwrap();
+    let rows = sqlx::query("SELECT id, session_id, created_at FROM za_recordings
+        WHERE owner_user_id IS NULL AND ($1::timestamptz IS NULL OR created_at < $1)
+        ORDER BY created_at DESC LIMIT 500")
+        .bind(before).fetch_all(&s.db).await?;
+    *s.backfill_before.lock().unwrap() =
+        if rows.len() == LIMIT { rows.last().map(|r| r.get::<DateTime<Utc>, _>("created_at")) } else { None };
     let mut n = 0;
     for r in rows {
         let (id, sid): (String, String) = (r.get("id"), r.get("session_id"));
@@ -311,7 +320,9 @@ struct SessionMeta {
 #[derive(Deserialize)]
 struct RecordingWrite {
     session_id: String, frames: Vec<Map<String, Value>>, duration_seconds: f64,
-    #[serde(default)] session: Option<SessionMeta>,
+    // Not validated by the extractor: a bad block must not cost the recording
+    // (terminal-service does not read the answer). Checked below, ignored if it does not fit.
+    #[serde(default)] session: Option<Value>,
 }
 
 async fn write_recording(State(s): State<S>, Json(p): Json<RecordingWrite>) -> Result<(StatusCode, Json<Value>), ApiError> {
@@ -319,7 +330,14 @@ async fn write_recording(State(s): State<S>, Json(p): Json<RecordingWrite>) -> R
     let (canonical, digest) = digest_of(&frames);
     let size = canonical.len() as i32; // canonical form is pure ASCII: bytes == chars
     // A session block naming another session is ignored, not trusted.
-    let meta = p.session.filter(|m| m.id == p.session_id);
+    let meta = match p.session {
+        Some(v) => match serde_json::from_value::<SessionMeta>(v) {
+            Ok(m) if m.id == p.session_id => Some(m),
+            Ok(_) => None,
+            Err(_) => { tracing::warn!("recording {}: session block ignored (malformed)", p.session_id); None }
+        },
+        None => None,
+    };
     let (owner, host, meta_json) = match &meta {
         Some(m) => (Some(m.user_id.clone()), Some(m.host_id.clone()), serde_json::to_string(m).ok()),
         None => (None, None, None),
@@ -504,6 +522,7 @@ async fn main() {
         },
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().unwrap(),
         started: Instant::now(), requests: AtomicU64::new(0), errors: AtomicU64::new(0),
+        backfill_before: std::sync::Mutex::new(None),
     });
     let bg = state.clone();
     tokio::spawn(async move {
