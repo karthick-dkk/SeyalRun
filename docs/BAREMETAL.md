@@ -66,7 +66,7 @@ replaces existing secrets.
 |---|---|
 | `/opt/seyalrun` | Program files (read-only): Python runtime, services, dependencies |
 | `/usr/share/seyalrun/frontend` | The web UI, served by nginx |
-| `/etc/seyalrun/seyalrun.env` | All settings and secrets, including the vault key (`root:seyalrun`, 0640) |
+| `/etc/seyalrun/seyalrun.env` | All settings and secrets, including the vault key (`root:root`, 0600; systemd reads it and gives each service only its own secrets) |
 | `/etc/seyalrun/tls/` | Certificate and key nginx serves |
 | `/var/log/seyalrun/` | Service logs (JSON lines); also in the journal |
 | `/var/lib/seyalrun/` | Data the services keep on disk (posture feeds and uploads) |
