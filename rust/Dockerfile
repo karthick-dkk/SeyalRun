@@ -8,5 +8,7 @@ RUN cargo build --release --locked -p recording-service
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /src/target/release/recording-service /recording-service
 EXPOSE 8104
-USER nonroot
+# Same UID as the Python services (appuser 10001): the shared log volume and
+# recording-service.jsonl in it belong to that user.
+USER 10001:10001
 ENTRYPOINT ["/recording-service"]

@@ -59,4 +59,30 @@ check("list/get key sets identical", outs["py"][:2]==outs["rs"][:2], str(outs))
 for name,u in (("py",PY),("rs",RS)):
     r=call("POST",u,"/api/v1/internal/housekeeping/purge"); check(f"{name} purge shape", set(r.json())=={"purged"}, r.text)
     m=httpx.get(u+"/metrics").json(); check(f"{name} metrics keys", set(m)=={"requests_total","errors_total","uptime_seconds"}, str(m))
+# 8. owner on the row (4.1): the session block is stored, served without asking
+# terminal-service (down here), and identical across writers; a block for another
+# session is ignored; an update without one keeps the owner.
+def meta(sid): return {"id":sid,"user_id":"u-own","username":"alice","host_id":"h-1","host_name":"web1",
+                       "status":"closed","started_at":"2026-12-07T10:00:00+00:00","ended_at":None}
+own={}
+for name,u in (("py",PY),("rs",RS)):
+    sid=str(uuid.uuid4()); own[name]=sid
+    r=call("POST",u,"/api/v1/internal/recordings",json={"session_id":sid,"frames":frames,"duration_seconds":2,"session":meta(sid)})
+    check(f"{name} write with session 201", r.status_code==201, r.text)
+    r=call("POST",u,"/api/v1/internal/recordings",json={"session_id":sid,"frames":frames,"duration_seconds":2})
+    check(f"{name} update without session 201", r.status_code==201, r.text)
+    bad=str(uuid.uuid4())
+    call("POST",u,"/api/v1/internal/recordings",json={"session_id":bad,"frames":frames,"duration_seconds":2,"session":meta("other")})
+    o=subprocess.check_output(["/opt/homebrew/opt/postgresql@18/bin/psql","-h","127.0.0.1","-p","55432","-U","seyalrun","seyalrun_terminal","-Atc",f"select coalesce(owner_user_id,'-') from za_recordings where session_id='{bad}'"]).decode().strip()
+    check(f"{name} ignores a session block for another session", o=="-", o)
+    r=call("POST",u,"/api/v1/internal/recordings",json={"session_id":str(uuid.uuid4()),"frames":frames,"duration_seconds":2,"session":{"id":"x"}})
+    check(f"{name} malformed session block 422", r.status_code==422, r.text[:120])
+def orow(sid): return subprocess.check_output(["/opt/homebrew/opt/postgresql@18/bin/psql","-h","127.0.0.1","-p","55432","-U","seyalrun","seyalrun_terminal","-Atc",f"select owner_user_id,host_id,session_meta::jsonb::text from za_recordings where session_id='{sid}'"]).decode().strip()
+a,b=orow(own["py"]).replace(own["py"],"SID"),orow(own["rs"]).replace(own["rs"],"SID")
+check("owner/host/session_meta identical across writers", a==b and a.startswith("u-own|h-1|"), f"{a} vs {b}")
+for name,u in (("py",PY),("rs",RS)):
+    for sid in own.values():
+        hh={**H,"X-User-Id":"u1","X-User-Role":"admin"}
+        lst=httpx.get(u+"/api/v1/recordings",headers=hh,params={"session_id":sid}).json()
+        check(f"{name} serves stored session_info {sid[:6]}", lst and lst[0]["session_info"]==meta(sid), str(lst)[:200])
 print("FAILS:",fails)

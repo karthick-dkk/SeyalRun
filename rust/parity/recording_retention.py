@@ -1,7 +1,9 @@
 import jwt,time,httpx,uuid,subprocess,boto3
 S="interop-secret-interop-secret-1234"
 H={"X-Service-Token":jwt.encode({"iss":"x","aud":"recording-service","exp":int(time.time())+600},S,algorithm="HS256")}
-AH={**H,"X-User-Id":"u","X-User-Role":"admin"}; RS="http://127.0.0.1:8204"
+import os
+AH={**H,"X-User-Id":"u","X-User-Role":"admin"}
+RS=os.environ.get("TARGET","http://127.0.0.1:8204")  # TARGET=http://127.0.0.1:8104 runs it against Python
 PSQL=["/opt/homebrew/opt/postgresql@18/bin/psql","-h","127.0.0.1","-p","55432","-U","seyalrun","seyalrun_terminal","-Atc"]
 s3=boto3.client("s3",endpoint_url="http://127.0.0.1:59000",aws_access_key_id="k",aws_secret_access_key="s",region_name="us-east-1")
 def sql(q): return subprocess.check_output(PSQL+[q]).decode().strip()

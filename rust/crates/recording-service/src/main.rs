@@ -1,10 +1,11 @@
 //! Rust port of core/services/recording-service (spike).
 //!
 //! Same routes, headers, status codes and JSON shapes as the FastAPI service,
-//! same database (Alembic still owns the schema). Not yet ported: the JSONL file log
-//! (logs go to stdout as JSON).
+//! same database (Alembic still owns the schema). Logs go to stdout and to
+//! LOG_PATH as JSON lines, in libs/securelog's shape.
 
 mod canon;
+mod log;
 mod s3;
 
 use axum::{
@@ -140,6 +141,36 @@ async fn session_info(s: &AppState, sid: &str) -> Option<Value> {
     if resp.status() == 200 { resp.json().await.ok() } else { None }
 }
 
+/// Owner/host of a recording: from the row when it was written with them (4.1),
+/// else one terminal-service lookup that then fills the row. None = unknown,
+/// and callers fail closed for non-admins.
+async fn info_for(s: &AppState, id: &str, sid: &str, stored: Option<String>) -> Option<Value> {
+    if let Some(v) = stored.and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|v| v.is_object()) {
+        return Some(v);
+    }
+    let info = session_info(s, sid).await?;
+    if let (Some(owner), Some(host)) = (info["user_id"].as_str(), info["host_id"].as_str()) {
+        let r = sqlx::query("UPDATE za_recordings SET owner_user_id = $2, host_id = $3, session_meta = $4::text::json WHERE id = $1")
+            .bind(id).bind(owner).bind(host).bind(info.to_string()).execute(&s.db).await;
+        if let Err(e) = r { tracing::warn!("could not store recording owner: {e}"); }
+    }
+    Some(info)
+}
+
+/// Hourly: fill owner/host on rows written without them. Returns how many were filled.
+async fn backfill_owners(s: &AppState) -> Result<u64, sqlx::Error> {
+    let rows = sqlx::query("SELECT id, session_id FROM za_recordings WHERE owner_user_id IS NULL LIMIT 500")
+        .fetch_all(&s.db).await?;
+    let mut n = 0;
+    for r in rows {
+        let (id, sid): (String, String) = (r.get("id"), r.get("session_id"));
+        if let Some(i) = info_for(s, &id, &sid, None).await {
+            if i["user_id"].as_str().is_some() && i["host_id"].as_str().is_some() { n += 1; }
+        }
+    }
+    Ok(n)
+}
+
 // ---- public API ---------------------------------------------------------
 
 #[derive(Serialize)]
@@ -153,7 +184,7 @@ struct RecordingOut {
     session_info: Option<Value>,
 }
 
-const COLS: &str = "id, session_id, format, duration_seconds::float8 AS duration_seconds, size_bytes, created_at";
+const COLS: &str = "id, session_id, format, duration_seconds::float8 AS duration_seconds, size_bytes, created_at, session_meta::text AS session_meta";
 
 fn row_out(r: &sqlx::postgres::PgRow, info: Option<Value>) -> RecordingOut {
     RecordingOut {
@@ -178,8 +209,8 @@ async fn list_recordings(State(s): State<S>, h: HeaderMap, Query(q): Query<ListQ
 
     let mut out = Vec::new();
     for r in &rows {
-        let sid: String = r.get("session_id");
-        let info = session_info(&s, &sid).await;
+        let (id, sid): (String, String) = (r.get("id"), r.get("session_id"));
+        let info = info_for(&s, &id, &sid, r.get("session_meta")).await;
         if info.is_none() && !admin { continue; } // fail closed
         if let Some(i) = &info {
             let host = i["host_id"].as_str();
@@ -221,17 +252,17 @@ async fn get_recording(State(s): State<S>, h: HeaderMap, Path(id): Path<String>)
     let row = sqlx::query(&format!("SELECT {COLS} FROM za_recordings WHERE id = $1")).bind(&id)
         .fetch_optional(&s.db).await.map_err(internal)?
         .ok_or(ApiError(StatusCode::NOT_FOUND, "recording not found"))?;
-    let info = session_info(&s, row.get("session_id")).await;
+    let info = info_for(&s, &id, row.get("session_id"), row.get("session_meta")).await;
     authorize_view(&s, &h, &info).await?;
     Ok(Json(row_out(&row, info)))
 }
 
 async fn get_frames(State(s): State<S>, h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
     user_id(&h)?;
-    let row = sqlx::query("SELECT session_id, format, storage_location, storage_key, frames::text AS frames, duration_seconds::float8 AS d FROM za_recordings WHERE id = $1")
+    let row = sqlx::query("SELECT session_id, format, storage_location, storage_key, frames::text AS frames, duration_seconds::float8 AS d, session_meta::text AS session_meta FROM za_recordings WHERE id = $1")
         .bind(&id).fetch_optional(&s.db).await.map_err(internal)?
         .ok_or(ApiError(StatusCode::NOT_FOUND, "recording not found"))?;
-    let info = session_info(&s, row.get("session_id")).await;
+    let info = info_for(&s, &id, row.get("session_id"), row.get("session_meta")).await;
     authorize_view(&s, &h, &info).await?;
     let loc: String = row.get("storage_location");
     let key: String = row.get("storage_key");
@@ -269,22 +300,44 @@ async fn verify_recording(State(s): State<S>, Path(sid): Path<String>) -> Result
     Ok(Json(json!({ "ok": ok, "session_id": sid, "expected": expected, "actual": actual })))
 }
 
+/// Session info terminal-service sends with the frames (4.1); same keys as its
+/// /internal/sessions/{id} answer and as Python's SessionMeta.
+#[derive(Deserialize, Serialize)]
+struct SessionMeta {
+    id: String, user_id: String, username: Option<String>, host_id: String, host_name: Option<String>,
+    status: Option<String>, started_at: Option<String>, ended_at: Option<String>,
+}
+
 #[derive(Deserialize)]
-struct RecordingWrite { session_id: String, frames: Vec<Map<String, Value>>, duration_seconds: f64 }
+struct RecordingWrite {
+    session_id: String, frames: Vec<Map<String, Value>>, duration_seconds: f64,
+    #[serde(default)] session: Option<SessionMeta>,
+}
 
 async fn write_recording(State(s): State<S>, Json(p): Json<RecordingWrite>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let frames = Value::Array(p.frames.into_iter().map(Value::Object).collect());
     let (canonical, digest) = digest_of(&frames);
     let size = canonical.len() as i32; // canonical form is pure ASCII: bytes == chars
-    // Atomic upsert; xmax = 0 means the row was inserted, not updated.
+    // A session block naming another session is ignored, not trusted.
+    let meta = p.session.filter(|m| m.id == p.session_id);
+    let (owner, host, meta_json) = match &meta {
+        Some(m) => (Some(m.user_id.clone()), Some(m.host_id.clone()), serde_json::to_string(m).ok()),
+        None => (None, None, None),
+    };
+    // Atomic upsert; xmax = 0 means the row was inserted, not updated. An update
+    // without a session block keeps the owner already stored.
     let row = sqlx::query(
-        "INSERT INTO za_recordings (id, session_id, format, frames, duration_seconds, size_bytes, frames_sha256, created_at)
-         VALUES ($1, $2, 'frames_v1', $3::text::json, $4::float8::numeric, $5, $6, now())
+        "INSERT INTO za_recordings (id, session_id, format, frames, duration_seconds, size_bytes, frames_sha256, created_at,
+                                    owner_user_id, host_id, session_meta)
+         VALUES ($1, $2, 'frames_v1', $3::text::json, $4::float8::numeric, $5, $6, now(), $7, $8, $9::text::json)
          ON CONFLICT (session_id) DO UPDATE SET frames = EXCLUDED.frames, duration_seconds = EXCLUDED.duration_seconds,
-           size_bytes = EXCLUDED.size_bytes, format = 'frames_v1', frames_sha256 = EXCLUDED.frames_sha256
+           size_bytes = EXCLUDED.size_bytes, format = 'frames_v1', frames_sha256 = EXCLUDED.frames_sha256,
+           owner_user_id = COALESCE(EXCLUDED.owner_user_id, za_recordings.owner_user_id),
+           host_id = COALESCE(EXCLUDED.host_id, za_recordings.host_id),
+           session_meta = COALESCE(EXCLUDED.session_meta, za_recordings.session_meta)
          RETURNING id, (xmax = 0) AS created")
         .bind(uuid::Uuid::new_v4().to_string()).bind(&p.session_id).bind(frames.to_string())
-        .bind(p.duration_seconds).bind(size).bind(&digest)
+        .bind(p.duration_seconds).bind(size).bind(&digest).bind(owner).bind(host).bind(meta_json)
         .fetch_one(&s.db).await.map_err(internal)?;
     let created: bool = row.get("created");
     Ok((StatusCode::CREATED, Json(json!({ "id": row.get::<String, _>("id"), "created": created }))))
@@ -417,7 +470,13 @@ async fn main() {
             }).unwrap_or(false);
         std::process::exit(if ok { 0 } else { 1 });
     }
-    tracing_subscriber::fmt().json().with_env_filter(env("LOG_LEVEL", "info").to_lowercase()).init();
+    {
+        use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+        tracing_subscriber::registry()
+            .with(EnvFilter::new(env("LOG_LEVEL", "info").to_lowercase()))
+            .with(log::JsonLines::new(SERVICE, &env("LOG_PATH", "/var/log/seyalrun/recording-service.jsonl")))
+            .init();
+    }
     let ssl = match env("DB_SSLMODE", "require").as_str() {
         "disable" => PgSslMode::Disable, "prefer" => PgSslMode::Prefer,
         "verify-ca" => PgSslMode::VerifyCa, "verify-full" => PgSslMode::VerifyFull,
@@ -450,6 +509,11 @@ async fn main() {
     tokio::spawn(async move {
         loop {
             if let Err(e) = purge(&bg).await { tracing::error!("retention purge error: {e}"); }
+            match backfill_owners(&bg).await {
+                Ok(n) if n > 0 => tracing::info!("recording owners backfilled: {n}"),
+                Ok(_) => {}
+                Err(e) => tracing::error!("recording owner backfill error: {e}"),
+            }
             if let Err(e) = tier(&bg).await { tracing::error!("recording tier loop error: {e}"); }
             tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }
