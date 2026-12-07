@@ -13,6 +13,7 @@ from libs.servicetoken import mint
 
 from .config import get_settings
 from .deps import Caller
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +35,13 @@ async def close() -> None:
 
 
 def _token(audience: str, subject: str | None = None) -> dict:
-    return {"X-Service-Token": mint("posture-service", audience, get_settings().service_jwt_secret,
-                                    subject=subject)}
+    s = get_settings()
+    h = {"X-Service-Token": mint("posture-service", audience, s.service_jwt_secret, subject=subject)}
+    if audience == "automation-service":
+        # automation's /internal endpoints also want proof that posture-service
+        # itself is calling, signed with its own key (libs/servicetoken/signed.py).
+        h.update(caller_header("posture-service", AUTOMATION_INTERNAL_AUDIENCE, s.posture_signing_key, subject))
+    return h
 
 
 def _upstream_error(name: str, exc: Exception) -> HTTPException:

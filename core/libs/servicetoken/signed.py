@@ -1,4 +1,7 @@
-"""Per-service Ed25519 caller tokens for inventory's credential secret route.
+"""Per-service Ed25519 caller tokens.
+
+Guards inventory's credential secret route and automation-service's internal
+endpoints (which start jobs that use credentials).
 
 Every service holds SERVICE_JWT_SECRET, so an HS256 service token only proves
 "some SeyalRun service". `/internal/credentials/{id}/secret` hands out host
@@ -31,14 +34,22 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .token import ServiceTokenError
 
 CREDENTIAL_AUDIENCE = "inventory-service/credential-secret"
+AUTOMATION_INTERNAL_AUDIENCE = "automation-service/internal"
 HEADER = "X-Caller-Token"
 DEFAULT_TTL_SECONDS = 60
 
-# Service name -> env prefix of its key pair (<PREFIX>_SIGNING_KEY / <PREFIX>_SIGNING_PUB).
-CREDENTIAL_SIGNERS = {
+# Every service that signs: name -> env prefix of its key pair
+# (<PREFIX>_SIGNING_KEY / <PREFIX>_SIGNING_PUB). ops/ensure-signing-keys.sh,
+# install.sh and seyalrunctl generate exactly these (tests/test_credential_caller_keys.py).
+SIGNERS = {
     "automation-service": "AUTOMATION",
     "terminal-service": "TERMINAL",
+    "identity-service": "IDENTITY",
+    "inventory-service": "INVENTORY",
+    "zabbix-integration-service": "ZABBIX",
+    "posture-service": "POSTURE",
 }
+CREDENTIAL_SIGNERS = {k: SIGNERS[k] for k in ("automation-service", "terminal-service")}
 
 
 def _private(value: str) -> Ed25519PrivateKey:
@@ -64,6 +75,24 @@ def mint_signed(issuer: str, audience: str, private_key: str, subject: str | Non
     if subject:
         payload["sub"] = subject
     return jwt.encode(payload, _private(private_key), algorithm="EdDSA")
+
+
+def caller_header(issuer: str, audience: str, private_key: str, subject: str | None = None) -> dict[str, str]:
+    """{X-Caller-Token: ...}, or {} when this service has no key (the callee then
+    refuses with 403, which callers already handle as a failed call)."""
+    if not private_key:
+        return {}
+    return {HEADER: mint_signed(issuer, audience, private_key, subject=subject)}
+
+
+def public_keys(settings, services) -> dict[str, str]:
+    """Configured <prefix>_signing_pub values for `services`, read from a settings object."""
+    out = {}
+    for svc in services:
+        v = getattr(settings, f"{SIGNERS[svc].lower()}_signing_pub", "")
+        if v:
+            out[svc] = v
+    return out
 
 
 def verify_signed(token: str, audience: str, public_keys: dict[str, str], allowed: set[str]) -> dict:

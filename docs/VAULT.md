@@ -196,6 +196,28 @@ create the keys. They derive each public half from its private key every time, s
 the two cannot drift apart. To replace a key, delete its `*_SIGNING_KEY` line and
 run one of them again, then restart the stack.
 
+### Who may start a job
+
+automation-service's `/internal` endpoints start jobs that run with stored
+credentials, so they use the same scheme with audience
+`automation-service/internal`:
+
+| Endpoint | Callers |
+|---|---|
+| `POST /internal/job-runs` | inventory (rotation), zabbix-integration (triggers, webhooks) |
+| `GET /internal/job-runs/{id}` | posture, zabbix-integration |
+| `POST /internal/notifications` | identity, inventory, posture |
+| `/internal/posture/*` | posture |
+
+Each of those services holds its own `<NAME>_SIGNING_KEY` (`IDENTITY`,
+`INVENTORY`, `ZABBIX`, `POSTURE`), and automation holds the `*_SIGNING_PUB`
+halves. The list of signers is `SIGNERS` in `core/libs/servicetoken/signed.py`.
+
+The routes that api-gateway forwards for logged-in users (`/job-runs`,
+`/test-connection` and so on) still trust the shared secret and the user
+headers it carries. A service holding `SERVICE_JWT_SECRET` can still call
+those directly while claiming to be an admin.
+
 This does not limit which credential automation or terminal can read: each
 still reaches every credential, because jobs and sessions need them. The same
 `/proc` caveat as above applies on bare metal.

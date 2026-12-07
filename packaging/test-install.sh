@@ -95,7 +95,8 @@ DOCKERFILE
   check "identity-service holds the field secret" $X sh -c 'p=$(systemctl show -p MainPID --value seyalrun-identity-service); tr "\\0" "\\n" < /proc/$p/environ | grep -qE "^VAULT_FIELD_SECRET=."'
   check "credential signing keys generated" $X sh -c 'grep -qE "^AUTOMATION_SIGNING_KEY=.{20,}" /etc/seyalrun/seyalrun.env && grep -qE "^TERMINAL_SIGNING_PUB=.{20,}" /etc/seyalrun/seyalrun.env'
   check "automation-service holds only its own signing key" $X sh -c 'p=$(systemctl show -p MainPID --value seyalrun-automation-service); e=$(tr "\\0" "\\n" < /proc/$p/environ); echo "$e" | grep -qE "^AUTOMATION_SIGNING_KEY=." && ! echo "$e" | grep -qE "^TERMINAL_SIGNING_KEY="'
-  check "metrics-service holds no signing key" $X sh -c 'p=$(systemctl show -p MainPID --value seyalrun-metrics-service); ! tr "\\0" "\\n" < /proc/$p/environ | grep -qE "^(AUTOMATION|TERMINAL)_SIGNING_KEY="'
+  check "metrics-service holds no signing key" $X sh -c 'p=$(systemctl show -p MainPID --value seyalrun-metrics-service); ! tr "\\0" "\\n" < /proc/$p/environ | grep -qE "^[A-Z]+_SIGNING_KEY="'
+  check "posture-service holds only its own signing key" $X sh -c 'p=$(systemctl show -p MainPID --value seyalrun-posture-service); e=$(tr "\\0" "\\n" < /proc/$p/environ); [ "$(echo "$e" | grep -E "^[A-Z]+_SIGNING_KEY=." | cut -d= -f1)" = POSTURE_SIGNING_KEY ]'
   check "no secret is left empty" $X sh -c '! grep -E "^(JWT_SECRET|SERVICE_JWT_SECRET|API_TOKEN_PEPPER|ZA_VAULT_PASSWORD|ZA_VAULT_SALT)=$" /etc/seyalrun/seyalrun.env'
   check "services listen on loopback only" $X sh -c '! (ss -ltnH 2>/dev/null || netstat -ltn) | grep -E ":(8000|810[1-8]|8110)\b" | grep -vE "127\.0\.0\.1|\[::1\]"'
 
@@ -140,7 +141,7 @@ DOCKERFILE
   check "services are back after the reinstall" $X seyalrunctl status
   [[ "$($X sh -c 'grep ^ZA_VAULT_PASSWORD= /etc/seyalrun/seyalrun.env | sha256sum')" == "$SECRET_BEFORE" ]] && pass "the vault key was not regenerated" || fail "vault key changed on reinstall"
   check "upgrade added VAULT_FIELD_SECRET" $X sh -c 'grep -qE "^VAULT_FIELD_SECRET=[0-9a-f]{64}$" /etc/seyalrun/seyalrun.env'
-  check "upgrade added the credential signing keys" $X sh -c 'grep -qE "^AUTOMATION_SIGNING_PUB=.{20,}" /etc/seyalrun/seyalrun.env && grep -qE "^TERMINAL_SIGNING_KEY=.{20,}" /etc/seyalrun/seyalrun.env'
+  check "upgrade added the credential signing keys" $X sh -c 'for p in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE; do grep -qE "^${p}_SIGNING_KEY=.{20,}" /etc/seyalrun/seyalrun.env && grep -qE "^${p}_SIGNING_PUB=.{20,}" /etc/seyalrun/seyalrun.env || exit 1; done'
   check "upgrade made the settings file root:root 0600" $X sh -c '[ "$(stat -c %U:%G:%a /etc/seyalrun/seyalrun.env)" = root:root:600 ]'
   if [[ $fmt == deb ]]; then $X sh -c "DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq seyalrun" >/dev/null 2>&1; else $X dnf remove -y -q seyalrun >/dev/null 2>&1; fi
   check "removal stops the services" sh -c "! $X systemctl is-active --quiet seyalrun-api-gateway.service"

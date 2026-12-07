@@ -279,7 +279,7 @@ _sk_set() {
     awk -v k="$1" -v v="$2" 'BEGIN{FS=OFS="="} $1==k {print k "=" v; next} {print}' .env > .env.sk && cat .env.sk > .env && rm -f .env.sk
   else printf '%s=%s\n' "$1" "$2" >> .env; fi
 }
-for _svc in AUTOMATION TERMINAL; do
+for _svc in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE; do
   _priv=$(grep -E "^${_svc}_SIGNING_KEY=" .env | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
   if [[ -z "$_priv" ]] || ! printf '%s' "$_priv" | base64 -d | openssl pkey -inform DER -noout 2>/dev/null; then
     _priv=$(openssl genpkey -algorithm ed25519 -outform DER | _sk_b64)

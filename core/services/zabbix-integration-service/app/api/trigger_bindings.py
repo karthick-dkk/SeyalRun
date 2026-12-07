@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.deps import require_service_token, get_user_id, get_user_role
 from app.models import ZAZabbixTriggerBinding, binding_accountable_ids, with_editor
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
 
@@ -162,7 +163,7 @@ async def manual_trigger(
                 "target_host_ids": target_host_ids,
                 "accountable_user_ids": binding_accountable_ids(binding),
             },
-            headers={"X-Service-Token": tok},
+            headers={"X-Service-Token": tok, **caller_header("zabbix-integration-service", AUTOMATION_INTERNAL_AUDIENCE, settings.zabbix_signing_key)},
         )
         if resp.status_code not in (200, 202):
             raise HTTPException(status_code=502, detail=f"automation dispatch failed: {resp.text}")

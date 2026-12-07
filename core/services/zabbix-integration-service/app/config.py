@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     automation_db_name: str = "seyalrun_automation"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs this service's calls to automation-service's /internal
+    # endpoints (libs/servicetoken/signed.py). Only zabbix-integration-service holds it.
+    zabbix_signing_key: str = ""
     automation_service_url: str = "http://automation-service:8105"
     inventory_service_url: str = "http://inventory-service:8102"
     identity_service_url: str = "http://identity-service:8101"

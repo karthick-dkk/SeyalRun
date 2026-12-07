@@ -44,12 +44,17 @@ HOLDERS: dict[str, frozenset[str]] = {
     # Signs identity-service's calls to the vault field API (seal/open MFA seeds and
     # mail credentials). SERVICE_JWT_SECRET cannot: every service holds it.
     "VAULT_FIELD_SECRET": frozenset({"identity-service", "inventory-service"}),
-    # Per-service Ed25519 keys for inventory's credential secret route
+    # Per-service Ed25519 keys (libs/servicetoken/signed.py) for inventory's credential
+    # secret route and automation-service's /internal endpoints
     # (libs/servicetoken/signed.py): each private key stays with its own service, or
     # the signature would again prove nothing about who is calling. The *_SIGNING_PUB
     # halves are public and need no scope.
     "AUTOMATION_SIGNING_KEY": frozenset({"automation-service"}),
     "TERMINAL_SIGNING_KEY": frozenset({"terminal-service"}),
+    "IDENTITY_SIGNING_KEY": frozenset({"identity-service"}),
+    "INVENTORY_SIGNING_KEY": frozenset({"inventory-service"}),
+    "ZABBIX_SIGNING_KEY": frozenset({"zabbix-integration-service"}),
+    "POSTURE_SIGNING_KEY": frozenset({"posture-service"}),
     "ZABBIX_API_TOKEN": frozenset({"identity-service", "inventory-service", "zabbix-integration-service"}),
     "ZABBIX_WEBHOOK_HMAC_SECRET": frozenset({"zabbix-integration-service"}),
     "ZABBIX_MODULE_SECRET": frozenset({"identity-service"}),

@@ -17,6 +17,7 @@ from ..database import get_session
 from ..deps import require_admin, require_service_token
 from ..models import ZACredential, ZACredentialHistory, ZACredentialHostLink, ZARotationPolicy
 from ..schemas import CredentialHistoryOut, RotationPolicyIn
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
 router = APIRouter(tags=["rotation"], dependencies=[Depends(require_service_token)])
 
@@ -127,7 +128,7 @@ async def _dispatch_rotation(session: AsyncSession, credential_id: str, triggere
                 # same file (/api/v1/job-templates, /api/v1/internal/notifications)
                 # get it right, which is how the typo survived review.
                 "/api/v1/internal/job-runs",
-                headers={"X-Service-Token": token},
+                headers={"X-Service-Token": token, **caller_header("inventory-service", AUTOMATION_INTERNAL_AUDIENCE, settings.inventory_signing_key)},
                 json={
                     "job_template_id": template_id,
                     "triggered_by": triggered_by,
@@ -190,7 +191,7 @@ async def _notify_rotation_due(cred: ZACredential, settings) -> None:
         try:
             await client.post(
                 "/api/v1/internal/notifications",
-                headers={"X-Service-Token": token},
+                headers={"X-Service-Token": token, **caller_header("inventory-service", AUTOMATION_INTERNAL_AUDIENCE, settings.inventory_signing_key)},
                 json={
                     "severity": "medium",
                     "title": f"Credential rotation due: {cred.name or cred.username}",

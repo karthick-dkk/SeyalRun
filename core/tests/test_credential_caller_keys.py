@@ -226,3 +226,127 @@ def test_key_generation_is_idempotent_and_derives_the_public_half(tmp_path, runn
     tok = mint_signed("automation-service", CREDENTIAL_AUDIENCE, vals["AUTOMATION_SIGNING_KEY"])
     assert verify_signed(tok, CREDENTIAL_AUDIENCE, {"automation-service": vals["AUTOMATION_SIGNING_PUB"]},
                          {"automation-service"})["iss"] == "automation-service"
+
+
+# ── automation-service /internal endpoints ───────────────────────────────────
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, SIGNERS  # noqa: E402
+
+KEYS = {svc: _pair() for svc in ("identity-service", "inventory-service", "zabbix-integration-service",
+                                 "posture-service", "metrics-service")}
+AUTO_ALIAS = "auto_internalcaller_app"
+
+
+class _Empty:
+    async def get(self, *_a, **_k):
+        return None
+
+    async def execute(self, *_a, **_k):
+        raise AssertionError("not reached in these tests")
+
+
+@pytest.fixture(scope="module")
+def auto():
+    for m in ("fastapi", "sqlalchemy", "pydantic_settings"):
+        pytest.importorskip(m)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    mp = pytest.MonkeyPatch()
+    env = {"DB_ENGINE": "postgres", "DB_PASSWORD": "x", "SERVICE_JWT_SECRET": SECRET, "LOG_PATH": os.devnull}
+    for svc, (_, pub) in KEYS.items():
+        if svc in SIGNERS:
+            env[f"{SIGNERS[svc]}_SIGNING_PUB"] = pub
+    for k, v in env.items():
+        mp.setenv(k, v)
+    root = CORE / "services/automation-service/app"
+    spec = importlib.util.spec_from_file_location(AUTO_ALIAS, root / "__init__.py", submodule_search_locations=[str(root)])
+    mod = importlib.util.module_from_spec(spec)
+    # The service imports itself as `app`; alias that for the duration.
+    saved = {k: v for k, v in sys.modules.items() if k == "app" or k.startswith("app.")}
+    for k in saved:
+        del sys.modules[k]
+    sys.modules[AUTO_ALIAS] = mod
+    sys.modules["app"] = mod
+    spec.loader.exec_module(mod)
+    from libs.dbcore import Base
+    before = set(Base.metadata.tables)
+    try:
+        importlib.import_module("app.config").get_settings.cache_clear()
+        internal = importlib.import_module("app.api.internal")
+        database = importlib.import_module("app.database")
+    except Exception as exc:  # noqa: BLE001 - a dependency this venv lacks
+        pytest.skip(f"automation app not importable here: {exc}")
+    api = FastAPI()
+    api.include_router(internal.router, prefix="/api/v1")
+
+    async def no_db():
+        yield _Empty()
+    api.dependency_overrides[database.get_session] = no_db
+    try:
+        yield TestClient(api)
+    finally:
+        for k in [k for k in sys.modules if k in (AUTO_ALIAS, "app") or k.startswith(("app.", AUTO_ALIAS + "."))]:
+            del sys.modules[k]
+        sys.modules.update(saved)
+        for name in set(Base.metadata.tables) - before:
+            Base.metadata.remove(Base.metadata.tables[name])
+        mp.undo()
+
+
+def _as(svc, key=None):
+    h = {"X-Service-Token": mint(svc, "automation-service", SECRET)}
+    h["X-Caller-Token"] = mint_signed(svc, AUTOMATION_INTERNAL_AUDIENCE, key or KEYS[svc][0])
+    return h
+
+
+# endpoint -> services that may call it. Anything past auth answers 422 (empty
+# body) or 404 (no such row); a refused caller gets 403.
+ROUTES = {
+    ("POST", "/api/v1/internal/job-runs"): {"inventory-service", "zabbix-integration-service"},
+    ("POST", "/api/v1/internal/notifications"): {"identity-service", "inventory-service", "posture-service"},
+    ("POST", "/api/v1/internal/posture/facts-runs"): {"posture-service"},
+    ("POST", "/api/v1/internal/posture/host-runs"): {"posture-service"},
+    ("POST", "/api/v1/internal/posture/hook-runs"): {"posture-service"},
+    ("GET", "/api/v1/internal/posture/hook-templates/t1"): {"posture-service"},
+    ("GET", "/api/v1/internal/job-runs/r1"): {"posture-service", "zabbix-integration-service"},
+}
+
+
+def test_internal_routes_admit_only_their_callers(auto):
+    for (method, path), allowed in ROUTES.items():
+        for svc in KEYS:
+            r = auto.request(method, path, headers=_as(svc), json={} if method == "POST" else None)
+            if svc in allowed:
+                assert r.status_code in (404, 422), (method, path, svc, r.status_code, r.text[:200])
+            else:
+                assert r.status_code == 403, (method, path, svc, r.status_code)
+
+
+def test_internal_routes_refuse_shared_secret_and_borrowed_names(auto):
+    for (method, path), allowed in ROUTES.items():
+        body = {} if method == "POST" else None
+        hs_only = {"X-Service-Token": mint(next(iter(allowed)), "automation-service", SECRET)}
+        assert auto.request(method, path, headers=hs_only, json=body).status_code == 403, path
+        # metrics-service signs with its own key but claims to be an allowed caller.
+        claimed = _as(next(iter(allowed)), key=KEYS["metrics-service"][0])
+        assert auto.request(method, path, headers=claimed, json=body).status_code == 403, path
+
+
+def test_internal_router_has_no_unguarded_route():
+    src = (CORE / "services/automation-service/app/api/internal.py").read_text()
+    routes = re.findall(r"@router\.(?:get|post|put|patch|delete)\((.*)\)", src)
+    assert routes and all("dependencies=_" in r for r in routes), routes
+    assert len(routes) == len(ROUTES)
+
+
+def test_every_key_generator_covers_every_signer():
+    prefixes = list(SIGNERS.values())
+    words = " ".join(prefixes)
+    assert f"for svc in {words};" in (REPO / "ops/ensure-signing-keys.sh").read_text()
+    assert f"for _svc in {words};" in (REPO / "install.sh").read_text()
+    assert "SIGNERS = (" + ", ".join(f'"{p}"' for p in prefixes) + ")" in (REPO / "packaging/seyalrunctl").read_text()
+    env_example = (REPO / ".env.example").read_text()
+    from libs.secrets.scope import HOLDERS
+    for svc, p in SIGNERS.items():
+        assert f"\n{p}_SIGNING_KEY=" in env_example and f"\n{p}_SIGNING_PUB=" in env_example, p
+        assert HOLDERS[f"{p}_SIGNING_KEY"] == frozenset({svc}), p

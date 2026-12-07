@@ -33,6 +33,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import ZAZabbixTriggerBinding, binding_accountable_ids
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -179,7 +180,7 @@ async def _dispatch_run(binding, target_host_ids: list[str], triggered_by: str,
                     # The binding's author/editor may not approve the run it starts (F-2).
                     "accountable_user_ids": binding_accountable_ids(binding),
                 },
-                headers={"X-Service-Token": tok},
+                headers={"X-Service-Token": tok, **caller_header("zabbix-integration-service", AUTOMATION_INTERNAL_AUDIENCE, settings.zabbix_signing_key)},
             )
             if resp.status_code not in (200, 202):
                 logger.warning("automation dispatch failed: %s", resp.text)
@@ -378,7 +379,7 @@ async def _post_result_to_zabbix(run_id: str, event_id: str, settings,
         try:
             async with httpx.AsyncClient(base_url=settings.automation_service_url, timeout=10) as client:
                 tok = mint("zabbix-integration-service", "automation-service", settings.service_jwt_secret)
-                resp = await client.get(f"/api/v1/internal/job-runs/{run_id}", headers={"X-Service-Token": tok})
+                resp = await client.get(f"/api/v1/internal/job-runs/{run_id}", headers={"X-Service-Token": tok, **caller_header("zabbix-integration-service", AUTOMATION_INTERNAL_AUDIENCE, settings.zabbix_signing_key)})
                 if resp.status_code == 200:
                     run = resp.json()
                     if run.get("status") in ("success", "failed", "error", "cancelled"):

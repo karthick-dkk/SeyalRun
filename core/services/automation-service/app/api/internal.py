@@ -51,11 +51,20 @@ from app._posture import (
 )
 from app._production_gate import any_production_hosts
 from app.database import get_session
-from app.deps import require_service_token
+from app.deps import internal_caller, require_service_token
 from app.models import ZAJobRun, ZAJobTemplate
 from app.runner import LIVE_RUNS
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
+
+# Who may call which endpoint, proven by the caller's own Ed25519 key
+# (deps.internal_caller). The HS256 token above is held by every service, and
+# these endpoints start jobs that run with stored credentials.
+_INV, _ZBX, _POS, _IDN = "inventory-service", "zabbix-integration-service", "posture-service", "identity-service"
+_RUN_STARTERS = [Depends(internal_caller(_INV, _ZBX))]      # rotation, Zabbix triggers and webhooks
+_RUN_READERS = [Depends(internal_caller(_POS, _ZBX))]
+_NOTIFIERS = [Depends(internal_caller(_IDN, _INV, _POS))]
+_POSTURE = [Depends(internal_caller(_POS))]
 
 
 class InternalRunCreate(BaseModel):
@@ -68,7 +77,7 @@ class InternalRunCreate(BaseModel):
     accountable_user_ids: list[str] = []
 
 
-@router.post("/internal/job-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/job-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_RUN_STARTERS)
 async def create_run_internal(
     payload: InternalRunCreate,
     request: Request,
@@ -143,7 +152,7 @@ class InternalNotificationCreate(BaseModel):
     source_id: str | None = Field(default=None, max_length=36)
 
 
-@router.post("/internal/notifications", status_code=status.HTTP_201_CREATED)
+@router.post("/internal/notifications", status_code=status.HTTP_201_CREATED, dependencies=_NOTIFIERS)
 async def create_notification_internal(payload: InternalNotificationCreate):
     """PCI DSS Phase B: lets other services raise a real in-app + emailed alert
     without touching mail credentials or notification plumbing themselves — e.g.
@@ -226,7 +235,7 @@ def _waive(params: dict, skipped: list[str] | None) -> None:
         params[WAIVER_PARAM] = waiver(skipped)
 
 
-@router.post("/internal/posture/facts-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/posture/facts-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_POSTURE)
 async def create_posture_facts_runs(
     payload: PostureFactsRunCreate,
     request: Request,
@@ -309,7 +318,7 @@ async def create_posture_facts_runs(
     return {"runs": out}
 
 
-@router.get("/internal/job-runs/{run_id}")
+@router.get("/internal/job-runs/{run_id}", dependencies=_RUN_READERS)
 async def get_run_internal(run_id: str, session: AsyncSession = Depends(get_session)):
     run = await session.get(ZAJobRun, run_id)
     if run is None:
@@ -342,7 +351,7 @@ def _supersede(run: ZAJobRun, why: str) -> None:
     run.output_lines = [*(run.output_lines or []), f"[cancelled] {why}"]
 
 
-@router.post("/internal/posture/host-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/posture/host-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_POSTURE)
 async def create_host_op_run(payload: HostOpRunCreate, request: Request, session: AsyncSession = Depends(get_session)):
     """One validated package or reboot operation on one host for posture-service."""
     executor = getattr(request.app.state, "executors", {}).get(payload.action)
@@ -482,7 +491,7 @@ def hook_extra_vars(raw: dict | None) -> dict:
     return dict(raw)
 
 
-@router.get("/internal/posture/hook-templates/{template_id}")
+@router.get("/internal/posture/hook-templates/{template_id}", dependencies=_POSTURE)
 async def get_hook_template(template_id: str, session: AsyncSession = Depends(get_session)):
     tmpl = await session.get(ZAJobTemplate, template_id)
     if tmpl is None or tmpl.action_type not in _HOOK_ACTIONS:
@@ -492,7 +501,7 @@ async def get_hook_template(template_id: str, session: AsyncSession = Depends(ge
             "updated_at": tmpl.updated_at.isoformat() if tmpl.updated_at else ""}
 
 
-@router.post("/internal/posture/hook-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/posture/hook-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_POSTURE)
 async def create_hook_run(payload: HookRunCreate, request: Request, session: AsyncSession = Depends(get_session)):
     """A rollout's drain/undrain hook: an existing template, on one host, as approved."""
     tmpl = await session.get(ZAJobTemplate, payload.job_template_id)

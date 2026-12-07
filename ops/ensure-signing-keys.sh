@@ -1,10 +1,10 @@
 #!/bin/bash
-# Gives an .env the per-service Ed25519 keys for inventory's credential secret
-# route (4.1). Idempotent; install.sh, seyalrunctl and the staging scripts call it.
+# Gives an .env the per-service Ed25519 keys (4.1) for inventory's credential
+# secret route and automation-service's /internal endpoints. Idempotent; install.sh, seyalrunctl and the staging scripts call it.
 #
 #   ops/ensure-signing-keys.sh [path/to/.env]     (default: ./.env)
 #
-# For each signer (automation, terminal): <SVC>_SIGNING_KEY is the private key,
+# For each signer (libs/servicetoken/signed.py SIGNERS): <SVC>_SIGNING_KEY is the private key,
 # held only by that service (core/libs/secrets/scope.py); <SVC>_SIGNING_PUB is
 # its public half, read by inventory-service. The public half is always derived
 # again from the private key, so the two can never drift apart. Values are
@@ -29,7 +29,7 @@ set_var() {  # set_var NAME VALUE
   fi
 }
 
-for svc in AUTOMATION TERMINAL; do
+for svc in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE; do
   priv=$(grep -E "^${svc}_SIGNING_KEY=" "$ENV_FILE" | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
   if [[ -z "$priv" ]] || ! printf '%s' "$priv" | unb64 | openssl pkey -inform DER -noout 2>/dev/null; then
     priv=$(openssl genpkey -algorithm ed25519 -outform DER | b64)

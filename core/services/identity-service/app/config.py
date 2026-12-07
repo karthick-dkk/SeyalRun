@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     session_idle_minutes: int = 30
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs this service's calls to automation-service's /internal
+    # endpoints (libs/servicetoken/signed.py). Only identity-service holds it.
+    identity_signing_key: str = ""
     # Signs identity-service's calls to inventory's vault field API. Only these two
     # services hold it (core/libs/secrets/scope.py); empty = the field API refuses.
     vault_field_secret: str = ""

@@ -69,7 +69,7 @@ SECRETS = {
 # Per-service Ed25519 keys for inventory's credential secret route (4.1, see
 # libs/servicetoken/signed.py). A pair, so not in SECRETS: the private key is
 # generated once and the public half is always derived from it again.
-SIGNERS = ("AUTOMATION", "TERMINAL")
+SIGNERS = ("AUTOMATION", "TERMINAL", "IDENTITY", "INVENTORY", "ZABBIX", "POSTURE")
 _SIGNING_KEY = r'''
 import base64, sys
 from cryptography.hazmat.primitives import serialization as s

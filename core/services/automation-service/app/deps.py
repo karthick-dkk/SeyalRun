@@ -13,6 +13,34 @@ def require_service_token(x_service_token: str = Header(..., alias="X-Service-To
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid service token")
 
 
+def internal_caller(*allowed: str):
+    """Dependency for the /internal endpoints: an X-Caller-Token signed with the
+    calling service's OWN Ed25519 key (libs/servicetoken/signed.py). These
+    endpoints start jobs that use credentials, and the shared HS256 service token
+    above proves only "some SeyalRun service".
+
+    503 when automation has no verify key for any allowed caller (fail closed);
+    403 for a missing or forged token, or a service not on this route's list."""
+    allowed_set = set(allowed)
+
+    async def dep(x_caller_token: str | None = Header(default=None)) -> dict:
+        from libs.servicetoken import ServiceTokenError
+        from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, public_keys, verify_signed
+
+        keys = public_keys(get_settings(), allowed_set)
+        if not keys:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail="internal caller keys are not configured")
+        if not x_caller_token:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="missing X-Caller-Token")
+        try:
+            return verify_signed(x_caller_token, AUTOMATION_INTERNAL_AUDIENCE, keys, allowed_set)
+        except ServiceTokenError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"caller not accepted: {exc}") from exc
+
+    return dep
+
+
 async def require_ws_service_token(websocket: WebSocket) -> bool:
     """The same guard as require_service_token, for the app-level WebSocket routes.
 

@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     posture_db_name: str = "seyalrun_posture"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs this service's calls to automation-service's /internal
+    # endpoints (libs/servicetoken/signed.py). Only posture-service holds it.
+    posture_signing_key: str = ""
     identity_service_url: str = "http://identity-service:8101"
     inventory_service_url: str = "http://inventory-service:8102"
     automation_service_url: str = "http://automation-service:8105"

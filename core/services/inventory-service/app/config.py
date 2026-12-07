@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     inventory_db_name: str = "seyalrun_inventory"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs this service's calls to automation-service's /internal
+    # endpoints (libs/servicetoken/signed.py). Only inventory-service holds it.
+    inventory_signing_key: str = ""
     # Signs identity-service's calls to inventory's vault field API. Only these two
     # services hold it (core/libs/secrets/scope.py); empty = the field API refuses.
     vault_field_secret: str = ""
