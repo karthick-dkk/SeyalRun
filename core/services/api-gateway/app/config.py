@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     log_path: str = "/var/log/seyalrun/api-gateway.jsonl"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs the user identity sent to every service
+    # (libs/servicetoken/gateway.py). Only api-gateway holds it.
+    gateway_signing_key: str = ""
 
     # Server-side session lookup (see security.py::lookup_session) — sliding
     # idle timeout re-armed on every request, capped at the absolute ceiling

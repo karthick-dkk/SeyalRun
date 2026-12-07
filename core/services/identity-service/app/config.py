@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     session_idle_minutes: int = 30
 
     service_jwt_secret: str = ""
+    # Public half of api-gateway's key: X-User-* headers are trusted only when
+    # signed with it (libs/servicetoken/gateway.py). Empty = user requests refused.
+    gateway_signing_pub: str = ""
     # Ed25519 key that signs this service's calls to automation-service's /internal
     # endpoints (libs/servicetoken/signed.py). Only identity-service holds it.
     identity_signing_key: str = ""

@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from libs.servicetoken import mint
+from libs.servicetoken.gateway import gateway_identity_header
 
 from . import obs
 from .config import get_settings
@@ -36,7 +37,7 @@ _HOP_BY_HOP = {
 # check). Downstream services must only ever trust these coming from
 # api-gateway, never from the original client.
 _IDENTITY_HEADERS = {
-    "x-service-token", "x-user-id", "x-user-role", "x-user-real-role",
+    "x-service-token", "x-gateway-identity", "x-caller-token", "x-user-id", "x-user-role", "x-user-real-role",
     "x-user-name", "x-kiosk-host-id", "x-user-scopes", "x-elevated-until",
 }
 
@@ -123,6 +124,10 @@ async def proxy(request: Request, path: str, identity: dict) -> Response:
     # accepted from the inbound request (identity dict is resolved server-side only).
     if identity.get("elevated_until"):
         headers["X-Elevated-Until"] = str(identity["elevated_until"])
+    # The identity above, signed with api-gateway's own key: services accept
+    # X-User-* only from this (libs/servicetoken/gateway.py), since every service
+    # can mint an X-Service-Token.
+    headers.update(gateway_identity_header(audience, headers, settings.gateway_signing_key))
 
     body = await request.body()
     url = f"{base_url}/api/v1/{path}"

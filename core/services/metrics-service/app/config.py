@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     automation_db_name: str = "seyalrun_automation"
 
     service_jwt_secret: str = ""
+    # Public half of api-gateway's key: X-User-* headers are trusted only when
+    # signed with it (libs/servicetoken/gateway.py). Empty = user requests refused.
+    gateway_signing_pub: str = ""
     identity_service_url: str = "http://identity-service:8101"
 
     weak_credential_threshold: int = 2

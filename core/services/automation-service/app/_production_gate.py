@@ -29,10 +29,9 @@ async def any_production_hosts(host_ids: list[str]) -> bool:
     if not host_ids:
         return False
     settings = get_settings()
-    headers = {
-        "X-Service-Token": mint("automation-service", "inventory-service", settings.service_jwt_secret),
-        "X-User-Role": "admin",
-    }
+    # Service token only: the check-production route needs no user, and services
+    # ignore X-User-* that api-gateway did not sign.
+    headers = {"X-Service-Token": mint("automation-service", "inventory-service", settings.service_jwt_secret)}
     try:
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=10) as client:
             r = await client.post("/api/v1/internal/hosts/check-production", json=host_ids, headers=headers)

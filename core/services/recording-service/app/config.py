@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     terminal_db_name: str = "seyalrun_terminal"
 
     service_jwt_secret: str = ""
+    # Public half of api-gateway's key: X-User-* headers are trusted only when
+    # signed with it (libs/servicetoken/gateway.py). Empty = user requests refused.
+    gateway_signing_pub: str = ""
     identity_service_url: str = "http://identity-service:8101"
     terminal_service_url: str = "http://terminal-service:8103"
     inventory_service_url: str = "http://inventory-service:8102"

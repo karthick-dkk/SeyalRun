@@ -25,6 +25,7 @@ Not imported by libs.servicetoken's __init__: api-gateway has no
 from __future__ import annotations
 
 import base64
+import functools
 import time
 
 import jwt
@@ -48,10 +49,12 @@ SIGNERS = {
     "inventory-service": "INVENTORY",
     "zabbix-integration-service": "ZABBIX",
     "posture-service": "POSTURE",
+    "api-gateway": "GATEWAY",
 }
 CREDENTIAL_SIGNERS = {k: SIGNERS[k] for k in ("automation-service", "terminal-service")}
 
 
+@functools.lru_cache(maxsize=32)
 def _private(value: str) -> Ed25519PrivateKey:
     key = serialization.load_der_private_key(base64.b64decode(value), password=None)
     if not isinstance(key, Ed25519PrivateKey):
@@ -59,6 +62,7 @@ def _private(value: str) -> Ed25519PrivateKey:
     return key
 
 
+@functools.lru_cache(maxsize=32)
 def _public(value: str) -> Ed25519PublicKey:
     key = serialization.load_der_public_key(base64.b64decode(value))
     if not isinstance(key, Ed25519PublicKey):
@@ -67,11 +71,11 @@ def _public(value: str) -> Ed25519PublicKey:
 
 
 def mint_signed(issuer: str, audience: str, private_key: str, subject: str | None = None,
-                ttl_seconds: int = DEFAULT_TTL_SECONDS) -> str:
+                ttl_seconds: int = DEFAULT_TTL_SECONDS, claims: dict | None = None) -> str:
     if not private_key:
         raise ServiceTokenError(f"{issuer} has no signing key")
     now = int(time.time())
-    payload = {"iss": issuer, "aud": audience, "iat": now, "exp": now + ttl_seconds}
+    payload = {**(claims or {}), "iss": issuer, "aud": audience, "iat": now, "exp": now + ttl_seconds}
     if subject:
         payload["sub"] = subject
     return jwt.encode(payload, _private(private_key), algorithm="EdDSA")

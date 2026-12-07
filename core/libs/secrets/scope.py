@@ -55,6 +55,9 @@ HOLDERS: dict[str, frozenset[str]] = {
     "INVENTORY_SIGNING_KEY": frozenset({"inventory-service"}),
     "ZABBIX_SIGNING_KEY": frozenset({"zabbix-integration-service"}),
     "POSTURE_SIGNING_KEY": frozenset({"posture-service"}),
+    # Signs the user identity api-gateway forwards (libs/servicetoken/gateway.py):
+    # with it, any service could claim to be any user.
+    "GATEWAY_SIGNING_KEY": frozenset({"api-gateway"}),
     "ZABBIX_API_TOKEN": frozenset({"identity-service", "inventory-service", "zabbix-integration-service"}),
     "ZABBIX_WEBHOOK_HMAC_SECRET": frozenset({"zabbix-integration-service"}),
     "ZABBIX_MODULE_SECRET": frozenset({"identity-service"}),

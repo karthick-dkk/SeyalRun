@@ -473,6 +473,23 @@ async def list_weak_credentials(session: AsyncSession = Depends(get_session)):
     return [await _credential_out(session, c) for c in result.scalars().all()]
 
 
+@router.get("/internal/credentials/weak-count",
+            dependencies=[Depends(credential_caller("automation-service"))])
+async def count_weak_credentials(session: AsyncSession = Depends(get_session)):
+    """automation-service's nightly weak-credential scan. It used to call the admin
+    route above with a self-asserted X-User-Role: admin; user headers are now
+    honoured only when api-gateway signs them, so it gets a count here instead,
+    behind its own signing key."""
+    threshold = get_settings().weak_credential_threshold
+    result = await session.execute(
+        select(ZACredential.id).where(
+            ZACredential.strength_score.isnot(None),
+            ZACredential.strength_score < threshold,
+        )
+    )
+    return {"weak": len(result.scalars().all())}
+
+
 async def _credential_authorized_for_reveal(session: AsyncSession, credential_id: str, actor_id: str, settings) -> bool:
     """PCI DSS Phase A: reveal previously had no PAM gate at all beyond require_admin —
     any admin could reveal any credential's plaintext with zero za_authorization grant,

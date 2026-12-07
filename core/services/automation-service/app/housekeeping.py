@@ -17,6 +17,7 @@ from sqlalchemy import delete, select, text
 from libs.servicetoken import mint
 
 from .config import get_settings
+from .credcaller import caller_headers
 from .database import SessionLocal
 from .models import ZAHousekeepingJob, ZAJobRun, ZAJobTemplate
 
@@ -24,11 +25,11 @@ logger = logging.getLogger(__name__)
 
 
 def _svc_headers(audience: str) -> dict:
+    """No X-User-* here: services accept user headers only when api-gateway signs
+    them (libs/servicetoken/gateway.py). The one target that needed a role,
+    inventory's weak-credential list, has an internal route behind our key."""
     settings = get_settings()
-    return {
-        "X-Service-Token": mint("automation-service", audience, settings.service_jwt_secret),
-        "X-User-Role": "admin",
-    }
+    return {"X-Service-Token": mint("automation-service", audience, settings.service_jwt_secret)}
 
 
 async def _post(base_url: str, path: str, audience: str) -> dict:
@@ -63,9 +64,12 @@ async def _job_recording_tier() -> str:
 
 async def _job_weak_credential_scan() -> str:
     s = get_settings()
-    res = await _get(s.inventory_service_url, "/api/v1/credentials/weak", "inventory-service")
-    n = len(res) if isinstance(res, list) else 0
-    return f"{n} weak credential(s) found"
+    async with httpx.AsyncClient(base_url=s.inventory_service_url, timeout=30) as client:
+        r = await client.get("/api/v1/internal/credentials/weak-count",
+                             headers={**_svc_headers("inventory-service"), **caller_headers()})
+    if r.status_code >= 400:
+        raise RuntimeError(f"inventory-service/internal/credentials/weak-count -> {r.status_code}")
+    return f"{r.json().get('weak', 0)} weak credential(s) found"
 
 
 async def _job_rotation_due_check() -> str:

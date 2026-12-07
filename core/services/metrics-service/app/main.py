@@ -254,3 +254,11 @@ async def health():
 @app.get("/metrics")
 async def metrics():
     return _metrics.snapshot()
+
+
+# X-User-* headers are trusted only when api-gateway signed them
+# (libs/servicetoken/gateway.py). Added last, so it is the outermost middleware
+# and every other one sees the rebuilt headers.
+from libs.servicetoken.gateway import GatewayIdentity  # noqa: E402
+
+app.add_middleware(GatewayIdentity, service="metrics-service", public_key=lambda: get_settings().gateway_signing_pub)

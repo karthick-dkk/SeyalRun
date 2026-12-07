@@ -213,10 +213,22 @@ Each of those services holds its own `<NAME>_SIGNING_KEY` (`IDENTITY`,
 `INVENTORY`, `ZABBIX`, `POSTURE`), and automation holds the `*_SIGNING_PUB`
 halves. The list of signers is `SIGNERS` in `core/libs/servicetoken/signed.py`.
 
-The routes that api-gateway forwards for logged-in users (`/job-runs`,
-`/test-connection` and so on) still trust the shared secret and the user
-headers it carries. A service holding `SERVICE_JWT_SECRET` can still call
-those directly while claiming to be an admin.
+### Who may act as a user
+
+Services authorize people from `X-User-*` headers (id, role, scopes,
+elevation). api-gateway now also sends `X-Gateway-Identity`: those values in a
+60-second token signed with `GATEWAY_SIGNING_KEY`, which only the gateway holds.
+Every service runs the `GatewayIdentity` middleware
+(`core/libs/servicetoken/gateway.py`), outermost, for HTTP and WebSocket:
+
+- inbound `X-User-*`, `X-Elevated-Until` and `X-Kiosk-Host-Id` are always removed;
+- they are put back only from a verified gateway token for that service;
+- a gateway token that does not verify gets 403; no `GATEWAY_SIGNING_PUB` gets 503.
+
+So a service holding `SERVICE_JWT_SECRET` can no longer call another one with
+`X-User-Role: superadmin`: the header is dropped and admin routes refuse it.
+Routes that need no user at all are unchanged and still accept the shared
+service token alone.
 
 This does not limit which credential automation or terminal can read: each
 still reaches every credential, because jobs and sessions need them. The same

@@ -29,7 +29,7 @@ set_var() {  # set_var NAME VALUE
   fi
 }
 
-for svc in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE; do
+for svc in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE GATEWAY; do
   priv=$(grep -E "^${svc}_SIGNING_KEY=" "$ENV_FILE" | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
   if [[ -z "$priv" ]] || ! printf '%s' "$priv" | unb64 | openssl pkey -inform DER -noout 2>/dev/null; then
     priv=$(openssl genpkey -algorithm ed25519 -outform DER | b64)

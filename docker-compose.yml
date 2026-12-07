@@ -54,6 +54,7 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       POSTURE_SIGNING_KEY: ""
       REDIS_PASSWORD: ""
@@ -92,6 +93,7 @@ services:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       POSTURE_SIGNING_KEY: ""
       REDIS_PASSWORD: ""
@@ -127,6 +129,7 @@ services:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       JWT_SECRET: ""
@@ -175,6 +178,7 @@ services:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       JWT_SECRET: ""
@@ -353,6 +357,7 @@ services:
     environment:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       JWT_SECRET: ""
@@ -403,6 +408,7 @@ services:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       JWT_SECRET: ""
@@ -447,6 +453,7 @@ services:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       JWT_SECRET: ""
@@ -497,6 +504,7 @@ services:
       # secrets this service may not hold (core/libs/secrets/scope.py)
       API_TOKEN_PEPPER: ""
       AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
       IDENTITY_SIGNING_KEY: ""
       INVENTORY_SIGNING_KEY: ""
       JWT_SECRET: ""
