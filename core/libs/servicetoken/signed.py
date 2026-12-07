@@ -18,8 +18,8 @@ SubjectPublicKeyInfo for the public one), so they survive compose env_file and
 systemd EnvironmentFile. ops/ensure-signing-keys.sh generates them and always
 derives the public half from the private one.
 
-Not imported by libs.servicetoken's __init__: api-gateway has no
-`cryptography`, and it never signs or verifies these.
+Not imported by libs.servicetoken's __init__, so services that never sign or
+verify do not need `cryptography`. api-gateway uses it through gateway.py.
 """
 
 from __future__ import annotations
