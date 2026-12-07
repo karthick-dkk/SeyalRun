@@ -58,15 +58,24 @@ async def purge_expired(db: AsyncSession, settings: Any) -> int:
     return result.rowcount or 0
 
 
+# Rows whose session terminal-service no longer knows stay empty for good, so the
+# backfill walks the table with a cursor (newest first) instead of re-reading the
+# same unresolvable rows every hour; it starts over once it reaches the oldest.
+_backfill_before: datetime | None = None
+
+
 async def backfill_owners(db: AsyncSession, settings: Any, limit: int = 500) -> int:
     """Fill owner/host on rows written before 4.1 (or by a writer that omits them).
     Rows whose session terminal-service no longer knows stay empty and keep
     failing closed for non-admins."""
+    global _backfill_before
     from .api.recordings import session_info_for
 
-    rows = (await db.execute(
-        select(ZARecording).where(ZARecording.owner_user_id.is_(None)).limit(limit)
-    )).scalars().all()
+    stmt = select(ZARecording).where(ZARecording.owner_user_id.is_(None))
+    if _backfill_before is not None:
+        stmt = stmt.where(ZARecording.created_at < _backfill_before)
+    rows = (await db.execute(stmt.order_by(ZARecording.created_at.desc()).limit(limit))).scalars().all()
+    _backfill_before = rows[-1].created_at if len(rows) == limit else None
     filled = 0
     for row in rows:
         if await session_info_for(row, settings, db) and row.owner_user_id:
