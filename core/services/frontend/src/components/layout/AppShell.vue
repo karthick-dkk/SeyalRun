@@ -7,24 +7,33 @@
         <span class="sr-brand-t"><b>SeyalRun</b><span>Privileged access</span></span>
       </router-link>
 
-      <template v-for="g in navGroups" :key="g.label">
-        <div v-if="g.items.length" class="grp">{{ g.label }}</div>
-        <router-link v-for="it in g.items" :key="it.key" :to="it.to" class="nav" :class="{ on: isActive(it) }" :aria-current="isActive(it) ? 'page' : undefined">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in it.paths" :key="i" :d="d" /></svg>
-          {{ it.label }}
-          <span v-if="it.hot" class="cnt hot" style="margin-left:auto">{{ it.hot }}</span>
-          <span v-else-if="it.tag" class="tag sr-aitag">{{ it.tag }}</span>
-        </router-link>
-      </template>
+      <!-- Scrolls on its own so the footer below stays pinned. A group whose items are all
+           gated off renders nothing, header included. -->
+      <div class="sr-menu">
+        <template v-for="g in navGroups" :key="g.label">
+          <section v-if="g.items.length" class="sr-grp" :aria-label="g.label">
+            <div class="grp" aria-hidden="true">{{ g.label }}</div>
+            <router-link v-for="it in g.items" :key="it.key" :to="it.to" class="nav" :class="{ on: isActive(it) }" :aria-current="isActive(it) ? 'page' : undefined" :title="it.label">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in it.paths" :key="i" :d="d" /></svg>
+              <span class="nav-l">{{ it.label }}</span>
+              <span v-if="it.hot" class="cnt hot nav-end">{{ it.hot }}</span>
+              <span v-else-if="it.tag" class="tag sr-aitag nav-end">{{ it.tag }}</span>
+            </router-link>
+          </section>
+        </template>
+      </div>
 
-      <div style="flex:1 1 auto;min-height:16px" />
-      <router-link v-if="canAnySettings" to="/settings" class="nav" :class="{ on: isActive({ key: 'settings', match: ['/settings'], exclude: ['/settings/health', '/settings/security', '/settings/audit'] }) }">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></svg>Settings
-      </router-link>
-      <router-link v-if="auth.can('admin.health')" to="/settings/health" class="nav" :class="{ on: route.path === '/settings/health' }">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg>System health
-      </router-link>
-      <div class="sr-ver"><span>{{ appVersion ? 'v' + appVersion : '' }}</span><a href="https://seyalrun.com/guide/introduction" target="_blank" rel="noopener">Docs</a></div>
+      <div class="sr-foot">
+        <router-link v-if="canAnySettings" to="/settings" class="nav" :class="{ on: settingsOn }" :aria-current="settingsOn ? 'page' : undefined" title="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in P.settings" :key="i" :d="d" /></svg>
+          <span class="nav-l">Settings</span>
+        </router-link>
+        <router-link v-if="auth.can('admin.health')" to="/settings/health" class="nav" :class="{ on: route.path === '/settings/health' }" :aria-current="route.path === '/settings/health' ? 'page' : undefined" title="System health">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in P.health" :key="i" :d="d" /></svg>
+          <span class="nav-l">System health</span>
+        </router-link>
+        <div class="sr-ver"><span>{{ appVersion ? 'v' + appVersion : '' }}</span><a href="https://seyalrun.com/guide/introduction" target="_blank" rel="noopener">Docs</a></div>
+      </div>
     </nav>
 
     <!-- Main -->
@@ -152,29 +161,44 @@ const ICONS = {
   logout:      _svg('<path d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"/>'),
 }
 
-// ── Sidebar model (Sidebar.dc.html): Overview / Access / Automation / Administration ──
-// Runs, Schedules and Remediation are tabs of Playbooks now, so /jobs/:id and
-// /automation both light up "Playbooks". Admin items keep their RBAC area checks.
+// ── Sidebar model: Overview / Access / Compliance / Automation / Administration,
+// plus a pinned footer (Settings, System health). Runs, Schedules and Remediation are
+// tabs of Playbooks, so /jobs/:id and /automation both light up "Playbooks". Every item
+// keeps its RBAC area check and module gate; only the grouping is presentational.
 interface NavItem { key: string; label: string; to: string; paths: string[]; match: string[]; exclude?: string[]; hot?: number; tag?: string }
+// One stroke icon per destination (24×24 paths, drawn by the <svg> in the template).
+// No two items share a glyph.
 const P = {
   dashboard: ['M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z'],
   approvals: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M8.5 12l2.5 2.5 4.5-5'],
   hosts: ['M4.5 4h15v7h-15zM4.5 13h15v7h-15z', 'M7 7.5h.01M7 16.5h.01'],
   assets: ['M21 7.5l-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9'],
   sessions: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M7 9l3 3-3 3M13 15h4'],
-  posture: ['M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z', 'M8 13l2.5 2.5L16 10'],
+  // shield + check: the compliance score
+  posture: ['M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z', 'M8.5 12.5l2.5 2.5 4.5-5'],
+  // scan frame around a server stack: hosts under assessment
+  postureHosts: ['M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3', 'M8 8h8v3.5H8zM8 13h8v3.5H8z'],
   patching: ['M12 3v12m0 0l-4-4m4 4l4-4M5 19h14'],
+  // checklist: baseline rules enforced on servers
+  serverPolicy: ['M3.5 6.5l1.5 1.5 2.5-2.5M3.5 12.5l1.5 1.5 2.5-2.5M3.5 18.5l1.5 1.5 2.5-2.5', 'M11 7h9.5M11 13h9.5M11 19h9.5'],
+  // clipboard + check: change approval
   changes: ['M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1z', 'M8 5H6a1 1 0 00-1 1v14a1 1 0 001 1h12a1 1 0 001-1V6a1 1 0 00-1-1h-2', 'M9 13l2 2 4-4'],
-  serverPolicy: ['M5 4h14v16H5z', 'M8.5 9l1.5 1.5 3-3M8.5 15h7'],
   playbooks: ['M4 4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5z', 'M4 19.5A1.5 1.5 0 0 0 5.5 21H20v-3'],
   mcp: ['M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z'],
   users: ['M9 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z', 'M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6'],
   roles: ['M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z', 'M9 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M14 10h4M14 14h3'],
-  access: ['M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z', 'M9 12l2 2 4-4'],
+  // padlock: who may reach what
+  access: ['M5 11h14v10H5z', 'M8 11V7.5a4 4 0 0 1 8 0V11', 'M12 15v2.5'],
+  // hierarchy: nested host groups
+  hostTree: ['M9 3h6v5H9z', 'M3 16h6v5H3zM15 16h6v5h-6z', 'M12 8v4M6 16v-4h12v4'],
   credentials: ['M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8z', 'M10.8 12.2L20 3M16 7l3 3M14 9l2 2'],
   zones: ['M12 2.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M5 16.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M19 16.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M12 7.5v4l-6 5.5M12 11.5l6 5.5'],
-  policy: ['M4 6h16M7 12h10M10 18h4'],
+  // funnel: commands filtered before they run
+  policy: ['M3.5 4.5h17l-6.5 8V19l-4 2v-8.5z'],
   audit: ['M6 3h9l4 4v14H6z', 'M9 12h7M9 16h7M9 8h3'],
+  // gear (the old circle-with-rays read as the theme toggle's sun)
+  settings: ['M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z', 'M15 12a3 3 0 11-6 0 3 3 0 016 0z'],
+  health: ['M3 12h4l2-5 4 10 2-5h6'],
 }
 const approvalsHot = computed(() => pendingRuns.value + pendingAuthz.value)
 const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
@@ -188,8 +212,10 @@ const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
       auth.can('hosts') && { key: 'hosts', label: 'Hosts', to: '/hosts', paths: P.hosts, match: ['/hosts'] },
       auth.can('assets') && { key: 'assets', label: 'Assets', to: '/assets', paths: P.assets, match: ['/assets'] },
       auth.can('sessions') && { key: 'sessions', label: 'Sessions', to: '/sessions', paths: P.sessions, match: ['/sessions'] },
+    ]),
+    g('Compliance', [
       auth.can('posture') && auth.moduleOn('posture') && { key: 'posture', label: 'Posture', to: '/posture', paths: P.posture, match: ['/posture'], exclude: ['/posture/hosts'] },
-      auth.can('posture') && (auth.moduleOn('posture') || auth.moduleOn('patching') || auth.moduleOn('server_policy')) && { key: 'posture-hosts', label: 'Posture hosts', to: '/posture/hosts', paths: P.hosts, match: ['/posture/hosts'] },
+      auth.can('posture') && (auth.moduleOn('posture') || auth.moduleOn('patching') || auth.moduleOn('server_policy')) && { key: 'posture-hosts', label: 'Posture hosts', to: '/posture/hosts', paths: P.postureHosts, match: ['/posture/hosts'] },
       auth.can('posture') && auth.moduleOn('patching') && { key: 'patching', label: 'Patching', to: '/patching', paths: P.patching, match: ['/patching'] },
       auth.can('posture') && auth.moduleOn('server_policy') && { key: 'server-policy', label: 'Server policy', to: '/server-policy', paths: P.serverPolicy, match: ['/server-policy'] },
       auth.can('changes') && { key: 'changes', label: 'Change requests', to: '/changes', paths: P.changes, match: ['/changes'] },
@@ -202,7 +228,7 @@ const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
       auth.can('admin.users') && { key: 'users', label: 'Users & groups', to: '/admin/users', paths: P.users, match: ['/admin/users'] },
       auth.can('admin.roles') && { key: 'roles', label: 'Roles', to: '/admin/roles', paths: P.roles, match: ['/admin/roles'] },
       auth.can('admin.authorizations') && { key: 'access', label: 'Access rules', to: '/admin/authorizations', paths: P.access, match: ['/admin/authorizations'] },
-      auth.can('admin.authorizations') && { key: 'host-tree', label: 'Host tree', to: '/admin/host-tree', paths: P.assets, match: ['/admin/host-tree'] },
+      auth.can('admin.authorizations') && { key: 'host-tree', label: 'Host tree', to: '/admin/host-tree', paths: P.hostTree, match: ['/admin/host-tree'] },
       auth.can('admin.credentials') && { key: 'credentials', label: 'Credentials', to: '/admin/credentials', paths: P.credentials, match: ['/admin/credentials'] },
       auth.can('admin.zones') && { key: 'zones', label: 'Zones & gateways', to: '/admin/zones', paths: P.zones, match: ['/admin/zones'] },
       auth.can('admin.security') && { key: 'policy', label: 'Command policy', to: '/settings/security', paths: P.policy, match: ['/settings/security'] },
@@ -216,6 +242,8 @@ function isActive(it: { key: string; match: string[]; exclude?: string[] }): boo
   return it.match.some((m) => (m === '/' ? p === '/' : p === m || p.startsWith(m + '/')))
 }
 const canAnySettings = computed(() => SETTINGS_AREAS.some((a) => auth.can(a)))
+// Health, Security and Audit have their own sidebar entries, so they don't light Settings.
+const settingsOn = computed(() => isActive({ key: 'settings', match: ['/settings'], exclude: ['/settings/health', '/settings/security', '/settings/audit'] }))
 const canIntegration = computed(() => auth.can('admin.integration'))
 
 // ── Topbar ────────────────────────────────────────────────────────────────
@@ -227,11 +255,11 @@ const crumb = computed<[string, string]>(() => {
   if (p.startsWith('/hosts')) return ['Access', 'Hosts']
   if (p.startsWith('/assets')) return ['Access', 'Assets']
   if (p.startsWith('/sessions')) return ['Access', 'Sessions']
-  if (p.startsWith('/posture/hosts')) return ['Posture', 'Hosts']
-  if (p.startsWith('/posture')) return ['Access', 'Posture']
-  if (p.startsWith('/patching')) return ['Access', 'Patching']
-  if (p.startsWith('/server-policy')) return ['Access', 'Server policy']
-  if (p.startsWith('/changes')) return ['Access', 'Change requests']
+  if (p.startsWith('/posture/hosts')) return ['Compliance', 'Posture hosts']
+  if (p.startsWith('/posture')) return ['Compliance', 'Posture']
+  if (p.startsWith('/patching')) return ['Compliance', 'Patching']
+  if (p.startsWith('/server-policy')) return ['Compliance', 'Server policy']
+  if (p.startsWith('/changes')) return ['Compliance', 'Change requests']
   if (p.startsWith('/terminal')) return ['Access', 'Terminal']
   if (p.startsWith('/jobs/')) return ['Playbooks', 'Run']
   if (p.startsWith('/automation')) return ['Automation', 'Playbooks']
@@ -334,22 +362,49 @@ function openTerminal() {
 
 <style scoped>
 /* ── Sidebar (Sidebar.dc.html) ─────────────────────────────────────────────── */
-.sr-side { flex: 0 0 248px; width: 248px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px 12px; gap: 1px; overflow-y: auto; }
-.sr-brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px; text-decoration: none; color: var(--text); }
+/* Three rows: brand (fixed), menu (scrolls on its own), footer (pinned). */
+.sr-side { flex: 0 0 248px; width: 248px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.sr-brand { flex: none; display: flex; align-items: center; gap: 10px; margin: 14px 10px 0; padding: 4px 8px 12px; text-decoration: none; color: var(--text); border-radius: 8px; }
+.sr-menu { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 10px 12px; scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+.sr-grp { display: flex; flex-direction: column; gap: 1px; }
+.sr-foot { flex: none; display: flex; flex-direction: column; gap: 1px; padding: 8px 10px 12px; border-top: 1px solid var(--border); background: var(--surface); }
 .sr-logo { width: 30px; height: 30px; border-radius: 8px; background: var(--primary); display: inline-flex; align-items: center; justify-content: center; color: #fff; }
 .sr-brand-t { display: flex; flex-direction: column; line-height: 1.2; }
 .sr-brand-t b { font-size: 15px; letter-spacing: -.01em; }
 .sr-brand-t span { font-size: 11.5px; color: var(--faint); }
-.grp { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); padding: 16px 10px 6px; font-weight: 600; }
-.nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 7px; text-decoration: none; font-size: 13.5px; font-weight: 500; color: var(--muted); }
+.grp { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--faint); padding: 18px 10px 6px; font-weight: 600; line-height: 1.2; }
+.sr-grp:first-child .grp { padding-top: 8px; }
+/* Nav item. Active = subtle fill + thin primary bar flush with the sidebar edge (the
+   same treatment as the Settings sub-nav, .admin-nav-item.active in style.css). */
+.nav { position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 7px; text-decoration: none; font-size: 13.5px; font-weight: 500; color: var(--muted); transition: background-color .12s ease, color .12s ease; }
 .nav:hover { background: var(--hover); color: var(--text); }
-.nav.on { background: var(--hover); color: var(--text); }
+.nav.on { background: var(--hover); color: var(--text); font-weight: 600; }
+.nav.on::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 3px; border-radius: 0 2px 2px 0; background: var(--primary); }
+.nav svg { flex: none; color: var(--faint); transition: color .12s ease; }
+.nav:hover svg { color: var(--muted); }
 .nav.on svg { color: var(--link); }
-.nav svg { flex: none; }
-.sr-aitag { margin-left: auto; height: 18px; font-size: 10.5px; padding: 0 6px; color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
-.sr-ver { border-top: 1px solid var(--border); margin-top: 10px; padding: 10px 10px 0; font-size: 11.5px; color: var(--faint); display: flex; justify-content: space-between; }
-.sr-ver a { color: var(--faint); }
-@media (max-width: 860px) { .sr-side { flex-basis: 64px; width: 64px; } .sr-brand-t, .grp, .sr-ver, .nav { font-size: 0; } .nav { justify-content: center; padding: 0; } .nav .cnt, .nav .tag { display: none; } }
+.nav-l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-end { margin-left: auto; flex: none; }
+/* No ring on mouse click; a thin inset ring for keyboard focus only. Inset so it
+   follows the item's own radius instead of floating around it. */
+.nav:focus { outline: none; }
+.nav:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; box-shadow: none; }
+.sr-aitag { height: 18px; font-size: 10.5px; padding: 0 6px; color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+.sr-ver { margin-top: 8px; padding: 8px 10px 0; font-size: 11.5px; color: var(--faint); display: flex; justify-content: space-between; }
+.sr-ver a { color: var(--faint); text-decoration: none; }
+.sr-ver a:hover { color: var(--text); }
+@media (max-width: 860px) {
+  .sr-side { flex-basis: 64px; width: 64px; }
+  .sr-brand { margin: 14px 8px 0; padding: 4px 0 12px; justify-content: center; }
+  .sr-brand-t, .nav-l, .sr-ver { display: none; }
+  .sr-menu { padding: 2px 8px 12px; }
+  .sr-foot { padding: 8px 8px 12px; }
+  .grp { font-size: 0; padding: 10px 0 4px; }
+  .sr-grp + .sr-grp .grp { border-top: 1px solid var(--border); margin: 6px 6px 0; padding-top: 6px; }
+  .nav { justify-content: center; padding: 0; }
+  .nav.on::before { left: -8px; }
+  .nav .cnt, .nav .tag { display: none; }
+}
 
 /* ── Topbar (Topbar.dc.html) ───────────────────────────────────────────────── */
 .sr-top { min-height: 60px; display: flex; align-items: center; gap: 14px; padding: 10px 28px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; flex-shrink: 0; }
