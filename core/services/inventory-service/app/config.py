@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     inventory_db_name: str = "seyalrun_inventory"
 
     service_jwt_secret: str = ""
+    # Signs identity-service's calls to inventory's vault field API. Only these two
+    # services hold it (core/libs/secrets/scope.py); empty = the field API refuses.
+    vault_field_secret: str = ""
 
     za_vault_password: str = ""
     za_vault_salt: str = ""

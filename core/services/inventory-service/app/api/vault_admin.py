@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from libs.servicetoken import ServiceTokenError, verify
 from libs.vaultkeys import (
     IDENTITY_FIELD,
     SEALED_PROVIDER,
@@ -276,8 +277,28 @@ async def check_envelope(payload: CheckIn):
 _FIELD_CALLERS = {"identity-service"}
 
 
-async def require_field_caller(issuer: str = Depends(service_token_issuer)) -> str:
-    if issuer not in _FIELD_CALLERS:
+FIELD_AUDIENCE = "inventory-service/vault-field"
+
+
+async def require_field_caller(
+    issuer: str = Depends(service_token_issuer),
+    x_vault_field_token: str | None = Header(default=None),
+) -> str:
+    """Two proofs: the usual service token, and a field token signed with
+    VAULT_FIELD_SECRET, which only identity- and inventory-service hold. The
+    service token alone is not enough: every service holds SERVICE_JWT_SECRET
+    and could mint one claiming to be identity-service."""
+    secret = get_settings().vault_field_secret
+    if not secret:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="vault field API is off: VAULT_FIELD_SECRET is not set")
+    if not x_vault_field_token:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="not allowed to use the vault field API")
+    try:
+        claims = verify(x_vault_field_token, FIELD_AUDIENCE, secret)
+    except ServiceTokenError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="not allowed to use the vault field API")
+    if issuer not in _FIELD_CALLERS or claims.get("iss") != issuer:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="not allowed to use the vault field API")
     return issuer
 

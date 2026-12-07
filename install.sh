@@ -257,6 +257,18 @@ else
   esac
 fi
 
+# Vault field credential (4.1). Fresh AND reused .env: identity-service needs it
+# to open MFA seeds and mail secrets under the master key. Same logic as
+# ops/ensure-vault-field-secret.sh.
+if ! grep -qE '^VAULT_FIELD_SECRET=.+' .env; then
+  if grep -q '^VAULT_FIELD_SECRET=' .env; then
+    sed -i.bak "s|^VAULT_FIELD_SECRET=.*|VAULT_FIELD_SECRET=$(openssl rand -hex 32)|" .env && rm -f .env.bak
+  else
+    printf 'VAULT_FIELD_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+  fi
+  ok "generated VAULT_FIELD_SECRET"
+fi
+
 # Redis auth (F-4). Runs for a fresh AND a reused .env, so an in-place upgrade
 # gains a password too; compose refuses to start Redis without one. Same logic
 # as ops/ensure-redis-password.sh (inline because this script runs standalone).
