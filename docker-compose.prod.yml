@@ -16,7 +16,7 @@
 
 services:
   redis:
-    image: redis:7-alpine
+    image: ${DOCKERHUB_NAMESPACE:-karthickdk02}/seyalrun-redis:${SEYALRUN_VERSION:-latest}
     restart: unless-stopped
     # AOF persistence so rate-limit, webhook-dedup, and login-lockout counters
     # survive a restart (an attacker can't reset lockout by bouncing redis).

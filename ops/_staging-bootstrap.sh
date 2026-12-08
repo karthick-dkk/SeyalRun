@@ -118,6 +118,11 @@ echo "[*] docker compose build (one service at a time, this can take several min
 # Only services with a `build:` section (the DB overlay's services are
 # image-only and `docker compose build <svc>` errors on those).
 BUILD_SERVICES=$(awk '/^  [a-zA-Z0-9_-]+:/{svc=$1} /^    build:/{print svc}' docker-compose.yml | tr -d ':')
+# The DB overlay's postgres is a thin SeyalRun image too; build it when the
+# overlay is in use (mysql there stays image-only).
+if [[ " ${COMPOSE_FILES[*]} " == *" docker-compose.db.yml "* ]]; then
+  BUILD_SERVICES="$BUILD_SERVICES $(awk '/^  [a-zA-Z0-9_-]+:/{svc=$1} /^    build:/{print svc}' docker-compose.db.yml | tr -d ':')"
+fi
 
 # BuildKit hands RUN steps a copy of the host's /etc/resolv.conf. When the only
 # resolver there is systemd-resolved's loopback stub (127.0.0.53), the copy

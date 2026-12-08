@@ -12,7 +12,9 @@
 
 services:
   redis:
-    image: redis:7-alpine
+    build:
+      context: ./core
+      dockerfile: services/redis/Dockerfile
     restart: unless-stopped
     # AOF persistence so rate-limit, webhook-dedup, and login-lockout counters
     # survive a restart (an attacker can't reset lockout by bouncing redis).
