@@ -158,7 +158,7 @@ def test_nginx_routes_and_security_headers_match_the_container_edge():
     assert edge_routes and _routes(bare) == edge_routes
     headers = lambda t: sorted(re.findall(r"^\s*add_header (\S+)\s+(.*?)\s+always;", t, re.M))  # noqa: E731
     norm = lambda hs: [(k, re.sub(r"\$\{FRAME_ANCESTORS\}|@@FRAME_ANCESTORS@@", "FA", v)) for k, v in hs]  # noqa: E731
-    assert norm(headers(bare)) == norm(headers(edge)) and len(headers(bare)) == 5
+    assert norm(headers(bare)) == norm(headers(edge)) and len(headers(bare)) == 7
     for directive in ("proxy_read_timeout 3600s", "client_max_body_size 1025m", "rewrite            ^/webhook/(.*)$"):
         assert directive in bare and directive in edge
 

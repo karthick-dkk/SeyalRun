@@ -562,6 +562,7 @@ services:
       - /tmp
     environment:
       GATEWAY_URL: "http://api-gateway:8000"
+      MCP_PUBLIC_ORIGIN: "${MCP_PUBLIC_ORIGIN:-}"
     depends_on:
       api-gateway:
         condition: service_healthy

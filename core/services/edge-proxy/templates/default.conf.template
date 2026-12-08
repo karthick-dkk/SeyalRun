@@ -24,6 +24,7 @@ map "${PUBLIC_HTTPS_PORT}" $public_https_port_suffix {
 }
 
 server {
+    server_tokens off;
     listen 8080;
     server_name _;
 
@@ -43,13 +44,19 @@ server {
 }
 
 server {
+    server_tokens off;
     listen 8443 ssl;
     server_name _;
 
     ssl_certificate     /etc/nginx/ssl/cert.pem;
     ssl_certificate_key /etc/nginx/ssl/key.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
-    ssl_ciphers         HIGH:!aNULL:!MD5;
+    # TLS 1.2: forward-secret AEAD suites only (no CBC, no static-RSA key
+    # exchange). TLS 1.3 suites are all AEAD and need no list.
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers on;
+    # Session tickets would let a stolen ticket key decrypt past sessions.
+    ssl_session_tickets off;
     # Key exchange: X25519MLKEM768 first, a hybrid of X25519 and ML-KEM-768
     # (FIPS 203), so a session recorded today stays secret against a future
     # quantum computer as long as either half holds. Clients that do not offer it
@@ -95,6 +102,7 @@ server {
         proxy_pass         ${INTERNAL_PROTO}://$upstream_mcp;
         proxy_http_version 1.1;
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Host  $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
@@ -110,6 +118,7 @@ server {
         proxy_pass         ${INTERNAL_PROTO}://$upstream_mcp_meta;
         proxy_http_version 1.1;
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Host  $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
@@ -156,6 +165,8 @@ server {
     add_header X-Content-Type-Options    "nosniff"                              always;
     add_header Referrer-Policy           "strict-origin-when-cross-origin"      always;
     add_header Cross-Origin-Opener-Policy "same-origin"                         always;
+    add_header Cross-Origin-Resource-Policy "same-origin"                       always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
     # Full CSP. frame-ancestors is always 'self' (quoted keyword) plus any EXTRA origins
     # in ${FRAME_ANCESTORS} (default empty). To allow the Zabbix-embedded dashboard to
     # iframe this app, set FRAME_ANCESTORS to the Zabbix origin, e.g.

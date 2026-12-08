@@ -22,14 +22,21 @@ ARG APP_VERSION=dev
 ENV VITE_APP_VERSION=$APP_VERSION
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+# 1.30 on a supported Alpine (1.27's Alpine 3.21 is end-of-life).
+FROM nginxinc/nginx-unprivileged:1.30-alpine
 # The base image already defaults to a non-root user (that's the point of
 # "-unprivileged"), so apk needs an explicit root switch to write its database.
 # Picks up Alpine security patches published after the base image tag was last
 # built upstream (e.g. CVE-2026-31789 in libssl3/libcrypto3) — apk upgrade alone
 # isn't a one-time fix, it's what makes every rebuild pull current patches.
 USER root
-RUN apk update && apk upgrade --no-cache
+# The base image pins its optional nginx-module-* packages to the image's own
+# nginx build, which stops apk from moving nginx to a patched release (1.30.6
+# carried CVE-2026-118899, a pre-login TLS 1.3 DoS). We use none of those modules,
+# so drop them and let nginx upgrade with everything else.
+RUN apk update && apk upgrade --no-cache \
+    && apk del --no-cache nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
+    && apk add --no-cache --upgrade nginx
 COPY services/frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /build/dist /usr/share/nginx/html
 

@@ -107,8 +107,8 @@ def verify_signed(token: str, audience: str | list[str], public_keys: dict[str, 
     """
     try:
         claimed = jwt.decode(token, options={"verify_signature": False}).get("iss")
-    except jwt.PyJWTError as exc:
-        raise ServiceTokenError(f"malformed caller token: {exc}") from exc
+    except (jwt.PyJWTError, RecursionError, ValueError) as exc:  # RecursionError: deeply nested JSON
+        raise ServiceTokenError("malformed caller token") from exc
     if claimed not in allowed:
         raise ServiceTokenError(f"{claimed!r} may not call this route")
     pub = public_keys.get(claimed)
@@ -117,5 +117,5 @@ def verify_signed(token: str, audience: str | list[str], public_keys: dict[str, 
     try:
         return jwt.decode(token, _public(pub), algorithms=["EdDSA"], audience=audience, issuer=claimed,
                           options={"require": ["exp", "iat", "iss", "aud"]})
-    except (jwt.PyJWTError, ValueError) as exc:
-        raise ServiceTokenError(str(exc)) from exc
+    except (jwt.PyJWTError, ValueError, RecursionError) as exc:
+        raise ServiceTokenError(str(exc)[:200]) from exc

@@ -100,3 +100,11 @@ def test_automation_credential_lists_are_signed():
         src = (CORE / "services/automation-service/app" / f).read_text()
         for call in re.findall(r'get\(f?"/api/v1/credentials",[^)]*\)', src, re.S):
             assert "caller_headers(" in call, f"{f}: {call}"
+
+
+def test_deeply_nested_token_is_refused_not_crashed():
+    import json as _json
+    deep = "[" * 20000 + "]" * 20000
+    hdr = base64.urlsafe_b64encode(_json.dumps({"alg": "EdDSA", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+    body = base64.urlsafe_b64encode(('{"iss":"posture-service","x":' + deep + "}").encode()).rstrip(b"=").decode()
+    assert _call(token=f"{hdr}.{body}.sig") in (401, 403)
