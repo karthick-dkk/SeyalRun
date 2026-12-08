@@ -13,7 +13,8 @@ from libs.servicetoken import mint
 
 from .config import get_settings
 from .deps import Caller
-from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, INVENTORY_HOSTS_AUDIENCE, caller_header
+from libs.servicetoken.reader import read_header
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def _token(audience: str, subject: str | None = None) -> dict:
         h.update(caller_header("posture-service", AUTOMATION_INTERNAL_AUDIENCE, s.posture_signing_key, subject))
     elif audience == "inventory-service":
         # inventory's GET /hosts(/{id}) needs a user or a caller signed with our own key.
-        h.update(caller_header("posture-service", INVENTORY_HOSTS_AUDIENCE, s.posture_signing_key, subject))
+        h.update(read_header("posture-service", "inventory-service", s.posture_signing_key, subject))
     return h
 
 

@@ -83,6 +83,12 @@ SERVICE_ROUTES: dict[str, tuple[str, str]] = {
 from .http import client as _client  # shared pooled client (closed by app lifespan)
 
 
+def _system_identity(service: str) -> dict:
+    """The gateway's own reads (not on behalf of a user) carry a signed __system__ id."""
+    sid = {"X-User-Id": "__system__"}
+    return {**sid, **gateway_identity_header(service, sid, get_settings().gateway_signing_key)}
+
+
 def _filtered_headers(headers) -> dict:
     return {
         key: value for key, value in headers.items()
@@ -176,7 +182,7 @@ async def _visible_hosts(identity: dict) -> list[dict] | None:
 
         hosts_resp = await _client.get(
             f"{settings.inventory_service_url}/api/v1/hosts",
-            headers={"X-Service-Token": inventory_token},
+            headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service")},
             timeout=10.0,
         )
         hosts_resp.raise_for_status()
@@ -209,7 +215,7 @@ async def filtered_hosts(identity: dict) -> Response:
         inventory_token = mint("api-gateway", "inventory-service", settings.service_jwt_secret)
         try:
             resp = await _client.get(f"{settings.inventory_service_url}/api/v1/hosts",
-                                     headers={"X-Service-Token": inventory_token}, timeout=10.0)
+                                     headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service")}, timeout=10.0)
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="upstream service unreachable") from exc
@@ -256,7 +262,7 @@ async def kiosk_filtered_hosts(kiosk_host_id: str) -> Response:
     try:
         resp = await _client.get(
             f"{settings.inventory_service_url}/api/v1/hosts",
-            headers={"X-Service-Token": inventory_token},
+            headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service")},
             timeout=10.0,
         )
         resp.raise_for_status()

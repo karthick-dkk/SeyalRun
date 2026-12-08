@@ -12,7 +12,7 @@ from libs.pluginbase import discover_plugins, CredentialKind
 from .. import audit
 from ..config import get_settings
 from ..database import get_session
-from ..deps import current_user_id, credential_caller, require_admin, require_service_token
+from ..deps import current_user_id, credential_caller, credential_list_reader, require_admin, require_service_token
 from ..models import (
     ZACredential,
     ZACredentialHistory,
@@ -294,7 +294,7 @@ async def delete_credential_template(
 
 # ── Credentials ───────────────────────────────────────────────────────────────
 
-@router.get("/credentials", response_model=list[CredentialOut], dependencies=[Depends(current_user_id)])
+@router.get("/credentials", response_model=list[CredentialOut], dependencies=[Depends(credential_list_reader)])
 async def list_credentials(host_id: str | None = None, session: AsyncSession = Depends(get_session)):
     if host_id:
         stmt = (

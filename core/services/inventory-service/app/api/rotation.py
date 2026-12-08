@@ -111,7 +111,9 @@ async def _dispatch_rotation(session: AsyncSession, credential_id: str, triggere
     async with httpx.AsyncClient(base_url=settings.automation_service_url, timeout=10) as client:
         if not template_id:
             try:
-                r = await client.get("/api/v1/job-templates", headers={"X-Service-Token": token})
+                from libs.servicetoken.reader import read_header
+                r = await client.get("/api/v1/job-templates", headers={
+                    "X-Service-Token": token, **read_header("inventory-service", "automation-service", settings.inventory_signing_key)})
                 if r.status_code == 200:
                     tmpls = [t for t in r.json() if t.get("action_type") == "rotate_secret" and t.get("enabled", True)]
                     if tmpls:

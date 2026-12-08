@@ -36,8 +36,6 @@ from .token import ServiceTokenError
 
 CREDENTIAL_AUDIENCE = "inventory-service/credential-secret"
 AUTOMATION_INTERNAL_AUDIENCE = "automation-service/internal"
-# inventory GET /hosts and /hosts/{id} for services acting without a user.
-INVENTORY_HOSTS_AUDIENCE = "inventory-service/hosts"
 HEADER = "X-Caller-Token"
 DEFAULT_TTL_SECONDS = 60
 
@@ -101,7 +99,7 @@ def public_keys(settings, services) -> dict[str, str]:
     return out
 
 
-def verify_signed(token: str, audience: str, public_keys: dict[str, str], allowed: set[str]) -> dict:
+def verify_signed(token: str, audience: str | list[str], public_keys: dict[str, str], allowed: set[str]) -> dict:
     """Claims of a token signed by one of `allowed` with ITS OWN key.
 
     The claimed issuer only selects which public key to try; the signature must

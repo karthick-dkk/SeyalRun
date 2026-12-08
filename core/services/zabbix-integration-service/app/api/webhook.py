@@ -130,7 +130,9 @@ async def _resolve_template_name(template_id: str, settings) -> str:
     try:
         async with httpx.AsyncClient(base_url=settings.automation_service_url, timeout=6) as client:
             tok = mint("zabbix-integration-service", "automation-service", settings.service_jwt_secret)
-            resp = await client.get(f"/api/v1/job-templates/{template_id}", headers={"X-Service-Token": tok})
+            from libs.servicetoken.reader import read_header
+            resp = await client.get(f"/api/v1/job-templates/{template_id}", headers={
+                "X-Service-Token": tok, **read_header("zabbix-integration-service", "automation-service", settings.zabbix_signing_key)})
             if resp.status_code == 200:
                 return resp.json().get("name", "")
     except Exception:
@@ -151,8 +153,9 @@ async def _resolve_affected_host_ids(hostname: str, settings) -> list[str]:
     try:
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=10) as client:
             tok = mint("zabbix-integration-service", "inventory-service", settings.service_jwt_secret)
-            resp = await client.get("/api/v1/hosts", params={"name": hostname},
-                                    headers={"X-Service-Token": tok})
+            from libs.servicetoken.reader import read_header
+            resp = await client.get("/api/v1/hosts", params={"name": hostname}, headers={
+                "X-Service-Token": tok, **read_header("zabbix-integration-service", "inventory-service", settings.zabbix_signing_key)})
             if resp.status_code == 200:
                 hosts = resp.json()
                 return [h["id"] for h in hosts

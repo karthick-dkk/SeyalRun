@@ -97,3 +97,14 @@ def get_user_real_role(x_user_real_role: str = Header(default="user", alias="X-U
     is meant to restrict to admin-tier people specifically, not everyone who can POST
     job-runs. See services/inventory-service/app/api/zones.py for the same pattern."""
     return x_user_real_role
+
+
+def _template_reader():
+    """GET /job-templates(/{id}): a user, or zabbix (webhook labels) / inventory
+    (rotation picks its template) signing with their own key."""
+    from libs.servicetoken.reader import user_or_caller
+    from app.config import get_settings
+    return user_or_caller("automation-service", {"zabbix-integration-service", "inventory-service"}, get_settings)
+
+
+template_reader = _template_reader()

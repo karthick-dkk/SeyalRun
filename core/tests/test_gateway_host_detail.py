@@ -53,7 +53,8 @@ def _stub_service_deps():
         cfg = types.ModuleType("gw_hostdetail.config")
         cfg.get_settings = lambda: types.SimpleNamespace(
             service_jwt_secret="test-secret-test-secret-test-secret",
-            identity_service_url="http://identity", inventory_service_url="http://inventory")
+            identity_service_url="http://identity", inventory_service_url="http://inventory",
+            gateway_signing_key="")
         sys.modules["gw_hostdetail.config"] = cfg
     return stubbed
 

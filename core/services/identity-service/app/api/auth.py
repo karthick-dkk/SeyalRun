@@ -63,7 +63,9 @@ async def _resolve_kiosk_host(kiosk_target: str | None, settings) -> str | None:
     try:
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=5.0) as client:
             tok = mint("identity-service", "inventory-service", settings.service_jwt_secret)
-            resp = await client.get("/api/v1/hosts", headers={"X-Service-Token": tok})
+            from libs.servicetoken.reader import read_header
+            resp = await client.get("/api/v1/hosts", headers={
+                "X-Service-Token": tok, **read_header("identity-service", "inventory-service", settings.identity_signing_key)})
             if resp.status_code != 200:
                 return None
             for h in resp.json():

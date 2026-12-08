@@ -45,7 +45,7 @@ class HostSession:
             host = r.json()
             cred_id = (request.params.get("_host_credentials") or {}).get(host_id) or request.credential_id
             if not cred_id:
-                r = await c.get("/api/v1/credentials", params={"host_id": host_id})
+                r = await c.get("/api/v1/credentials", params={"host_id": host_id}, headers=caller_headers())
                 creds = r.json() if r.status_code == 200 else []
                 cred_id = creds[0]["id"] if creds else None
             if not cred_id:

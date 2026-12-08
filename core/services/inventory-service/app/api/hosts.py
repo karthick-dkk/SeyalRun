@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import audit
 from ..config import get_settings
 from ..database import get_session
-from ..deps import current_user_id, host_reader, require_admin, require_service_token
+from ..deps import current_user_id, group_reader, host_reader, require_admin, require_service_token
 from libs.hosttags import TagError, canonical_selector, effective_tags, matches, parse_selector
 
 from ..grouptree import descendants, parent_error
@@ -520,7 +520,7 @@ async def delete_host(
     )
 
 
-@router.get("/host-groups", response_model=list[HostGroupOut], dependencies=[Depends(current_user_id)])
+@router.get("/host-groups", response_model=list[HostGroupOut], dependencies=[Depends(group_reader)])
 async def list_host_groups(session: AsyncSession = Depends(get_session)):
     groups = (await session.execute(select(ZAHostGroup))).scalars().all()
     tags: dict[str, dict[str, str]] = {}
@@ -532,7 +532,7 @@ async def list_host_groups(session: AsyncSession = Depends(get_session)):
             for g in groups]
 
 
-@router.get("/host-groups/{group_id}", response_model=HostGroupOut, dependencies=[Depends(current_user_id)])
+@router.get("/host-groups/{group_id}", response_model=HostGroupOut, dependencies=[Depends(group_reader)])
 async def get_host_group(group_id: str, session: AsyncSession = Depends(get_session)):
     group = await session.get(ZAHostGroup, group_id)
     if group is None:

@@ -68,33 +68,23 @@ def credential_caller(*allowed: str):
     return dep
 
 
-def host_reader():
-    """Dependency for GET /hosts and /hosts/{id}: a gateway-signed user, or
-    posture-service / terminal-service proving themselves with their own key
-    (they read hosts for jobs and sessions with no user in the call)."""
-    from libs.servicetoken.signed import INVENTORY_HOSTS_AUDIENCE, public_keys, verify_signed
-
-    allowed = {"posture-service", "terminal-service"}
-
-    async def dep(x_user_id: str | None = Header(default=None),
-                  x_caller_token: str | None = Header(default=None)) -> str:
-        if x_user_id:
-            return x_user_id
-        if not x_caller_token:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="a signed-in user is required")
-        keys = public_keys(get_settings(), allowed)
-        if not keys:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="caller keys are not configured")
-        try:
-            claims = verify_signed(x_caller_token, INVENTORY_HOSTS_AUDIENCE, keys, allowed)
-        except ServiceTokenError as exc:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"caller not accepted: {exc}") from exc
-        return f"service:{claims['iss']}"
-
-    return dep
+# Reads other services make with no user in the call (libs/servicetoken/reader.py).
+def _reader(*allowed: str, extra=()):
+    from libs.servicetoken.reader import user_or_caller
+    return user_or_caller("inventory-service", set(allowed), get_settings, extra)
 
 
-host_reader = host_reader()
+host_reader = _reader("posture-service", "terminal-service", "zabbix-integration-service", "identity-service")
+group_reader = _reader("posture-service", "identity-service")
+
+
+def _credential_list_reader():
+    from libs.servicetoken.signed import CREDENTIAL_AUDIENCE
+    # automation already signs its credential calls with the credential audience.
+    return _reader("automation-service", extra=(CREDENTIAL_AUDIENCE,))
+
+
+credential_list_reader = _credential_list_reader()
 
 
 async def service_token_issuer(x_service_token: str | None = Header(default=None)) -> str:

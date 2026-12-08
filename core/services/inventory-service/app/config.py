@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     automation_signing_pub: str = ""
     terminal_signing_pub: str = ""
     posture_signing_pub: str = ""
+    zabbix_signing_pub: str = ""
+    identity_signing_pub: str = ""
 
     za_vault_password: str = ""
     za_vault_salt: str = ""

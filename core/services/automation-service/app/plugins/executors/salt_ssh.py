@@ -266,7 +266,7 @@ async def _resolve_targets(request: RunRequest, publish_line: Callable) -> list:
             cid = host_cred_map.get(hid) or request.credential_id
             if not cid:
                 rr = await client.get("/api/v1/credentials", params={"host_id": hid},
-                                      headers={"X-Service-Token": tok})
+                                      headers={"X-Service-Token": tok, **_caller_headers()})
                 if rr.status_code == 200 and rr.json():
                     cid = rr.json()[0]["id"]
             cred = await _cred(cid)

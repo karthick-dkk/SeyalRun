@@ -142,7 +142,7 @@ class BashScriptExecutor(ActionExecutor):
             cred_id = host_cred_map.get(host_id) or request.credential_id
             if not cred_id:
                 rr = await client.get("/api/v1/credentials", params={"host_id": host_id},
-                                      headers={"X-Service-Token": tok})
+                                      headers={"X-Service-Token": tok, **_caller_headers()})
                 if rr.status_code == 200 and rr.json():
                     cred_id = rr.json()[0]["id"]
             if not cred_id:

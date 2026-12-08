@@ -57,7 +57,7 @@ async def test_connection(payload: TestConnectionRequest):
         cred_id = payload.credential_id
         if not cred_id:
             rr = await client.get("/api/v1/credentials", params={"host_id": payload.host_id},
-                                  headers={"X-Service-Token": tok})
+                                  headers={"X-Service-Token": tok, **caller_headers()})
             if rr.status_code == 200 and rr.json():
                 cred_id = rr.json()[0]["id"]   # is_default-ordered — see credentials.py fix
         if not cred_id:
