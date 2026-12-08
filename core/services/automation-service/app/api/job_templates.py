@@ -18,7 +18,7 @@ from app._concurrency import live_run_id
 from app._params import ParamNotAllowedError, filter_caller_params, template_code_params
 from app._production_gate import any_production_hosts as _any_production_hosts
 from app.database import get_session
-from app.deps import require_service_token, get_user_id, get_user_role
+from app.deps import require_service_token, require_user, get_user_id, get_user_role
 from app.models import ZAJobRun, ZAJobTemplate
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
@@ -132,7 +132,7 @@ class RunPayload(BaseModel):
     dry_run: bool = False
 
 
-@router.get("/job-templates")
+@router.get("/job-templates", dependencies=[Depends(require_user)])
 async def list_templates(
     quick_action: bool | None = None,
     session: AsyncSession = Depends(get_session),
@@ -202,7 +202,7 @@ async def import_playbook(
     return {"content": resp.text, "source_url": raw_url}
 
 
-@router.get("/job-templates/{template_id}")
+@router.get("/job-templates/{template_id}", dependencies=[Depends(require_user)])
 async def get_template(template_id: str, session: AsyncSession = Depends(get_session)):
     tmpl = await session.get(ZAJobTemplate, template_id)
     if tmpl is None:

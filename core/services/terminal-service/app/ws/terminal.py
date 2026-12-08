@@ -128,6 +128,11 @@ async def _inventory_get(path: str, settings, subject: str | None = None) -> Any
         from libs.servicetoken.signed import CREDENTIAL_AUDIENCE, HEADER, mint_signed
         headers[HEADER] = mint_signed("terminal-service", CREDENTIAL_AUDIENCE,
                                       settings.terminal_signing_key, subject=subject)
+    if path.startswith("/hosts/") and settings.terminal_signing_key:
+        # inventory serves hosts only to a signed-in user or a service proving itself.
+        from libs.servicetoken.signed import HEADER, INVENTORY_HOSTS_AUDIENCE, mint_signed
+        headers[HEADER] = mint_signed("terminal-service", INVENTORY_HOSTS_AUDIENCE,
+                                      settings.terminal_signing_key, subject=subject)
     async with httpx.AsyncClient(timeout=5.0) as client:
         resp = await client.get(
             f"{settings.inventory_service_url}/api/v1{path}",

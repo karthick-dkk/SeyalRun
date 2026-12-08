@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.deps import require_service_token, get_user_id, get_user_role
+from app.deps import require_service_token, require_user, get_user_id, get_user_role
 from app.models import ZAZabbixTriggerBinding, binding_accountable_ids, with_editor
 from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
@@ -45,7 +45,7 @@ class ManualTriggerPayload(BaseModel):
     zbx_event_id: str | None = None   # when launched from a Zabbix Problem: post output back to it
 
 
-@router.get("/trigger-bindings")
+@router.get("/trigger-bindings", dependencies=[Depends(require_user)])
 async def list_bindings(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAZabbixTriggerBinding).order_by(ZAZabbixTriggerBinding.created_at.desc()))
     return [_out(b) for b in result.scalars().all()]
@@ -67,7 +67,7 @@ async def create_binding(
     return _out(b)
 
 
-@router.get("/trigger-bindings/{binding_id}")
+@router.get("/trigger-bindings/{binding_id}", dependencies=[Depends(require_user)])
 async def get_binding(binding_id: str, session: AsyncSession = Depends(get_session)):
     b = await session.get(ZAZabbixTriggerBinding, binding_id)
     if b is None:
@@ -111,7 +111,7 @@ async def delete_binding(
     await session.commit()
 
 
-@router.get("/triggers/resolve")
+@router.get("/triggers/resolve", dependencies=[Depends(require_user)])
 async def resolve_bindings(
     triggerid: str | None = None,
     severity: int = 0,
@@ -194,7 +194,7 @@ def _out(b: ZAZabbixTriggerBinding) -> dict:
     }
 
 
-@router.get("/triggers/search")
+@router.get("/triggers/search", dependencies=[Depends(require_user)])
 async def search_triggers(q: str = "", limit: int = 20):
     """Live search against Zabbix's own trigger list, for the Trigger
     Bindings create/edit picker — replaces having to already know and type
@@ -249,7 +249,7 @@ async def search_triggers(q: str = "", limit: int = 20):
     return out
 
 
-@router.get("/triggers/live-problems")
+@router.get("/triggers/live-problems", dependencies=[Depends(require_user)])
 async def search_live_problems(q: str = "", limit: int = 20, min_severity: int = 0):
     """Currently-firing (unresolved) Zabbix problems, for the 'Create from
     Live Problem' flow — pick an active issue and hand its trigger straight
@@ -327,7 +327,7 @@ async def search_live_problems(q: str = "", limit: int = 20, min_severity: int =
     return out
 
 
-@router.get("/triggers/host-for-trigger")
+@router.get("/triggers/host-for-trigger", dependencies=[Depends(require_user)])
 async def host_for_trigger(triggerid: str):
     """Resolve the Zabbix host bound to a single trigger — used by the Trigger
     Bindings admin page's 'Default host' Run path. Mirrors search_triggers()'s

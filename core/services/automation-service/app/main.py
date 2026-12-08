@@ -127,6 +127,9 @@ async def _ws_job_log(websocket: WebSocket, run_id: str):
     from .deps import require_ws_service_token
     if not await require_ws_service_token(websocket):
         return
+    if not websocket.headers.get("x-user-id"):  # survives only when api-gateway signed it
+        await websocket.close(code=4401)
+        return
     await ws_job_log(websocket, run_id)
 
 
@@ -135,6 +138,9 @@ async def _ws_notifications(websocket: WebSocket):
     from .api.notifications import ws_notifications
     from .deps import require_ws_service_token
     if not await require_ws_service_token(websocket):
+        return
+    if not websocket.headers.get("x-user-id"):  # survives only when api-gateway signed it
+        await websocket.close(code=4401)
         return
     await ws_notifications(websocket)
 

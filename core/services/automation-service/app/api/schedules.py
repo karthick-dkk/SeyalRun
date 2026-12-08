@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app._attribution import with_editor
-from app.deps import require_service_token, get_user_id, get_user_role
+from app.deps import require_service_token, require_user, get_user_id, get_user_role
 from app.models import ZASchedule
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
@@ -43,7 +43,7 @@ class ScheduleUpdate(BaseModel):
     enabled: bool | None = None
 
 
-@router.get("/schedules")
+@router.get("/schedules", dependencies=[Depends(require_user)])
 async def list_schedules(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZASchedule).order_by(ZASchedule.created_at.desc()))
     return [_out(s) for s in result.scalars().all()]
@@ -71,7 +71,7 @@ async def create_schedule(
     return _out(sched)
 
 
-@router.get("/schedules/{schedule_id}")
+@router.get("/schedules/{schedule_id}", dependencies=[Depends(require_user)])
 async def get_schedule(schedule_id: str, session: AsyncSession = Depends(get_session)):
     s = await session.get(ZASchedule, schedule_id)
     if s is None:

@@ -27,7 +27,7 @@ async def list_tokens(
     return result.scalars().all()
 
 
-@router.get("/scopes")
+@router.get("/scopes", dependencies=[Depends(current_user_id)])
 async def list_grantable_scopes():
     """The scopes an admin may put on a token — for the issuance UI. Reads are the
     baseline; actions (automation:run, inventory:write, sessions:open,

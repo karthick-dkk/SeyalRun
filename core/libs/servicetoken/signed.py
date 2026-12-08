@@ -36,6 +36,8 @@ from .token import ServiceTokenError
 
 CREDENTIAL_AUDIENCE = "inventory-service/credential-secret"
 AUTOMATION_INTERNAL_AUDIENCE = "automation-service/internal"
+# inventory GET /hosts and /hosts/{id} for services acting without a user.
+INVENTORY_HOSTS_AUDIENCE = "inventory-service/hosts"
 HEADER = "X-Caller-Token"
 DEFAULT_TTL_SECONDS = 60
 

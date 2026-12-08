@@ -311,7 +311,7 @@ async def _user_out(session: AsyncSession, user: ZAUser) -> UserOut:
     )
 
 
-@router.get("/roles", response_model=list[RoleOut])
+@router.get("/roles", response_model=list[RoleOut], dependencies=[Depends(current_user_id)])
 async def list_roles(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZARole))
     return result.scalars().all()

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.deps import require_service_token, get_user_role
+from app.deps import require_service_token, require_user, get_user_role
 from app.models import ZAProject
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
@@ -26,7 +26,7 @@ class ProjectUpdate(BaseModel):
     description: str | None = None
 
 
-@router.get("/projects")
+@router.get("/projects", dependencies=[Depends(require_user)])
 async def list_projects(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAProject).order_by(ZAProject.created_at.desc()))
     return [_out(p) for p in result.scalars().all()]
@@ -47,7 +47,7 @@ async def create_project(
     return _out(proj)
 
 
-@router.get("/projects/{project_id}")
+@router.get("/projects/{project_id}", dependencies=[Depends(require_user)])
 async def get_project(project_id: str, session: AsyncSession = Depends(get_session)):
     proj = await session.get(ZAProject, project_id)
     if proj is None:

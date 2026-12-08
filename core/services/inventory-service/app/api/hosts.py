@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import audit
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_admin, require_service_token
+from ..deps import current_user_id, host_reader, require_admin, require_service_token
 from libs.hosttags import TagError, canonical_selector, effective_tags, matches, parse_selector
 
 from ..grouptree import descendants, parent_error
@@ -153,7 +153,7 @@ async def _group_out(session: AsyncSession, group: ZAHostGroup) -> HostGroupOut:
                         tags=dict(sorted((k, v) for k, v in rows.all())))
 
 
-@router.get("/hosts", response_model=list[HostOut])
+@router.get("/hosts", response_model=list[HostOut], dependencies=[Depends(host_reader)])
 async def list_hosts(
     session: AsyncSession = Depends(get_session),
     ids: str | None = Query(default=None, description="Comma-separated host ids to filter by (PAM enforcement)"),
@@ -231,7 +231,7 @@ async def create_host(
     return await _host_out(session, host)
 
 
-@router.get("/hosts/{host_id}", response_model=HostOut)
+@router.get("/hosts/{host_id}", response_model=HostOut, dependencies=[Depends(host_reader)])
 async def get_host(host_id: str, session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAHost).where(ZAHost.id == host_id))
     host = result.scalar_one_or_none()
@@ -382,7 +382,7 @@ async def check_hosts_production(host_ids: list[str], session: AsyncSession = De
     return {"production_host_ids": [hid for (hid,) in result.all()]}
 
 
-@router.post("/hosts/{host_id}/test")
+@router.post("/hosts/{host_id}/test", dependencies=[Depends(current_user_id)])
 async def test_host_reachability(host_id: str, session: AsyncSession = Depends(get_session)):
     """TCP-connect to the host's SSH port to verify reachability. Updates is_reachable + last_ping_at."""
     result = await session.execute(select(ZAHost).where(ZAHost.id == host_id))
@@ -520,7 +520,7 @@ async def delete_host(
     )
 
 
-@router.get("/host-groups", response_model=list[HostGroupOut])
+@router.get("/host-groups", response_model=list[HostGroupOut], dependencies=[Depends(current_user_id)])
 async def list_host_groups(session: AsyncSession = Depends(get_session)):
     groups = (await session.execute(select(ZAHostGroup))).scalars().all()
     tags: dict[str, dict[str, str]] = {}
@@ -532,7 +532,7 @@ async def list_host_groups(session: AsyncSession = Depends(get_session)):
             for g in groups]
 
 
-@router.get("/host-groups/{group_id}", response_model=HostGroupOut)
+@router.get("/host-groups/{group_id}", response_model=HostGroupOut, dependencies=[Depends(current_user_id)])
 async def get_host_group(group_id: str, session: AsyncSession = Depends(get_session)):
     group = await session.get(ZAHostGroup, group_id)
     if group is None:

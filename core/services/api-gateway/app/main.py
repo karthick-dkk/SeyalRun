@@ -55,12 +55,19 @@ async def _platform_settings_refresh_loop() -> None:
         await asyncio.sleep(40)
 
 
+from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+
+
 async def _load_role_perms() -> None:
     """Fetch role permission documents from identity-service into the RBAC cache."""
     try:
         token = mint("api-gateway", "identity-service", settings.service_jwt_secret)
+        # /roles needs a user; the gateway signs a system identity for its own load.
+        sys_id = {"X-User-Id": "__system__"}
+        headers = {"X-Service-Token": token, **sys_id,
+                   **gateway_identity_header("identity-service", sys_id, settings.gateway_signing_key)}
         resp = await _http.client.get(f"{settings.identity_service_url}/api/v1/roles",
-                                      headers={"X-Service-Token": token}, timeout=5.0)
+                                      headers=headers, timeout=5.0)
         if resp.status_code == 200:
             rbac.set_role_perms({r["name"]: (r.get("permissions") or {}) for r in resp.json()})
     except Exception as exc:  # noqa: BLE001

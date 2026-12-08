@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # that service is refused.
     automation_signing_pub: str = ""
     terminal_signing_pub: str = ""
+    posture_signing_pub: str = ""
 
     za_vault_password: str = ""
     za_vault_salt: str = ""

@@ -20,7 +20,7 @@ from app._production_gate import any_production_hosts
 from app._template_version import TEMPLATE_VERSION_PARAM, template_version
 from app._params import template_code_params
 from app.database import get_session, SessionLocal
-from app.deps import require_service_token, get_user_id, get_user_name, get_user_role, get_user_real_role
+from app.deps import require_service_token, require_user, get_user_id, get_user_name, get_user_role, get_user_real_role
 from app.models import ZAJobRun, ZAJobTemplate
 from app.config import get_settings
 from app.runner import get_redis
@@ -40,7 +40,7 @@ def _can_approve(role: str, approver_role: str | None) -> bool:
 router = APIRouter(dependencies=[Depends(require_service_token)])
 
 
-@router.get("/job-runs")
+@router.get("/job-runs", dependencies=[Depends(require_user)])
 async def list_runs(
     job_template_id: str | None = None,
     status: str | None = None,
@@ -67,7 +67,7 @@ async def list_runs(
     return [_out(r, tmpls.get(r.job_template_id)) for r in runs]
 
 
-@router.get("/job-runs/{run_id}")
+@router.get("/job-runs/{run_id}", dependencies=[Depends(require_user)])
 async def get_run(run_id: str, session: AsyncSession = Depends(get_session)):
     run = await session.get(ZAJobRun, run_id)
     if run is None:
