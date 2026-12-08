@@ -5,6 +5,8 @@ COPY services/posture-service/requirements.txt .
 RUN pip install --no-cache-dir --retries 10 --timeout 120 --target=/deps -r requirements.txt
 
 FROM python:3.12-slim
+# Current Debian security patches on every rebuild (the slim tag lags them).
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 RUN useradd -r -u 10001 -m appuser
 WORKDIR /app
 COPY --from=build /deps /usr/local/lib/python3.12/site-packages
