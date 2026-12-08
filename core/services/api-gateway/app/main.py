@@ -163,8 +163,12 @@ async def health():
 async def health_v1():
     """Same as /health, exposed under /api/v1/ so edge-proxy's /api/ location
     gives external callers (and the staging verify script) a single
-    aggregate health check without authentication."""
-    return await health()
+    aggregate health check without authentication.
+
+    Public, so it answers only ok/degraded: the per-component map stays on
+    the internal /health (Docker network only), which monitoring reads."""
+    result = await health()
+    return {"status": result["status"]}
 
 
 @app.get("/metrics")

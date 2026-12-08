@@ -168,6 +168,7 @@ server {
     add_header Referrer-Policy           "strict-origin-when-cross-origin"      always;
     add_header Cross-Origin-Opener-Policy "same-origin"                         always;
     add_header Cross-Origin-Resource-Policy "same-origin"                       always;
+    add_header Cross-Origin-Embedder-Policy "require-corp"                      always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
     # Full CSP. frame-ancestors is always 'self' (quoted keyword) plus any EXTRA origins
     # in ${FRAME_ANCESTORS} (default empty). To allow the Zabbix-embedded dashboard to
