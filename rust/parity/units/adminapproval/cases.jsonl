@@ -1,0 +1,420 @@
+{"fn": "is_admin_role", "args": ["tab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßeabc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [{"$undefined": true}], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straße"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [""], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} itemsline1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [":"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["HELLO"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [".leading"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} items"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.tsΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["hello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["Hello World"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a:b:c:"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bom"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["İstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["HELLO.leading"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["trailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a😀b😀c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} itemsa.b.c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["é"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀a"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["hello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a:b:cünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1HELLO"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aa"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abca"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.jsonline1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ns:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [".leading  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.tsa😀b😀c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ab  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ünïcödéhello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["helloa:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.ts"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abcabc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキスト"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["İstanbula..b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["HELLOtab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1a:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.json  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀a..b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストns:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストa"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["hello worldab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a😀b😀cünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ns:key.patha..b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mixa:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßetab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ΣΊΣΥΦΟΣkey_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ΣΊΣΥΦΟΣtab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["tab\tseparated  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["absrc/a/b.ts"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} items./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mix  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..bΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2ΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ünïcödéab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bomHello World"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} items﻿bom"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["HELLOstraße"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.tsns:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀tab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀a😀b😀c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["Hello World./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1hello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..babc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abcİstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀src/a/b.ts"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ünïcödéa:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a:b:cline1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mix:"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.ca"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["akey_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀abc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ab./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßekey_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2src/a/b.ts"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..bhello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßea.b.c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abİstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a😀b😀ctab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aa.b.c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bomtab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.json日本語のテキスト"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.jsonHello World"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mix./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} items  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.ca..b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [".leadingé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.jsonhello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ünïcödé./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a:b:chello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストabc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキスト日本語のテキスト"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["Hello World{name} has {count} items"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bomabc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.cns:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßeab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["éİstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["tab\tseparated{name} has {count} items"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2hello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abcemoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["hellons:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.jsona😀b😀c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} itemsstraße"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abhello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bom./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [":tab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [".leadinga😀b😀c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストHello World"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["éhello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ΣΊΣΥΦΟΣ  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [".leadingünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ab:"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abcns:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀HELLO"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..b😀"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abchello"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1Hello World"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßehello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["  padded  tab\tseparated"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.json😀"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["İstanbulab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a😀b😀cab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a😀b😀ca"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a日本語のテキスト"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bomns:key.path"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.cabc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["trailing.trailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [":😀"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2.leading"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßeΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["  padded  trailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["trailing.a.b.c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストtrailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.chello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["Hello Worldemoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿boma😀b😀c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.tskey_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["line1\nline2HELLO"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["helloa.b.c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aba"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abcline1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["HELLOkey_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ns:key.pathsrc/a/b.ts"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["helloemoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1trailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["hello😀"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["key_name-1日本語のテキスト"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["straßea:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [":İstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀İstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..b  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキスト  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a.b.cünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["tab\tseparatedtrailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語のテキストhello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["﻿bomstraße"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["{name} has {count} itemstrailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀trailing."], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mixemoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.ts  padded  "], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["😀:"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["emoji 👍🏽 mixünïcödé"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ab﻿bom"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [".leadingab"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["abckey_name-1"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a..ba:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aİstanbul"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a:b:cemoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["İstanbulline1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ns:key.path./x/**/*.json"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["./x/**/*.jsona:b:c"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ΣΊΣΥΦΟΣ:"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["helloHELLO"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["src/a/b.ts日本語のテキスト"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["Hello Worldline1\nline2"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["helloHello World"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["  padded  hello world"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["héllo wörld"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["👍🏽 thumbs"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["日本語"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["ılık ırmak"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["👨‍👩‍👧 family"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a😀b"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a²b x½ y①"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["aⅠb Ⅻ"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["a𐐀b 𝐀bc"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["कि ٣٤"], "ok": false, "post": true}
+{"fn": "waiver", "args": [["a:b:c./x/**/*.json", "./x/**/*.json", "﻿bomHello World"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a:b:c./x/**/*.json", "./x/**/*.json", "﻿bomHello World"]}, "post": true}
+{"fn": "waiver", "args": [[]], "ok": {"approval": "not required (requested by an admin)", "skipped": []}, "post": true}
+{"fn": "waiver", "args": [0], "error": "TypeError: 'int' object is not iterable", "post": true}
+{"fn": "waiver", "args": [true], "error": "TypeError: 'bool' object is not iterable", "post": true}
+{"fn": "waiver", "args": ["x"], "ok": {"approval": "not required (requested by an admin)", "skipped": ["x"]}, "post": true}
+{"fn": "waiver", "args": [["a", 1]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a", 1]}, "post": true}
+{"fn": "waiver", "args": [["key_name-1", "ünïcödékey_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["key_name-1", "ünïcödékey_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["a.b.c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a.b.c"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödéa..b", "ab"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödéa..b", "ab"]}, "post": true}
+{"fn": "waiver", "args": [["a.b.c", "./x/**/*.jsonHELLO"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a.b.c", "./x/**/*.jsonHELLO"]}, "post": true}
+{"fn": "waiver", "args": [{"a": "b"}], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a"]}, "post": true}
+{"fn": "waiver", "args": [{}], "ok": {"approval": "not required (requested by an admin)", "skipped": []}, "post": true}
+{"fn": "waiver", "args": [{"a": {"b": "c"}}], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "Hello World", "abc"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c", "Hello World", "abc"]}, "post": true}
+{"fn": "waiver", "args": [["😀trailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀trailing."]}, "post": true}
+{"fn": "waiver", "args": [["日本語のテキスト"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["日本語のテキスト"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "tab\tseparatedΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "tab\tseparatedΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [null], "error": "TypeError: 'NoneType' object is not iterable", "post": true}
+{"fn": "waiver", "args": [["Hello World"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["Hello World"]}, "post": true}
+{"fn": "waiver", "args": [["é", "Hello World", "line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "Hello World", "line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["a.b.c", "abline1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a.b.c", "abline1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["./x/**/*.json", "straße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["./x/**/*.json", "straße"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.ts", "😀", "  padded  ΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.ts", "😀", "  padded  ΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [["emoji 👍🏽 mixkey_name-1", "ΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["emoji 👍🏽 mixkey_name-1", "ΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [["é", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "hello"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", "a..bns:key.path", "straße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", "a..bns:key.path", "straße"]}, "post": true}
+{"fn": "waiver", "args": [["ΣΊΣΥΦΟΣ", "a", "emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ΣΊΣΥΦΟΣ", "a", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.tsab", ""]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.tsab", ""]}, "post": true}
+{"fn": "waiver", "args": [["😀", "tab\tseparatedhello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀", "tab\tseparatedhello"]}, "post": true}
+{"fn": "waiver", "args": [["é", "﻿bomemoji 👍🏽 mix", "{name} has {count} items"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "﻿bomemoji 👍🏽 mix", "{name} has {count} items"]}, "post": true}
+{"fn": "waiver", "args": [[""]], "ok": {"approval": "not required (requested by an admin)", "skipped": [""]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.ts", "a😀b😀c", "ünïcödé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.ts", "a😀b😀c", "ünïcödé"]}, "post": true}
+{"fn": "waiver", "args": [["a:b:c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a:b:c"]}, "post": true}
+{"fn": "waiver", "args": [["a:b:c", "ΣΊΣΥΦΟΣ", "tab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a:b:c", "ΣΊΣΥΦΟΣ", "tab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", "ab", "abctrailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", "ab", "abctrailing."]}, "post": true}
+{"fn": "waiver", "args": [[":"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":"]}, "post": true}
+{"fn": "waiver", "args": [["key_name-1", "ΣΊΣΥΦΟΣé", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["key_name-1", "ΣΊΣΥΦΟΣé", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["😀", "ns:key.path", "İstanbul"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀", "ns:key.path", "İstanbul"]}, "post": true}
+{"fn": "waiver", "args": [["trailing.", "line1\nline2", "Hello World"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing.", "line1\nline2", "Hello World"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "日本語のテキスト", "tab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "日本語のテキスト", "tab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bom", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bom", "hello"]}, "post": true}
+{"fn": "waiver", "args": [["😀", "😀", ""]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀", ""]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "trailing.a..b", "Hello World"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c", "trailing.a..b", "Hello World"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c日本語のテキスト", "src/a/b.ts", "  padded  "]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c日本語のテキスト", "src/a/b.ts", "  padded  "]}, "post": true}
+{"fn": "waiver", "args": [["é"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "a.b.c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c", "a.b.c"]}, "post": true}
+{"fn": "waiver", "args": [["line1\nline2", "tab\tseparated", "hello world"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["line1\nline2", "tab\tseparated", "hello world"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items"]}, "post": true}
+{"fn": "waiver", "args": [["  padded  ", ":"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["  padded  ", ":"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé"]}, "post": true}
+{"fn": "waiver", "args": [["line1\nline2ünïcödé", "emoji 👍🏽 mix", "a.b.c.leading"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["line1\nline2ünïcödé", "emoji 👍🏽 mix", "a.b.c.leading"]}, "post": true}
+{"fn": "waiver", "args": [[":", "a.b.c", ".leading"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "a.b.c", ".leading"]}, "post": true}
+{"fn": "waiver", "args": [["a:b:c", "ab", "emoji 👍🏽 mix:"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a:b:c", "ab", "emoji 👍🏽 mix:"]}, "post": true}
+{"fn": "waiver", "args": [["😀", "ünïcödé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀", "ünïcödé"]}, "post": true}
+{"fn": "waiver", "args": [["./x/**/*.json😀", "straße", "日本語のテキスト"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["./x/**/*.json😀", "straße", "日本語のテキスト"]}, "post": true}
+{"fn": "waiver", "args": [["hello world"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello world"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé", "line1\nline2", "ésrc/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé", "line1\nline2", "ésrc/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.tsa:b:c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.tsa:b:c"]}, "post": true}
+{"fn": "waiver", "args": [["ahello", "a.b.c", "emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ahello", "a.b.c", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "straßekey_name-1", "key_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "straßekey_name-1", "key_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["HELLO", "a..b", "HELLO"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["HELLO", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["tab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["tab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", "./x/**/*.json"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", "./x/**/*.json"]}, "post": true}
+{"fn": "waiver", "args": [["HELLO﻿bom", "line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["HELLO﻿bom", "line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["é", "é", "😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "😀"]}, "post": true}
+{"fn": "waiver", "args": [["emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} itemsa", "😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} itemsa", "😀"]}, "post": true}
+{"fn": "waiver", "args": [["key_name-1", "./x/**/*.json"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["key_name-1", "./x/**/*.json"]}, "post": true}
+{"fn": "waiver", "args": [["hello", "hello world", "Hello World"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello", "hello world", "Hello World"]}, "post": true}
+{"fn": "waiver", "args": [[":", "straße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "straße"]}, "post": true}
+{"fn": "waiver", "args": [["  padded  "]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["  padded  "]}, "post": true}
+{"fn": "waiver", "args": [["emoji 👍🏽 mix", "a:b:c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["emoji 👍🏽 mix", "a:b:c"]}, "post": true}
+{"fn": "waiver", "args": [["HELLO", "emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["HELLO", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bom", "line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bom", "line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀"]}, "post": true}
+{"fn": "waiver", "args": [["HELLO", "é"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["HELLO", "é"]}, "post": true}
+{"fn": "waiver", "args": [["./x/**/*.json"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["./x/**/*.json"]}, "post": true}
+{"fn": "waiver", "args": [[".leading", "{name} has {count} items"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [".leading", "{name} has {count} items"]}, "post": true}
+{"fn": "waiver", "args": [["./x/**/*.json", "{name} has {count} itemsemoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["./x/**/*.json", "{name} has {count} itemsemoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "hello world"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c", "hello world"]}, "post": true}
+{"fn": "waiver", "args": [["é", "😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "😀"]}, "post": true}
+{"fn": "waiver", "args": [["é", "line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["a.b.ctab\tseparated", "trailing.", "hello world"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a.b.ctab\tseparated", "trailing.", "hello world"]}, "post": true}
+{"fn": "waiver", "args": [["ab"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ab"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", "ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", "ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["tab\tseparatedtrailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["tab\tseparatedtrailing."]}, "post": true}
+{"fn": "waiver", "args": [[":", "HELLO"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "HELLO"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé", "Hello World", "ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé", "Hello World", "ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["İstanbul"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["İstanbul"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé", "a", ""]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé", "a", ""]}, "post": true}
+{"fn": "waiver", "args": [["a..b", ".leading", "line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", ".leading", "line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "a.b.c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "a.b.c"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé", "İstanbul", "😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé", "İstanbul", "😀"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "ab"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "ab"]}, "post": true}
+{"fn": "waiver", "args": [["  padded  ", "ΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["  padded  ", "ΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [["line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["日本語のテキストé", "emoji 👍🏽 mixİstanbul"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["日本語のテキストé", "emoji 👍🏽 mixİstanbul"]}, "post": true}
+{"fn": "waiver", "args": [["İstanbulab"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["İstanbulab"]}, "post": true}
+{"fn": "waiver", "args": [["trailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing."]}, "post": true}
+{"fn": "waiver", "args": [[".leading"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [".leading"]}, "post": true}
+{"fn": "waiver", "args": [[":", "😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "😀"]}, "post": true}
+{"fn": "waiver", "args": [["日本語のテキスト", "a:b:c", "a"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["日本語のテキスト", "a:b:c", "a"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.tsé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.tsé"]}, "post": true}
+{"fn": "waiver", "args": [[":", "﻿bom", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "﻿bom", "hello"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bom", "src/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bom", "src/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["ab", "éa:b:c", "line1\nline2ab"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ab", "éa:b:c", "line1\nline2ab"]}, "post": true}
+{"fn": "waiver", "args": [["ns:key.path", "straße", "line1\nline2"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ns:key.path", "straße", "line1\nline2"]}, "post": true}
+{"fn": "waiver", "args": [["straßea.b.c", "﻿bom", "日本語のテキスト"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["straßea.b.c", "﻿bom", "日本語のテキスト"]}, "post": true}
+{"fn": "waiver", "args": [["hello world", "{name} has {count} items", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello world", "{name} has {count} items", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["日本語のテキスト", "straße", "emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["日本語のテキスト", "straße", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bom"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bom"]}, "post": true}
+{"fn": "waiver", "args": [["ns:key.path", "tab\tseparated", "{name} has {count} items"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ns:key.path", "tab\tseparated", "{name} has {count} items"]}, "post": true}
+{"fn": "waiver", "args": [["Hello World", ":"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["Hello World", ":"]}, "post": true}
+{"fn": "waiver", "args": [["ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["  padded  src/a/b.ts", "straße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["  padded  src/a/b.ts", "straße"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "hello world日本語のテキスト", "İstanbul:"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "hello world日本語のテキスト", "İstanbul:"]}, "post": true}
+{"fn": "waiver", "args": [["é", "HELLO", "é"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é", "HELLO"]}, "post": true}
+{"fn": "waiver", "args": [["abc", "tab\tseparatedkey_name-1", "ünïcödé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["abc", "tab\tseparatedkey_name-1", "ünïcödé"]}, "post": true}
+{"fn": "waiver", "args": [["Hello WorldΣΊΣΥΦΟΣ", "ab", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["Hello WorldΣΊΣΥΦΟΣ", "ab", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["ΣΊΣΥΦΟΣ", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ΣΊΣΥΦΟΣ", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.tskey_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.tskey_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["key_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["key_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["a..b", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b", "hello"]}, "post": true}
+{"fn": "waiver", "args": [[":", "a:b:c", "line1\nline2a"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "a:b:c", "line1\nline2a"]}, "post": true}
+{"fn": "waiver", "args": [["ΣΊΣΥΦΟΣtab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ΣΊΣΥΦΟΣtab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["tab\tseparated", "", "a..bsrc/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["tab\tseparated", "", "a..bsrc/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["a", "İstanbul", "ΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a", "İstanbul", "ΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [["a", "./x/**/*.json", "src/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a", "./x/**/*.json", "src/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["./x/**/*.json", "emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["./x/**/*.json", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["key_name-1", "abc"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["key_name-1", "abc"]}, "post": true}
+{"fn": "waiver", "args": [["a"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a"]}, "post": true}
+{"fn": "waiver", "args": [["tab\tseparated", "trailing.﻿bom", "key_name-1ab"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["tab\tseparated", "trailing.﻿bom", "key_name-1ab"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.ts", ".leading", "a"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.ts", ".leading", "a"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bomtab\tseparated", "ns:key.path", "emoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bomtab\tseparated", "ns:key.path", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "abc"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c", "abc"]}, "post": true}
+{"fn": "waiver", "args": [["ns:key.pathns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ns:key.pathns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["İstanbul", "./x/**/*.json"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["İstanbul", "./x/**/*.json"]}, "post": true}
+{"fn": "waiver", "args": [["  padded    padded  ", "hello world", "日本語のテキスト./x/**/*.json"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["  padded    padded  ", "hello world", "日本語のテキスト./x/**/*.json"]}, "post": true}
+{"fn": "waiver", "args": [["hello world😀", ":"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello world😀", ":"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödéabc", "é", "hello world"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödéabc", "é", "hello world"]}, "post": true}
+{"fn": "waiver", "args": [["a.b.c", "", "key_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a.b.c", "", "key_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["straße", "Hello WorldHello World", "ΣΊΣΥΦΟΣsrc/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["straße", "Hello WorldHello World", "ΣΊΣΥΦΟΣsrc/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["hello", "İstanbul./x/**/*.json", "src/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello", "İstanbul./x/**/*.json", "src/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["Hello WorldΣΊΣΥΦΟΣ", "abc"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["Hello WorldΣΊΣΥΦΟΣ", "abc"]}, "post": true}
+{"fn": "waiver", "args": [["ΣΊΣΥΦΟΣ", "abtab\tseparated", "tab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ΣΊΣΥΦΟΣ", "abtab\tseparated", "tab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["İstanbul", "hello", "ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["İstanbul", "hello", "ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b"]}, "post": true}
+{"fn": "waiver", "args": [["İstanbul", "é"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["İstanbul", "é"]}, "post": true}
+{"fn": "waiver", "args": [[":", "trailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "trailing."]}, "post": true}
+{"fn": "waiver", "args": [["straße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["straße"]}, "post": true}
+{"fn": "waiver", "args": [["trailing.", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing.", "hello"]}, "post": true}
+{"fn": "waiver", "args": [["  padded  ", "İstanbul", "a😀b😀c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["  padded  ", "İstanbul", "a😀b😀c"]}, "post": true}
+{"fn": "waiver", "args": [["ab", "trailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ab", "trailing."]}, "post": true}
+{"fn": "waiver", "args": [["a..bemoji 👍🏽 mix"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..bemoji 👍🏽 mix"]}, "post": true}
+{"fn": "waiver", "args": [["", "emoji 👍🏽 mix", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["", "emoji 👍🏽 mix", "hello"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bom", "a:b:c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bom", "a:b:c"]}, "post": true}
+{"fn": "waiver", "args": [["emoji 👍🏽 mix", "{name} has {count} items", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["emoji 👍🏽 mix", "{name} has {count} items", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["Hello Worldstraße", "trailing.", "a:b:c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["Hello Worldstraße", "trailing.", "a:b:c"]}, "post": true}
+{"fn": "waiver", "args": [[":", "😀", "ΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":", "😀", "ΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", "emoji 👍🏽 mix", "hello worldünïcödé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", "emoji 👍🏽 mix", "hello worldünïcödé"]}, "post": true}
+{"fn": "waiver", "args": [["é.leading"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é.leading"]}, "post": true}
+{"fn": "waiver", "args": [["😀", ".leading", "  padded  é"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀", ".leading", "  padded  é"]}, "post": true}
+{"fn": "waiver", "args": [["a.b.c", "ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a.b.c", "ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["astraße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["astraße"]}, "post": true}
+{"fn": "waiver", "args": [["straßeHello World", "HELLO", "😀"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["straßeHello World", "HELLO", "😀"]}, "post": true}
+{"fn": "waiver", "args": [["line1\nline2", "a.b.c", "a.b.c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["line1\nline2", "a.b.c"]}, "post": true}
+{"fn": "waiver", "args": [["ab", "tab\tseparated", "{name} has {count} items"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ab", "tab\tseparated", "{name} has {count} items"]}, "post": true}
+{"fn": "waiver", "args": [["trailing.", "key_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing.", "key_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["😀hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀hello"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", "  padded  "]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", "  padded  "]}, "post": true}
+{"fn": "waiver", "args": [["trailing.", ":", "ΣΊΣΥΦΟΣ"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing.", ":", "ΣΊΣΥΦΟΣ"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c"]}, "post": true}
+{"fn": "waiver", "args": [["tab\tseparated", "tab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["tab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["😀", "src/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["😀", "src/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["abc", "hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["abc", "hello"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "key_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c", "key_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["hello", "src/a/b.ts", "étrailing."]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello", "src/a/b.ts", "étrailing."]}, "post": true}
+{"fn": "waiver", "args": [["trailing.", "tab\tseparatedtrailing.", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing.", "tab\tseparatedtrailing.", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["Hello Worldhello world", "a😀b😀c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["Hello Worldhello world", "a😀b😀c"]}, "post": true}
+{"fn": "waiver", "args": [["trailing.ünïcödé"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["trailing.ünïcödé"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.tsline1\nline2", "İstanbul", "src/a/b.ts"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.tsline1\nline2", "İstanbul", "src/a/b.ts"]}, "post": true}
+{"fn": "waiver", "args": [["İstanbultab\tseparated", "a..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["İstanbultab\tseparated", "a..b"]}, "post": true}
+{"fn": "waiver", "args": [["a:b:cemoji 👍🏽 mix", "tab\tseparated", "HELLO"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a:b:cemoji 👍🏽 mix", "tab\tseparated", "HELLO"]}, "post": true}
+{"fn": "waiver", "args": [["src/a/b.tsa:b:c", "ünïcödé", "İstanbul"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["src/a/b.tsa:b:c", "ünïcödé", "İstanbul"]}, "post": true}
+{"fn": "waiver", "args": [["hello"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello"]}, "post": true}
+{"fn": "waiver", "args": [["﻿bom", "straße"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["﻿bom", "straße"]}, "post": true}
+{"fn": "waiver", "args": [["tab\tseparated", "src/a/b.tsa..b"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["tab\tseparated", "src/a/b.tsa..b"]}, "post": true}
+{"fn": "waiver", "args": [["hello", "a😀b😀c", "./x/**/*.json"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello", "a😀b😀c", "./x/**/*.json"]}, "post": true}
+{"fn": "waiver", "args": [["a:b:ca.b.c", "a.b.c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a:b:ca.b.c", "a.b.c"]}, "post": true}
+{"fn": "waiver", "args": [["a😀b😀c", "a😀b😀c"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a😀b😀c"]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé", "ünïcödé", ":"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé", ":"]}, "post": true}
+{"fn": "waiver", "args": [["a..b日本語のテキスト"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a..b日本語のテキスト"]}, "post": true}
+{"fn": "waiver", "args": [["{name} has {count} items", ":", "  padded  "]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["{name} has {count} items", ":", "  padded  "]}, "post": true}
+{"fn": "waiver", "args": [["ünïcödé", "ab", "ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["ünïcödé", "ab", "ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["emoji 👍🏽 mix", "key_name-1"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["emoji 👍🏽 mix", "key_name-1"]}, "post": true}
+{"fn": "waiver", "args": [["hello", "tab\tseparated"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["hello", "tab\tseparated"]}, "post": true}
+{"fn": "waiver", "args": [["", "abc"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["", "abc"]}, "post": true}
+{"fn": "waiver", "args": [[":ns:key.path"]], "ok": {"approval": "not required (requested by an admin)", "skipped": [":ns:key.path"]}, "post": true}
+{"fn": "waiver", "args": [["日本語のテキスト", "emoji 👍🏽 mix", "日本語のテキスト"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["日本語のテキスト", "emoji 👍🏽 mix"]}, "post": true}
+{"fn": "is_admin_role", "args": ["admin"], "ok": true, "post": true}
+{"fn": "is_admin_role", "args": ["superadmin"], "ok": true, "post": true}
+{"fn": "is_admin_role", "args": [null], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [""], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["support"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["user"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["automation"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["Admin"], "ok": false, "post": true}
+{"fn": "waiver", "args": [["production host", "production host", "template requires approval"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["production host", "template requires approval"]}, "post": true}

@@ -4,7 +4,7 @@
 //! same database (Alembic still owns the schema). Logs go to stdout and to
 //! LOG_PATH as JSON lines, in libs/securelog's shape.
 
-mod canon;
+use sr_pyjson as canon;
 mod log;
 mod s3;
 

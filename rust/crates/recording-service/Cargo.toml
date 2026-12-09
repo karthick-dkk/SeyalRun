@@ -5,6 +5,7 @@ version.workspace = true
 
 [dependencies]
 sr-servicetoken = { path = "../sr-servicetoken" }
+sr-pyjson = { path = "../sr-pyjson" }
 axum = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "macros"] }

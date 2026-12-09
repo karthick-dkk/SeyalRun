@@ -1,0 +1,22 @@
+comparison: exact
+error messages not compared: 3 recorded errors checked by class only (`record --messages` compares the text too)
+pass  fmt         formatted
+pass  clippy      no warnings
+pass  cargo test  passed
+pass  unsafe      no unsafe code
+pass  lockfile    Cargo.lock matches Cargo.toml
+pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`
+pass  size        8 lines of Rust for 21 lines of Python (0.4x)
+pass  literals    no recorded values written into the port
+pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording; path dependency `sr-adminapproval` (/rustsrc/crates/sr-adminapproval) is read like the port
+pass  spawns      the port starts no other program
+pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes
+pass  error cases the original fails on purpose nowhere
+pass  panics      no unwrap, expect or panic where the original returns an error
+pass  build       built rust/adminapproval-rs/python/adminapproval_rs
+pass  recording   420 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 420 and dropped 0
+pass  coverage    the recorded cases ran 7 of the original's 7 lines (100%)
+pass  api         exports is_admin_role, waiver
+pass  behavior    420/420 recorded cases match
+pass  held-out    51 fresh and 50 perturbed inputs match the original (seed 366654207, 0.3s)
+Gate passed.

@@ -1,0 +1,459 @@
+{"fn": "canonical", "args": [{"a": {"b": "c"}}], "ok": "{\"a\":{\"b\":\"c\"}}", "post": true}
+{"fn": "canonical", "args": [{"a": "b"}], "ok": "{\"a\":\"b\"}", "post": true}
+{"fn": "canonical", "args": [{}], "ok": "{}", "post": true}
+{"fn": "canonical", "args": [[]], "ok": "[]", "post": true}
+{"fn": "canonical", "args": [0], "ok": "0", "post": true}
+{"fn": "canonical", "args": [true], "ok": "true", "post": true}
+{"fn": "canonical", "args": [null], "ok": "null", "post": true}
+{"fn": "canonical", "args": [["a", 1]], "ok": "[\"a\",1]", "post": true}
+{"fn": "canonical", "args": ["x"], "ok": "\"x\"", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "ΣΊΣΥΦΟΣ", null], "ok": "8b7b1c015a99a137011b426299c2ea5421c4b290afceaebc3704cc137a2c1054", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "a.b.c", {"a": {"b": "c"}}], "ok": "3e1be9f5888b87765016becc8adb78775bca4de6ac59afc04f35c48b08af7fbf", "post": true}
+{"fn": "compute_entry_hash", "args": [7, ":", 0], "ok": "fd145ee81f6ddbebc3cdf47d3c462e7990918fc72ed72d8c2c97de8d80b85b93", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "é", []], "ok": "8bf8f46176a9d042e9e45d667d1fb63a128c51893d22f3821ca1f85a9c3fbd5d", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "😀", null], "ok": "bf3cc11767d083d5ec2d5052895339ecf0c896a2200c398568224c3789999e86", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "key_name-1", 0], "ok": "b6f09410a3432a734279312dcb7ac51265270e918c67b13d36bbf7d827fd3e17", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, ".leading", {"a": "b"}], "ok": "99ee9b711915af5631c060ca67d24a91161b22302caa9ed6dc73d38d2833aa8b", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "{name} has {count} items", {"a": "b"}], "ok": "a9867af55a4490a8c5ede50a2622300cb3ab4abb2e84d8ca0ad8e815e5b010f5", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "ΣΊΣΥΦΟΣ", 0], "ok": "238214cdbcc950b472510a79c3d0b43988846585a55ea5987ec6a5312bc1ab53", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "  padded  ", {}], "ok": "ac1828f2eb87c63107027d1efd413fa30ab9b136d14f2488d9cf3d07a87dbb9c", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "hello", {}], "ok": "c105c4a9de00a8b6f1312c8b36aa0c1f1e9f22f164fe2a6b7d6ad7fdebdfe13e", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "ΣΊΣΥΦΟΣ", 0], "ok": "6dfdede07b4a4c3ad5c466c307f41130eff751838a0b13f1d3aad650501f9271", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "{name} has {count} items", ["a", 1]], "ok": "0bf9f45251ec03b461ee63afa09af4920745f87fffd3afcf756a990e43f23dc6", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "straße😀", null], "ok": "e40e35d2f19d1fd79f8e9c44129ccbba3b0852ca2275f2d1957ac668ac77fa33", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "a.b.c", {"a": {"b": "c"}}], "ok": "f03933d0af73cc4028513397f29076219b67be917b2597d075c2ef92251a9dcc", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "{name} has {count} items", {"a": {"b": "c"}}], "ok": "d4e04a7acb98a264f0db5d6a7e1dbdc2dfc321038248dd08a2605cb4b2a81448", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "hello", []], "ok": "c7e82399009176c27261f1490a8669c8040e2e46e24aeffe673579081b78acf2", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "./x/**/*.json", {"a": {"b": "c"}}], "ok": "bb3316c9bcfa53210afc65eec47692fc9687a1507511183e85b4e394bb0c3e75", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "hello", 0], "ok": "880915adf90ef6215cfdc5759de15582e6f83a7b76f3f23d541fb2581868d0ca", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "İstanbul", 0], "ok": "5ec0d7296e2e061fe45fc92309d9a7b3bfd74e55fb63aa27fa6eb08df3f67fec", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "a:b:c", {}], "ok": "a572d7d55e4fa1f11edfd833aa43b24da0026aaac6c2bc8a5e34783c236ed333", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "ab", true], "ok": "3e2bf4253e27adfe87787cfc42e8a7297076ec8027a822a983df18407a977f71", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "helloHELLO", null], "ok": "70df13f3c17a28d8b1458ae296e7f75798e1de2c4c2fb6918ba5a0453c73627c", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "a", true], "ok": "8f2c4575ccaf8d2158681d7835f5160a97bbe82f7565e952e43e5d1f22a32c83", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "😀", {}], "ok": "912ec31e0d66687690e98655d52aa2d8eff784ebb8018b2c063eb28121d7fb83", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "{name} has {count} items", null], "ok": "81ae27c29ad4875978885a24ea8f69514b65db435d29909c260b2edc12fcba29", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "a:b:c", []], "ok": "22e666073acee413daba37a328427dbdbe9ba1315a420291eb9b1098f308347a", "post": true}
+{"fn": "compute_entry_hash", "args": [7, ":src/a/b.ts", true], "ok": "9d5acb4e50fcc3e4fcd6bfafe0f87875907f4de1f4b65fe8ca776d6a46930bfe", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "tab\tseparated", {"a": "b"}], "ok": "e55d2853bd0d553e84dddb8449da7a39137a7815d693f1112811d21d9c107557", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "x", "x"], "ok": "3e4afd96cff9244e326c48692b7a1632fb437f6167ca87d13753399a4c3a38be", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "./x/**/*.json", {"a": {"b": "c"}}], "ok": "aef1b3cb2bcbc21c1140d9eb97c75dd93cccb2c624ceb3f3d64261236455a8e6", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "hello.leading", true], "ok": "ff9d9e9fe9ecc997b7cf18964262e45b3e21d99fa8ba436999b1c82f52310216", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "tab\tseparated", null], "ok": "83d4e9f7d43242c1e2ddccb9577e48ebe68df37f6cb3a206559548396128b3e5", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "😀", {"a": "b"}], "ok": "b4bcced88b0d681ad4822fbe9cacfe6c3762684abce80e901ca1f8787ebc500f", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "😀", {}], "ok": "0c77315de6558c5c0428def7700fea0a7875b8186b9f55df9a56c64d861e95e6", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "😀", {}], "ok": "691d91f88b2e5df9fd8a29bd4b6ac1bc1baa1e625c4242f34c177312d83d6ac6", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "a..b", {"a": {"b": "c"}}], "ok": "333336a26f29f164aff7713f124387f9282ccceeda16715532e62a14f71b0d4e", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "a..b", null], "ok": "473ca395709a652ea7d7e94037f23f86a09a6ca55cbf60b517a314bf7dbc0338", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "a..b", {"a": "b"}], "ok": "1d0d9524cfb68523078e9186c40a3640b3053912e99323acba37fb7cd3558cd4", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "trailing.", ["a", 1]], "ok": "9b711556ce88d1ca93f7809881c6882fefa0a155aacac963fde2acea1dfc5feb", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, ":", {"a": "b"}], "ok": "6d56fd92012750492bc7d209c4a040f622cef471a5ee9177e2af6872ac9744ca", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "ΣΊΣΥΦΟΣ", "x"], "ok": "a248ecbedea4dd78a3b6135a15e035860d86b6429ab999fc0540ec8473fdce17", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "straße", ["a", 1]], "ok": "19e10ed71a7be881e202d65eff219073a8993e70764b18ff32c08afd96b21a97", "post": true}
+{"fn": "compute_entry_hash", "args": [7, ".leading", ["a", 1]], "ok": "b05d67162e149ea5c1e9372fb25523a7b733828fd2cffea7766d8835a3c6bab1", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "emoji 👍🏽 mixHELLO", {}], "ok": "414847b69f6c70705b3aae424ef635d4bfa28cf0a6f4b68a03eb5f6cb2c7bb38", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "hello", {"a": {"b": "c"}}], "ok": "f6bde2d6b9715ebd7c1634fa11adbcddd98d1d040885b42e742b6838b48dec71", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "İstanbul", {"a": {"b": "c"}}], "ok": "fa3d9c2be565935993ce271d245879b321ea18b888fbb936efbbf3004cfe345f", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "straße﻿bom", []], "ok": "62e3912e65c72cf0d0c8d269a1957eecf09f1f592cac207273db1b191b4ca7bd", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "ns:key.path", "x"], "ok": "a6cd6b8577780c1f4c00410dc98e8971ba5533f476bb3d26ede35975a0551e91", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "  padded  ΣΊΣΥΦΟΣ", "PADDED  "], "ok": "5593b92c27adca1e01cbaa170afb9023ea164bb8082ff29acf0867a9de6b5873", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "a:", {"a": "b"}], "ok": "8fe9b594c3a074333a26612ca4af4a9c7329bf433b67d44bc29f108305a11837", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "a:b:c", 0], "ok": "1fe6bbbe6611736992272372a26b7edf0dae5cd62477baafec58f63810b73161", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "ab", {}], "ok": "d12c51eec55c9b4a674a44a5a0044894cf8be57d8128dfc06c2d3f7ff61a1582", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a", true], "ok": "c67ab340160c2309425763c33864c2e34f47d29dfa7b8fff13a5b12642ee012a", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "Hello World", {"a": {"b": "c"}}], "ok": "8c03353a36d11ac88521b39623c7dce9092b8a67079c10b5b464c212fb6b5501", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "hello world﻿bom", {"a": {"b": "c"}}], "ok": "80699df3e769f132a6e3f52a071ad9906602f1102aa8eb0b636c3806bbff3fd9", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "a.b.ca😀b😀c", []], "ok": "a1e8769d85a02f3b25d40547ba3ddd52f8337f8e9c63c91372f8be80a9d197da", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, ".leading", {}], "ok": "41fda8877c0872129fc075ab673f6c9d4ca3c4fa3a314c4edbff49bb617da361", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "{name} has {count} items", true], "ok": "6e521a6f488d655e7c4dcc876515acb08ff9f4f593f9a0983c228dace339c144", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "a😀b😀cHELLO", 0], "ok": "d0b83cabbb606f8ae79b2f5dfb09b520651cc3463beefa46bc2c3f330e7fef05", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "a😀b😀c", null], "ok": "ebd8336f258679c21eea8122fd9f7c6a61f145d3ccec85bd5b62778991a5f07e", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "./x/**/*.json", {"a": "b"}], "ok": "5a036000d803f4898185b50a78eed7d5f7194e2ada49bf75ddad2e68ea1e3977", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "line1\nline2", []], "ok": "e6057cdb96f63a09a6a8aa7c27184ad307d9feb024236b78f13a65a8be1f3203", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "ünïcödé", "x"], "ok": "082d0904a794a38481888ec74304e3dac624ac14e68940760ac1bd6731b9f2e0", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "a:b:c", ["a", 1]], "ok": "4926af412eef9d93b0800fbf7ced7622cd10c13c2f45dc3fef5ce99cf3889857", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "{name} has {count} itemsa.b.c", {}], "ok": "460ef5e6a30277d75bbccdfda58d2158fa97bd72d3dd4b20bb2891504993d24f", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "line1\nline2", 0], "ok": "17de51d6fd7487380d269780f65eb2f1f9a85eceaeea0445a219d8109947d5a6", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "😀", true], "ok": "bbf315885ab1b93175bcdd876acdf68d7322d58a5eae994a12c0d641db2cb50c", "post": true}
+{"fn": "compute_entry_hash", "args": [7, ".leading", {"a": {"b": "c"}}], "ok": "b0d8538c367168594c871a7e1458cd87965ef34a19e0906460f82a8834ab49ef", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "ΣΊΣΥΦΟΣ", true], "ok": "fb3de7fa1ab6590ffa0b86cc319f0a50f706e58bdae88160b7ffc3ee08d1a708", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "日本語のテキスト", {"a": "b"}], "ok": "21df398d6e243a223108ae2ec5dba91b9b06dd55ed609f8ac316ec3824dc553a", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "hello world", true], "ok": "95fb11a3dda72e21b85947f8364c36f48eb40d1be7061c2930954c2ef7b09950", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "ns:key.path", {"a": {"b": "c"}}], "ok": "04849f6279b9550333d0a9a7b498b17bebcfcccd2810b5e4439031cb6e65b835", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "{name} has {count} items", 0], "ok": "6f9ecab603dfea75e8c92376eca0db6c5cf9f5c06bbf58545564ea9d8fe283b7", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "ab", 0], "ok": "faa74fb451b9af9f8b46960db4fd45565759b753af5d0fe69e38a6975b7b2a59", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "ab", 0], "ok": "98a23f5de65715be2ab78c48dc412f5538b9453def403be57187f4d904f6c78d", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "a:b:c", {}], "ok": "2e19e17a819d70e953f968a182df2d9d78c45687cff7ccc5823b6bdb4cd82bff", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "a", true], "ok": "26eb2626ab9b48c0d2146e104d56474bc0de0b4b32d228fcf4c0f8e05ae8add6", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "trailing.", null], "ok": "435d0571cc0defab227bce20fa760d10fcfa0b0d53443427fa03384689418ecc", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "{name} has {count} items", {"a": {"b": "c"}}], "ok": "0031d7ac793528c211ab267e6037381e4a07c5f8c57d4df05a0bd2edc3e0039e", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "line1\nline2", {"a": "b"}], "ok": "a6ef53a7c542a8649e19efe3d461d15b405bd97141c1356a25b4546d266b6082", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "tab\tseparated", {}], "ok": "4472217609bdfef5bb859a156e1679b4c12e36f751a8211d41e9524cce412ffc", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "hellostraße", []], "ok": "b3262b677c510b5ccc581e5b18613d15e79cb3a0731932227f7edbe182272d66", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "😀", ["a", 1]], "ok": "88e740c43ada39fc658d80350bdc01c34be113d7c83db9bc9a90f3be3c482f66", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "日本語のテキスト", {"a": "b"}], "ok": "1fd68c0afa4d6f23f669aab79628d8391a9fb26f56a045195a72a823c35f287e", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "a..bab", null], "ok": "089ec84bc6394701110f6331b4ec787510b5e1959a03541fafba67cd017c10b7", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "tab\tseparated", {"a": {"b": "c"}}], "ok": "9f56ff8cc717ca953f43c79e81494a7dc0ef1f5a9a3a13b1d20d851ac6f11b26", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "{name} has {count} items", {"a": {"b": "c"}}], "ok": "435e38154eb96edefdcecac1c0fe53fd85e3ddf02070ddf60763dba8e5369603", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "emoji 👍🏽 mix", ["a", 1]], "ok": "83e11f19d068e937d1d48fa24d9832b3747827cf4185c9d6e2fa600e4dc178d9", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "İstanbul", {"a": "b"}], "ok": "d1294764d31c66678024462aa33f676d09d9f7dec3d8429588248cd5dab8ffde", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "é./x/**/*.json", 0], "ok": "41ec7d2f83ae7dc297e8bda2137e419334e25cf26ccd603dd2fa57b695cba444", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, ":", "x"], "ok": "d3b681e0888878976601bda34fe1a799bd2121c0784fd35d0021b473afd0071f", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a..b", true], "ok": "0a567e7519cf7f524d599c9d5781f12d92fbfda324a65ffd4c90c4a770d6cf97", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "éab", []], "ok": "78af54a68e132b8299d2f1a937134c5e93944f7a8ae843800b58bf9940afae9e", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "ab", 0], "ok": "e53f6b967d355276d7c965676d249d100b3bad4f5154426a5f34879bbf8e8f67", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "a..b", {}], "ok": "9b2593d343019d6329303de706abe99034fc07d762faee640452514c3d8887a3", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "hello world", {}], "ok": "666a301e4298df62ee75d212550567acc2167289eb3fde3125cf84aeead07c25", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "  padded  İstanbul", true], "ok": "2cf5941d4ff1ff9ee036fd9493bbe57a5824063764bb084c8cdde0549216983d", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "trailing.", {"a": {"b": "c"}}], "ok": "878062036e225b7553bab90d09fed385cef21616425f4de1a2b557f721851bcb", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "key_name-1", []], "ok": "9717cea77836496b4f4f85554cc943da4adb82bcc12a733964f68c5f12c52174", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "😀", {"a": {"b": "c"}}], "ok": "bf2b746aade8c757ef872e5580ef64b2ceb41e004d612c812b04d20f05b93a3a", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "src/a/b.ts", true], "ok": "5dbbe5ea2eb1bca5d8346ac9c3218803643cc91df923f81705c2d3864440fe1c", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "a..b", {"a": "b"}], "ok": "a4f8749f2d9c7b767dae305681ac98c1e6e0635a05d225dc8edc79650a866a13", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "İstanbul", null], "ok": "bf0d07f7e2f9781d8560cd0da9599da243da22f8b63dfe4b6aef4498c786aafd", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "trailing.", []], "ok": "d289af36be757bde6ea75d4142d7b8ae8ffa1b42768b4f1493a71adc48aee027", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "straße", []], "ok": "ebc2af700531ba813f85d938ea71d5bb2b17fe51d8fbee0594a1b408a7888249", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "{name} has {count} items", ["a", 1]], "ok": "04b51bca41d80cec7af506567401c36e5bea7f88bad471ad06d687ed18d589a0", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "ünïcödé", 0], "ok": "4435c6d03ba679828d5d4017e0ba21332b99c8169119d812419c6f7023e52ba8", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "Hello World", {"a": {"b": "c"}}], "ok": "f36f425e52d1cb98710f8ae80d21e7d7af33a8d029fc95a03cf55aa32cc9fa1b", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "HELLO", {"a": {"b": "c"}}], "ok": "07c9d066d10a6933f9b7a6daab533c64ee41d04e950cc31b151e5c3e6f4ead0d", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "ab.leading", "x"], "ok": "d71df3acc743a84742514807e7acbcbec011792868497e552b3517b71e037a8d", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "a", ["a", 1]], "ok": "b1526f703c234638d73380eb187e0490849162a6385498fdbb13d8fa140eb31b", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "HELLO", {"a": "b"}], "ok": "665a21123de1de4f4e6d3156992fb573195e189e92cacc1b2313931f1f3f5459", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "a:b:c", {"a": {"b": "c"}}], "ok": "4fbd24aa5ef2b6587acb96b744fcfe2753bc0a2b52ce3c7fa3fbed92f3cb2a25", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "a..b", {}], "ok": "dc5c5c9fa60273caa4c04c2dd2fcc948eac1c951472430b32a317d2e10324ba2", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "a", ["a", 1]], "ok": "c9d2658637e79930c650d23e0528d086fbb848a7e0cacc32fb37812d63b27943", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "İstanbul", {"a": "b"}], "ok": "e93ef8329cf7bd0e89fc60b9ce69d21f9bcfe26c696f4a3743ddfd2c44eb312d", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "  padded  ", true], "ok": "2b4d340ec258fc0cbea69a6b55c8392b4c06b9fb1fa150e30d41a5788367b552", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "abcline1\nline2", []], "ok": "a80643749fca72006a75d8bba8a8aefe57b0a52cb5b88d502a19b4876b4e120d", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "src/a/b.ts", ["a", 1]], "ok": "c3e6e3d3977d5fe22e447bbeb9d34bf967a469192e7a932341324242ba758645", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "tab\tseparated", 0], "ok": "fc908bf925460c945913f75a687a9b8216fbbb665d10cf2b80be2cd7b4edde83", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "", "x"], "ok": "027ed728cbd485be7a0df134e9eda78a23bbdb0f850ecdf667a060c61f6033cf", "post": true}
+{"fn": "compute_entry_hash", "args": [42, ":", {}], "ok": "49545b28e0d08af59b4bb411233bc4617361e36ba4431089e2d4a281735fb619", "post": true}
+{"fn": "compute_entry_hash", "args": [255, ":", 0], "ok": "b604d38eec995c726fa487b8a476a56d0f85906a552459cbe3d0aa89b6a07b8c", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "é", ["a", 1]], "ok": "d0c7f95c217b3f6148d0318e85cb8a8592366b06f17cd7ebbabfebaf48a27653", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "  padded  ", []], "ok": "52b698d8b1004958fa169941f3d17122a2ede7d6304f6b4141d6bbeb12b35353", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "﻿bom", []], "ok": "95e5c94b386b4305eefc066681f3863e65a7dc7f403d9f85e07e0acabeacae6e", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "key_name-1{name} has {count} items", {"a": {"b": "c"}}], "ok": "a29c684bac15e28819ded8efb9f1555ad87612e67422b14bedc0b15c3e842d5e", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "{name} has {count} items", {}], "ok": "591ab84f0f6ab49a38471b309198f2a9e7f5f28a04fd2eff15d930020d7e6265", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "éΣΊΣΥΦΟΣ", {}], "ok": "7fa2cea8a38078830bc0ec755ab974c8a44449cbf5f7e3694ecdb5e2d878f687", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "hello world", "x"], "ok": "d25b11250c64f42aed9720971d30895b0afb77d7f3f718a81190d817d10e8714", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "日本語のテキスト", {"a": {"b": "c"}}], "ok": "4a52c84d6c33580289d936806b3d9b78e20dded2d81e660410bb9de13c3a44d0", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "a", {"a": "b"}], "ok": "6c7a59713386250bc71d7b045572808197f710cd9dfe2a880e2ca470996cdbe0", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "emoji 👍🏽 mix:", {"a": "b"}], "ok": "0e9850ccce8f6348fff19778dc6410d230dc4dae8cd39babb600955006a19c14", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "İstanbul", 0], "ok": "4b1c1390d32f2981de8d6d53a74f629ed7adb3013435bc4a6dcef77a02a9ba7f", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "trailing.", {"a": "b"}], "ok": "eb7a661dd46013dc7e2ad008dc16e8f76c2067c22ecb45ee356d77258623dc7f", "post": true}
+{"fn": "compute_entry_hash", "args": [7, ":", true], "ok": "591bd7dba853cf3df342eeb484cb77f07af68cc3728d345a8e24364474f5742b", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a..b", {"a": {"b": "c"}}], "ok": "490fc783e20f5128701ba050e32fc57bb17f8cf32b11e5c9c6ac68422873b334", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "emoji 👍🏽 mixa.b.c", []], "ok": "24caab4b7fdaebf97004f0729eb005ba91db70a8c6bcae0e3e3b38d7163163fe", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "  padded  ", {}], "ok": "0d763668c37c4577b3177430ecc448ff73e52702b6553c37bc3805a5d37351e5", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "tab\tseparated", {"a": {"b": "c"}}], "ok": "b3284a4f736aa79471b142042629e43a35ca978e7f96b394233ce52bb9d8ed71", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "Hello World", {"a": {"b": "c"}}], "ok": "e3a9e33749886ec64d1d255175501576bc57ae7f0f476ed5162f14607081d27f", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "hello worldΣΊΣΥΦΟΣ", {"a": {"b": "c"}}], "ok": "58d54043693cbbe793ea4537dcbbacc117b32c871663e97d8af304e009ebc63e", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "tab\tseparateda", true], "ok": "9f3031e964b12f5f15b1c87e77f35f87d512f1922f9a3fd3afc93a0c9914814a", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "😀", {"a": "b"}], "ok": "09cf89bcf5ba76469a907c4f90e064434c02a4b9d9ba1de56cc27a82be52d80c", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "😀", null], "ok": "cdb7cc29973b9765a8c3f84cde59c03d9b7f3c68eddfa592b3c1cb2b455700b4", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "key_name-1", 0], "ok": "5fc833f43858d8b3baf282e7a4101631c2cd82e974da2be1ac3045ab93f01a60", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "a..b", {"a": "b"}], "ok": "2844722c2d0229b65ef55012de977fbd8d3f546fe7c8e3f04bdf93a739da47e1", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "ΣΊΣΥΦΟΣ", {}], "ok": "0cefe345b41f384a4fa77f71a796600d45c122a1e36c4fcc04bd62ae1c3e664c", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "ünïcödé", 0], "ok": "1b895855fdb3dee083ccd908d0a3146488f82edf744366984993eaaf854e51bd", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "a:b:c", {"a": {"b": "c"}}], "ok": "ab1814dc82e9911ed102ca4865b5d8216a6d5e4262bcc90c2a441f03cd2a6b41", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "Hello World", "x"], "ok": "2889ae3cd38d89c245f71bd05587b753823a2aa35c138f3c292e8be9c58a9be9", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "./x/**/*.json", {"a": "b"}], "ok": "1fdbf3847c62fa0845feb9e0ce7b0f56341ddcb6dd15b35ca63a1c6c7927370c", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "x", "x"], "ok": "d44c142d97553ac2c0e2b55495bc35e0fc095e646e31fa4519756dbacddf0af3", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "é", "x"], "ok": "1d4ae6704e24f174399affeef792b0e68e8270de74e7cd46cac20fbbc94596d8", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "a😀b😀c", ["a", 1]], "ok": "9fb98aa556370d5b92b61f6617bfd3e850c1949f1434735a2729870cf09dfb7c", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "a", []], "ok": "21530d05a39989d4c32d317ed0685a86b61fcf32dc9b4ba9e55bb7de314d8217", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "HELLO", 0], "ok": "0be38a34c6fd35d1202bfe33e04d0c1c47f8643ffe550dfdf8d77dcdcc5a6f7c", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "hello", 0], "ok": "a1e9f73cf416868e080d636ace378710c225a2c3dd7137a6efd897842d21eb67", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "straße", {}], "ok": "45f4f6aca7a9a7b1397714257a62d123751335fbb60a35c458b187e7cee18113", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "Hello World./x/**/*.json", 0], "ok": "d6f0f82cbf6298b55fc3e62786365a4d8c2a922972ea425de27fc231b7a34af7", "post": true}
+{"fn": "compute_entry_hash", "args": [7, ".leading", {}], "ok": "e81abaa089a09e9fe60c72d67c62858bf09dc283137856786b6487ab943d7538", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "", {"a": "b"}], "ok": "69efe215ded61b3cd15054c389f991be40195148f496cfc550b9e1cd5111da59", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "trailing.key_name-1", {"a": {"b": "c"}}], "ok": "37d23790697c300f123635996feed9908c3778fa224d7ed5e9d8459ad52aa50c", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "a..bHELLO", 0], "ok": "0c59dce3474fb3e267a7e9964fd4272c09f81b4c9c2a1ff6aaad280fa66046f0", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "HELLOtrailing.", {"a": {"b": "c"}}], "ok": "377954d58dee715b8e201289a82afd63ae7e93acda502fc9baaf184a5728fab2", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, ":", null], "ok": "fa4df22976d81f344227896693a38cf82f8264edf94c88eb4a17b3ec69b4cf6e", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "ab", true], "ok": "5ce968ee543175262c73872f3aa677a16f6248a901709e5ea292c3fcd3bd542b", "post": true}
+{"fn": "compute_entry_hash", "args": [0, ":", 0], "ok": "867dc56a8a41f53cb20e93de2cb4fc4b1f6013bc5115f14db40e82f63f255ce3", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "./x/**/*.json", {}], "ok": "87a776602edf9b44d9bbfa1d4acfad3a04a9900fca12dd1aa5a26449fa57a32c", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "tab\tseparatedé", ["a", 1]], "ok": "180e4e857f40df2c7241f1c3f2fc7f9e880bc04618021fd6ddf52837f2a3d375", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "ΣΊΣΥΦΟΣ", ["a", 1]], "ok": "71fc8390fdb52bdbd4e42eecb1f14e929cb8da471f1c975c94f0f4bdeb5655e5", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "./x/**/*.json", {"a": "b"}], "ok": "0efe83793556d442a4d7d8f918c4bcca893f85bcd5e0364fcff5b37c9cacf760", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "a:b:c", []], "ok": "1860a4f662c5c5cbc6eace00729272bcdcc798eb8e271675bc6a7e400e179538", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "{name} has {count} items", 0], "ok": "3881886f84f2e08062f6c6a7e9aaf6ebde54f036a3f7ac7baca28646f75cb7d5", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "ΣΊΣΥΦΟΣ", {"a": "b"}], "ok": "5e192db4887bb9fd8778096afa452608a3d1e9fc699fc3ec5b584d64f4be6a55", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "", {"a": "b"}], "ok": "967f482b748262377e261232c48dfa329e8eded20ecbb9f5ab75eb118345e4de", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483647, "  padded  ", 0], "ok": "c867283ebaf981121688882554410d8cac1300343df93c1bcdcfdc6a731b6c10", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "a..b", "x"], "ok": "6613276e9613902bf865d16a6c607ba7dc6676ab78f33738e163f4f84e66ca07", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "HELLO", {}], "ok": "0bd1bdb5a32e7b9bed82ef787572743a155487530600614115b32ba1474394fd", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "src/a/b.ts", "x"], "ok": "cab86993b1a1603d5f2686de380b369855625667fedb32d595b3b835eaf2fcb2", "post": true}
+{"fn": "compute_entry_hash", "args": [-100, "İstanbul", true], "ok": "e491872f370e17ffeea239bbcef53ae74f7fe0c1dbbd52f9ee35be980f7c068b", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483648, "﻿bom", {}], "ok": "d5741bdfea8f4c59de6761b45dd795041156aa271f90171fe9f4fee8e1bfc998", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "Hello World", ["a", 1]], "ok": "1b80402d388f21987bc4a6bdad3b10be1125d8fd679acce999454af6d0754eba", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "abc", {"a": {"b": "c"}}], "ok": "881477ff1d2c1418c5ea067c813f577ca7b6d3e8b4e42bc5572ba9667b6bde84", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "Hello World", {"a": "b"}], "ok": "04f5c4fe48da7e4ed7ad48b26bc7a40212a96c8aa20d85fdcc48ba36ba0d2e78", "post": true}
+{"fn": "compute_entry_hash", "args": [255, "  padded  Hello World", true], "ok": "610042cd9ee4030894763a947ecaf9f03a628f29f82834862b710da39da9fa83", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "a..b", 0], "ok": "cbb2251b4e8e7ec77fcec62790075f1a4e9d806b30c5ee74c2b79cf7e8ada35d", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "日本語のテキスト", ["a", 1]], "ok": "8acd0ba0c02a1be37c0112e4786573ed5c558c9c63c4b33bd6292dffdd787159", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "HELLO", true], "ok": "7f4891022bfb8c7364218f7e0455c6f194632651db5c870c8c89ddda84548198", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "Hello World", true], "ok": "85f07e53edb025538a620989d44c8075434eb0aa2a1446d6a7f5cce4da16c33e", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "ΣΊΣΥΦΟΣ", {}], "ok": "6127e4ab03158d2db1a4c49ad6cd2dbba798730f11c6b0dc306739710fbf9903", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "hello world", "x"], "ok": "0c9c5a6050ae830c278283fbc1ef20f79d7a780152049934817a700170c66c75", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "é.leading", {}], "ok": "d01a3dfe46c991d0521ec99a330e14401285c7bafc0eddf0418c85a2527c731d", "post": true}
+{"fn": "compute_entry_hash", "args": [100, ":", []], "ok": "f9aee1cc479bf992b01635c1e3b63a5e589ed2c6d2061ec6c8d86e1b8a900cd5", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "line1\nline2", true], "ok": "b2eb752620fcc556a9881639df42414ef430ea60787e77cbff0dd288e67c13fc", "post": true}
+{"fn": "compute_entry_hash", "args": [42, "emoji 👍🏽 mixΣΊΣΥΦΟΣ", null], "ok": "64e680ce0a86b5a091ae9c1cbea4fc43c460e1c768640722280c6ecc6d6cbbeb", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "é", ["a", 1]], "ok": "c1d9b5c4e9d1b0caae66ac21fde71d3bd54e858a9a7a285d8aac60de4fa42006", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "a😀b😀c", {"a": {"b": "c"}}], "ok": "bd4a94e832e097cc7ded888acd437bca7cdd2ee5a2f768afcd121ea2b2d3c397", "post": true}
+{"fn": "compute_entry_hash", "args": [100, "日本語のテキスト", {}], "ok": "a86cf68b8a9cb83342f49ab5efa6ca34695793178a32d0de6e5cfd9277eb5de9", "post": true}
+{"fn": "compute_entry_hash", "args": [-7, "ΣΊΣΥΦΟΣ", null], "ok": "689ce8620c2824ad932abf7d214bff4290f8d07eaaab0c3509cab07d3c52157a", "post": true}
+{"fn": "compute_entry_hash", "args": [-1, "ΣΊΣΥΦΟΣ", null], "ok": "73a8477c1ce37e21d3ca9c4c751a56095309b7d66c32d3f2b99e0af136d68ea4", "post": true}
+{"fn": "compute_entry_hash", "args": [0, "ΣΊΣΥΦΟΣ", null], "ok": "d9058d3ae4577514f6ab02deb61b6177743c13843356c14a890f41160dbc8bf7", "post": true}
+{"fn": "compute_entry_hash", "args": [2147483648, "ΣΊΣΥΦΟΣ", null], "ok": "a81b2a446408958ae35f477a18cca09ce20ecfa5ce050de2262efc16bcea8ff1", "post": true}
+{"fn": "compute_entry_hash", "args": [-2147483649, "ΣΊΣΥΦΟΣ", null], "ok": "af22a97ea4badae0a68a69bd59834742e4a6eacdf9d21e7206102d706e1365fe", "post": true}
+{"fn": "compute_entry_hash", "args": [9007199254740993, "ΣΊΣΥΦΟΣ", null], "ok": "f5c8765b995472aa420d1e2ef643d0697d7114011336a00417b95614e15b13e8", "post": true}
+{"fn": "compute_entry_hash", "args": [9223372036854775807, "ΣΊΣΥΦΟΣ", null], "ok": "a59d10a50e4af015931d60f7b947e26d52dd7ed89d4a7bdd48639d7fbd5f10b7", "post": true}
+{"fn": "compute_entry_hash", "args": [-9223372036854775808, "ΣΊΣΥΦΟΣ", null], "ok": "ffeba3b7365916448d601046ca4563abf2dc7b246ffaabf37d2f7026317fa541", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "héllo wörld", null], "ok": "b329d347a49e404de65ec4dc447a622cd1bac6d11007f95e1656c70912f40d43", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "👍🏽 thumbs", null], "ok": "6727bdf82185217d5561f4d393bb3eacc48a85117f76c94e3b7112cda24f3a38", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "日本語", null], "ok": "3cc989a0910e8e5c1729b11f2ae1bf28463e99d60e919ecc54f82df2bb9f8b58", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "", null], "ok": "b4ea61602edbdd6c394129e9b45503716615ab610d04915e8d36a9e4a07bb9c0", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "é", null], "ok": "11e3c377ab0eec7fc0e74a6ad68f175a8304ebe19262db8a221f98464e927801", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "straße", null], "ok": "75804ca01c938c137c092644bc5245e57f83fbe81902151b3b93fd3b1e31f136", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "ılık ırmak", null], "ok": "4007b6dad4d31f0c739212e398b9030e7a4eee5ecfcc6ad0e9b2e96cd290a7c4", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "👨‍👩‍👧 family", null], "ok": "7848d37cd867afffc0f1fca14579d51c278b256c3e8638dceeb7c42c36154444", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a b", null], "ok": "530012bc8a8e45ed0cdb2def58818e4e1e77eb84af3f1702bad89592a5ff5cfc", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a😀b", null], "ok": "9c1d64645df44dbbecc08814a1b9fccfd528e2c4ddc3b5eb016e3ed2004b22c5", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "﻿bom", null], "ok": "2022b822ccfda230437574ea4edaf028d971c085fbd0af0682ae8333995a5b1b", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a²b x½ y①", null], "ok": "174ae83b356cff198e17248f81b696bddfe04d62ae142e1b79a15ae658977dc9", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "aⅠb Ⅻ", null], "ok": "2400f1eb78b24943f7c0d49f7db811d7efb528d70223ce014075f9dfe41d8f21", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "a𐐀b 𝐀bc", null], "ok": "36ea9cad44bf5f3af4b5422f0c73b8443eeb7fdd0474ecb56059f5b093c30d68", "post": true}
+{"fn": "compute_entry_hash", "args": [7, "कि ٣٤", null], "ok": "66d76094e2f93d24894877b2577adb5d0563e70c0864385e098e6e2be60b768a", "post": true}
+{"fn": "verify_chain", "args": [["a", 1]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, ["a", 1]]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", ["a", 1], {"a": "b"}]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [null], "error": "TypeError: 'NoneType' object is not iterable", "post": true}
+{"fn": "verify_chain", "args": [{"a": {"b": "c"}}], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{}, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1]]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[]], "ok": {"ok": true, "checked": 0, "broken_seq": null, "reason": "chain intact"}, "post": true}
+{"fn": "verify_chain", "args": [[[], []]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[[], {}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, {"a": {"b": "c"}}]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], 0, null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[0]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], 0, {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[true]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, ["a", 1], {}]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, true]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [{"a": "b"}], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[true, null]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x"]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, 0, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [{}], "ok": {"ok": true, "checked": 0, "broken_seq": null, "reason": "chain intact"}, "post": true}
+{"fn": "verify_chain", "args": [[[], "x", {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], true, null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, "x"]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", {"a": "b"}, ["a", 1]]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, 0]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": "b"}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{}, {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{}, {"a": {"b": "c"}}, ["a", 1]]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [true], "error": "TypeError: 'bool' object is not iterable", "post": true}
+{"fn": "verify_chain", "args": [[true, {}]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], [], null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[true, "x"]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], [], 0]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{}, {"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", ["a", 1]]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": ["x"], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{}, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, 0]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, [], {"a": {"b": "c"}}]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], [], null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], "x", "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[true, ["a", 1]]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{}, ["a", 1], "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], []]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [0], "error": "TypeError: 'int' object is not iterable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, 0, "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{}, []]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, true, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[0, {"a": "b"}, 0]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", {"a": "b"}]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, true, ["a", 1]]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": {"b": "c"}}, "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[[], "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [["x", "x", ["a", 1]]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[null]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{}, [], []]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], true]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, []]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, {"a": "b"}]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, [], ["a", 1]]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, {}, []]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", null, null]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": "b"}, "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": {"b": "c"}}, {"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[true, null, ["a", 1]]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, ["a", 1], ["a", 1]]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", {"a": "b"}, "x"]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, true, {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], [], {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[true, 0, ["a", 1]]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, null, null]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {}, {"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, 0, []]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, ["a", 1], {"a": "b"}]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, true]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, 0]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[]]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, null]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], "x", []]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, true]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, {"a": "b"}, true]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", {"a": "b"}, {"a": "b"}]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [["x", {}]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {}, ["a", 1]]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, {"a": "b"}, 0]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, []]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], ["a", 1]]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", true]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[0, {}]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, 0]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": "b"}, {}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, "x", {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": {"b": "c"}}, null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": {"b": "c"}}, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, "x", []]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], "x", {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{}, true, {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, true, ["a", 1]]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": "b"}, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, true, []]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, {}, null]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], true, true]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], [], {}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{}, "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[], {}, {}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{}, {"a": {"b": "c"}}, []]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, ["a", 1], ["a", 1]]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, 0, null]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{}, [], true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, "x", {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", {}, []]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, [], {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, 0]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": {"b": "c"}}, ["a", 1]]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", null]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{}, 0, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], 0, "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [["x", ["a", 1], ["a", 1]]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, "x", "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, {}, null]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, [], []]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[0, "x", null]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": "b"}, 0]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], {}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], 0, []]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[null, 0, null]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, "x", []]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, {"a": {"b": "c"}}, []]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[0, null, []]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], {}, "x"]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], ["a", 1], 0]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[null, [], null]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, {"a": {"b": "c"}}, ["a", 1]]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", "x", {"a": {"b": "c"}}]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[0, ["a", 1]]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], {"a": "b"}, null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], {}, true]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [["x", {"a": {"b": "c"}}]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[0, null, {"a": "b"}]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", 0, null]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[null, true, "x"]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[null, [], []]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, {}, {"a": {"b": "c"}}]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": "b"}, {"a": "b"}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[null, {"a": {"b": "c"}}]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, ["a", 1]]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[0, "x", "x"]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": {"b": "c"}}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[true, "x", {"a": "b"}]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [["x", 0]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[[], "x", true]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], 0, {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": {"b": "c"}}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[true, {"a": "b"}, null]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": "b"}, "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], {"a": "b"}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[[], true]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], 0]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, [], 0]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {}, null]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[[], 0]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[[], null]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[null, {}, {}]], "error": "TypeError: 'NoneType' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, "x"]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[["a", 1], {"a": {"b": "c"}}, ["a", 1]]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[true, [], null]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[[], ["a", 1], {"a": {"b": "c"}}]], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "verify_chain", "args": [[0, {"a": "b"}]], "error": "TypeError: 'int' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[true, true, ["a", 1]]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, null, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [["x", {}, "x"]], "error": "TypeError: string indices must be integers, not 'str'", "post": true}
+{"fn": "verify_chain", "args": [[true, ["a", 1], {"a": "b"}]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, {"a": {"b": "c"}}, true]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": {"b": "c"}}, {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{"a": {"b": "c"}}, {"a": {"b": "c"}}, 0]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[true, ["a", 1], true]], "error": "TypeError: 'bool' object is not subscriptable", "post": true}
+{"fn": "verify_chain", "args": [[{"a": "b"}, ["a", 1], {}]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "verify_chain", "args": [[{}, 0]], "error": "KeyError: 'seq'", "post": true}
+{"fn": "canonical", "args": [{"action": "act1", "user_id": "u1", "details": {"i": 1}}], "ok": "{\"action\":\"act1\",\"details\":{\"i\":1},\"user_id\":\"u1\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act2", "user_id": "u2", "details": {"i": 2}}], "ok": "{\"action\":\"act2\",\"details\":{\"i\":2},\"user_id\":\"u2\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act3", "user_id": "u3", "details": {"i": 3}}], "ok": "{\"action\":\"act3\",\"details\":{\"i\":3},\"user_id\":\"u3\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act4", "user_id": "u4", "details": {"i": 4}}], "ok": "{\"action\":\"act4\",\"details\":{\"i\":4},\"user_id\":\"u4\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act5", "user_id": "u5", "details": {"i": 5}}], "ok": "{\"action\":\"act5\",\"details\":{\"i\":5},\"user_id\":\"u5\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "login", "user_id": "u1"}], "ok": "{\"action\":\"login\",\"user_id\":\"u1\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "tampered", "user_id": "u3", "details": {"i": 3}}], "ok": "{\"action\":\"tampered\",\"details\":{\"i\":3},\"user_id\":\"u3\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act1", "user_id": "u1", "details": {}}], "ok": "{\"action\":\"act1\",\"details\":{},\"user_id\":\"u1\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act2", "user_id": "u2", "details": {}, "session_id": "sess-abc", "result": "success"}], "ok": "{\"action\":\"act2\",\"details\":{},\"result\":\"success\",\"session_id\":\"sess-abc\",\"user_id\":\"u2\"}", "post": true}
+{"fn": "canonical", "args": [{"action": "act3", "user_id": "u3", "details": {}, "result": "denied"}], "ok": "{\"action\":\"act3\",\"details\":{},\"result\":\"denied\",\"user_id\":\"u3\"}", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "0000000000000000000000000000000000000000000000000000000000000000", {"action": "act1", "user_id": "u1", "details": {"i": 1}}], "ok": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", {"action": "act2", "user_id": "u2", "details": {"i": 2}}], "ok": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "post": true}
+{"fn": "compute_entry_hash", "args": [3, "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", {"action": "act3", "user_id": "u3", "details": {"i": 3}}], "ok": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "post": true}
+{"fn": "compute_entry_hash", "args": [4, "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", {"action": "act4", "user_id": "u4", "details": {"i": 4}}], "ok": "400fb051ceb2382c8a355c963bf6cfa1048f6afaa55cf165d156d41f3547d1c5", "post": true}
+{"fn": "compute_entry_hash", "args": [5, "400fb051ceb2382c8a355c963bf6cfa1048f6afaa55cf165d156d41f3547d1c5", {"action": "act5", "user_id": "u5", "details": {"i": 5}}], "ok": "92143b179b9cff87b78a087910c2a24075168d1c02f54c7c8f5222af843e2784", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "0000000000000000000000000000000000000000000000000000000000000000", {"action": "login", "user_id": "u1"}], "ok": "728db2daaa6770c8bb00e1da190675aeb8cf8391d8b5267476d3de941d191923", "post": true}
+{"fn": "compute_entry_hash", "args": [3, "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", {"action": "tampered", "user_id": "u3", "details": {"i": 3}}], "ok": "e93ada3f4e4cb40e372dca7505f30269e3b3cce2ceea0ac24a417d52513196cb", "post": true}
+{"fn": "compute_entry_hash", "args": [1, "0000000000000000000000000000000000000000000000000000000000000000", {"action": "act1", "user_id": "u1", "details": {}}], "ok": "01823937e5261d5dfa09eb962f647845fe098a5010f533260c004ca64bcc7c3a", "post": true}
+{"fn": "compute_entry_hash", "args": [2, "01823937e5261d5dfa09eb962f647845fe098a5010f533260c004ca64bcc7c3a", {"action": "act2", "user_id": "u2", "details": {}, "session_id": "sess-abc", "result": "success"}], "ok": "9874b2cee8b38affe1ce519aced0eb6e1096a74a34873a0f1bb79def918429b4", "post": true}
+{"fn": "compute_entry_hash", "args": [3, "9874b2cee8b38affe1ce519aced0eb6e1096a74a34873a0f1bb79def918429b4", {"action": "act3", "user_id": "u3", "details": {}, "result": "denied"}], "ok": "7b3b4d07e0ca751e47d32e272702b08af633062b7592d638772999d8d9b70913", "post": true}
+{"fn": "verify_chain", "args": [[{"seq": 1, "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000", "entry_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "payload": {"action": "act1", "user_id": "u1", "details": {"i": 1}}}, {"seq": 2, "prev_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "entry_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "payload": {"action": "act2", "user_id": "u2", "details": {"i": 2}}}, {"seq": 3, "prev_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "entry_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "payload": {"action": "act3", "user_id": "u3", "details": {"i": 3}}}, {"seq": 4, "prev_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "entry_hash": "400fb051ceb2382c8a355c963bf6cfa1048f6afaa55cf165d156d41f3547d1c5", "payload": {"action": "act4", "user_id": "u4", "details": {"i": 4}}}, {"seq": 5, "prev_hash": "400fb051ceb2382c8a355c963bf6cfa1048f6afaa55cf165d156d41f3547d1c5", "entry_hash": "92143b179b9cff87b78a087910c2a24075168d1c02f54c7c8f5222af843e2784", "payload": {"action": "act5", "user_id": "u5", "details": {"i": 5}}}]], "ok": {"ok": true, "checked": 5, "broken_seq": null, "reason": "chain intact"}, "post": true}
+{"fn": "verify_chain", "args": [[]], "ok": {"ok": true, "checked": 0, "broken_seq": null, "reason": "chain intact"}, "post": true}
+{"fn": "verify_chain", "args": [[{"seq": 1, "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000", "entry_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "payload": {"action": "act1", "user_id": "u1", "details": {"i": 1}}}, {"seq": 2, "prev_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "entry_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "payload": {"action": "act2", "user_id": "u2", "details": {"i": 2}}}, {"seq": 3, "prev_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "entry_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "payload": {"action": "tampered", "user_id": "u3", "details": {"i": 3}}}, {"seq": 4, "prev_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "entry_hash": "400fb051ceb2382c8a355c963bf6cfa1048f6afaa55cf165d156d41f3547d1c5", "payload": {"action": "act4", "user_id": "u4", "details": {"i": 4}}}]], "ok": {"ok": false, "checked": 3, "broken_seq": 3, "reason": "entry_hash mismatch (row contents were altered)"}, "post": true}
+{"fn": "verify_chain", "args": [[{"seq": 1, "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000", "entry_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "payload": {"action": "act1", "user_id": "u1", "details": {"i": 1}}}, {"seq": 3, "prev_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "entry_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "payload": {"action": "act3", "user_id": "u3", "details": {"i": 3}}}, {"seq": 4, "prev_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "entry_hash": "400fb051ceb2382c8a355c963bf6cfa1048f6afaa55cf165d156d41f3547d1c5", "payload": {"action": "act4", "user_id": "u4", "details": {"i": 4}}}]], "ok": {"ok": false, "checked": 3, "broken_seq": 3, "reason": "prev_hash does not match preceding entry (row inserted or deleted)"}, "post": true}
+{"fn": "verify_chain", "args": [[{"seq": 1, "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000", "entry_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "payload": {"action": "act1", "user_id": "u1", "details": {"i": 1}}}, {"seq": 3, "prev_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "entry_hash": "5cc66ccbf0bd471d004f8c607cd7c6b59ce57867e5f50ebb24c561421b541a7a", "payload": {"action": "act3", "user_id": "u3", "details": {"i": 3}}}, {"seq": 2, "prev_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "entry_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "payload": {"action": "act2", "user_id": "u2", "details": {"i": 2}}}]], "ok": {"ok": false, "checked": 3, "broken_seq": 3, "reason": "prev_hash does not match preceding entry (row inserted or deleted)"}, "post": true}
+{"fn": "verify_chain", "args": [[{"seq": 1, "prev_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "entry_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "payload": {"action": "act1", "user_id": "u1", "details": {"i": 1}}}, {"seq": 2, "prev_hash": "ed355a35686559160beeb0629d9ec71d70742ae3bb74f383650a347ec00cd122", "entry_hash": "c572bfd45a853cb7257ecde76ece60402fa442285a18a56d273fe4f2fc3959c3", "payload": {"action": "act2", "user_id": "u2", "details": {"i": 2}}}]], "ok": {"ok": false, "checked": 1, "broken_seq": 1, "reason": "prev_hash does not match preceding entry (row inserted or deleted)"}, "post": true}
+{"fn": "verify_chain", "args": [[{"seq": 1, "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000", "entry_hash": "01823937e5261d5dfa09eb962f647845fe098a5010f533260c004ca64bcc7c3a", "payload": {"action": "act1", "user_id": "u1", "details": {}}}, {"seq": 2, "prev_hash": "01823937e5261d5dfa09eb962f647845fe098a5010f533260c004ca64bcc7c3a", "entry_hash": "9874b2cee8b38affe1ce519aced0eb6e1096a74a34873a0f1bb79def918429b4", "payload": {"action": "act2", "user_id": "u2", "details": {}, "session_id": "sess-abc", "result": "success"}}, {"seq": 3, "prev_hash": "9874b2cee8b38affe1ce519aced0eb6e1096a74a34873a0f1bb79def918429b4", "entry_hash": "7b3b4d07e0ca751e47d32e272702b08af633062b7592d638772999d8d9b70913", "payload": {"action": "act3", "user_id": "u3", "details": {}, "result": "denied"}}]], "ok": {"ok": true, "checked": 3, "broken_seq": null, "reason": "chain intact"}, "post": true}

@@ -1375,6 +1375,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "sr-pyjson",
  "sr-servicetoken",
  "subtle",
  "tokio",
@@ -1945,6 +1946,44 @@ dependencies = [
  "thiserror",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "sr-adminapproval"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "sr-audithash"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde_json",
+ "sha2",
+ "sr-pyjson",
+]
+
+[[package]]
+name = "sr-elevation"
+version = "0.1.0"
+
+[[package]]
+name = "sr-keyshares"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "hex",
+ "sha2",
+ "subtle",
+]
+
+[[package]]
+name = "sr-pyjson"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

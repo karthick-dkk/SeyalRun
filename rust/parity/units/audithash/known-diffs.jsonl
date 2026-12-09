@@ -1,0 +1,1 @@
+{"fn":"verify_chain","args":[{}],"actual":{"error":"TypeError: unsupported argument type dict"},"reason":"bridge types rows as a list; Python also accepts an empty dict, no caller passes one"}

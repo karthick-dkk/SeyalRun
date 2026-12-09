@@ -88,9 +88,13 @@ fn write_str(s: &str, out: &mut String) {
 
 /// Python `float.__repr__`: shortest round-trip digits; positional notation
 /// for 1e-4 <= |x| < 1e16, otherwise exponent with sign and >= 2 digits.
-fn py_float(f: f64) -> String {
+pub fn py_float(f: f64) -> String {
     if f == 0.0 {
-        return if f.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+        return if f.is_sign_negative() {
+            "-0.0".into()
+        } else {
+            "0.0".into()
+        };
     }
     let sci = format!("{:e}", f.abs()); // shortest digits, e.g. "1.5e-7"
     let (mant, exp) = sci.split_once('e').unwrap();
@@ -115,7 +119,11 @@ fn py_float(f: f64) -> String {
         } else {
             format!("{}.{}", &digits[..1], &digits[1..])
         };
-        format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+        format!(
+            "{sign}{m}e{}{:02}",
+            if exp < 0 { '-' } else { '+' },
+            exp.abs()
+        )
     }
 }
 
@@ -144,9 +152,17 @@ mod tests {
     #[test]
     fn floats_match_python_repr() {
         for (f, s) in [
-            (1.0, "1.0"), (0.5, "0.5"), (100.0, "100.0"), (0.0001, "0.0001"),
-            (0.00001, "1e-05"), (1.5e-7, "1.5e-07"), (1e15, "1000000000000000.0"),
-            (1e16, "1e+16"), (1.2345e22, "1.2345e+22"), (-2.5, "-2.5"), (123456.789, "123456.789"),
+            (1.0, "1.0"),
+            (0.5, "0.5"),
+            (100.0, "100.0"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (1.5e-7, "1.5e-07"),
+            (1e15, "1000000000000000.0"),
+            (1e16, "1e+16"),
+            (1.2345e22, "1.2345e+22"),
+            (-2.5, "-2.5"),
+            (123456.789, "123456.789"),
         ] {
             assert_eq!(py_float(f), s, "{f}");
         }

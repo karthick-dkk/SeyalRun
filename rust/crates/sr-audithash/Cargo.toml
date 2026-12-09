@@ -1,0 +1,11 @@
+[package]
+name = "sr-audithash"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/audithash: tamper-evident audit hash chain"
+
+[dependencies]
+sr-pyjson = { path = "../sr-pyjson" }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+sha2 = "0.10"
+hex = "0.4"

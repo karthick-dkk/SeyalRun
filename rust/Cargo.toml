@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sr-servicetoken", "crates/recording-service"]
+members = ["crates/sr-servicetoken", "crates/sr-pyjson", "crates/sr-audithash", "crates/sr-adminapproval", "crates/sr-elevation", "crates/sr-keyshares", "crates/recording-service"]
 
 [workspace.package]
 edition = "2021"

@@ -7,6 +7,11 @@ Alembic keeps owning the schema until the last Python service is gone.
 | Crate | Replaces | Status |
 |---|---|---|
 | `sr-servicetoken` | `core/libs/servicetoken` | done; verifies Python-minted tokens |
+| `sr-pyjson` | Python-identical canonical JSON (moved out of recording-service) | done |
+| `sr-audithash` | `core/libs/audithash` | gate passes (459 recorded cases, 1 known diff) |
+| `sr-adminapproval` | `core/libs/adminapproval` | gate passes |
+| `sr-elevation` | `core/libs/elevation` | gate passes (Unicode `isdigit`/`int` rules from Python's tables) |
+| `sr-keyshares` | `core/libs/keyshares` | gate passes; `split` is random, so Rust checks it by round trip |
 | `recording-service` | `core/services/recording-service` | ported incl. S3 tiering, retention, owner on the row (4.1) and the JSONL file log; Dockerfile and `docker-compose.rust.yml` (opt-in) |
 
 ## Parity gate
@@ -26,3 +31,16 @@ Python p50 10.7 ms / p99 46.6 ms / 23 MB RSS; Rust p50 1.9 ms / p99 3.7 ms / 13 
 - Canonical JSON matches Python for floats, ASCII escapes and key order.
 - Non-admin reads fail closed (403, or row hidden in lists) when the owner is unknown, in both services.
 - `list_recordings` calls terminal-service only for rows written before 4.1 (and fills them); same as Python.
+
+## Porting loop (all in Docker, nothing on the host)
+`docker build -t seyalrun-rust-dev -f rust/dev/Dockerfile rust/dev`, then per unit:
+`[KEEP='fn: reason'] [COUNT=0] [PIN=1] rust/dev/port-unit.sh <unit id> <name> <sr crate> [pytest file]`
+(e.g. `rust/dev/port-unit.sh libs/audithash/ audithash sr-audithash tests/test_audit_chain.py`).
+It bridges the Python unit with rust-anything 5.2.0 on a copy of `core/`, records what Python does
+(plus `rust/parity/units/<name>/gen_inputs.py` and the repo's own tests), points the generated crate at
+`rust/crates/<sr crate>` through `rust/parity/units/<name>/port.rs`, and runs `gate`. The recording is
+saved to `rust/parity/units/<name>/cases.jsonl`, the gate output to `gate.txt`.
+`COUNT=0` drops the tool's generated junk-type inputs (they only test Python's TypeError text);
+time-based units skip `--from-tests` because test values are relative to "now".
+
+Known: clippy (new toolchain) flags three `map_or` in the spike's recording-service; not fixed here.
