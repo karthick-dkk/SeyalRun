@@ -40,6 +40,10 @@ pub async fn handle(
     path: String,
     query: Vec<(String, String)>,
 ) -> Response {
+    // Forwarded verbatim upstream: refuse what could reach another route than the RBAC segment.
+    if !path_is_plain(&path) {
+        return refuse();
+    }
     let segment = path.split('/').next().unwrap_or("").to_string();
     let Some((which, audience, rbac_seg)) = ws_route(&segment) else {
         return refuse();
@@ -195,4 +199,35 @@ async fn pump(socket: WebSocket, url: String, hdrs: axum::http::HeaderMap, sid: 
             reason: "".into(),
         })))
         .await;
+}
+
+/// No dot segments, `?`, `#`, backslash or control characters (the Python gateway applies the same rule).
+fn path_is_plain(path: &str) -> bool {
+    !path.split('/').any(|s| s == "." || s == "..")
+        && !path
+            .chars()
+            .any(|c| matches!(c, '?' | '#' | '\\') || c.is_control())
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::path_is_plain;
+    #[test]
+    fn plain_paths_only() {
+        for ok in ["ssh/abc-1", "jobs/7", "notifications"] {
+            assert!(path_is_plain(ok), "{ok}");
+        }
+        for bad in [
+            "ssh/../jobs/1",
+            "./ssh",
+            "ssh/..",
+            "ssh?x",
+            "ssh#f",
+            "ssh\\x",
+            "ssh/a\nb",
+            "ssh/\u{7f}",
+        ] {
+            assert!(!path_is_plain(bad), "{bad:?}");
+        }
+    }
 }

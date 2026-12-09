@@ -199,7 +199,8 @@ pub fn metrics(app: &App) -> Response {
 }
 
 pub async fn mcp_policy(ctx: &Ctx) -> Result<Response, Fail> {
-    ctx.identity().await?;
+    let id = ctx.identity().await?;
+    state_gates(&id, "mcp/policy")?;
     let Some(current) = settings::mcp_settings(&ctx.app).await else {
         return Err(Fail::http(503, "MCP settings are temporarily unavailable"));
     };
@@ -389,7 +390,8 @@ async fn integration_settings(app: &App) -> (String, String, String) {
 }
 
 pub async fn integration_info(ctx: &Ctx) -> Result<Response, Fail> {
-    ctx.identity().await?;
+    let id = ctx.identity().await?;
+    state_gates(&id, "integration/info")?;
     let (mut console, api_url, api_token) = integration_settings(&ctx.app).await;
     if !console.starts_with("http") {
         console.clear();
@@ -466,6 +468,7 @@ const AXES: [(&str, &str, bool, &str); 8] = [
 
 pub async fn integrations_plugins(ctx: &Ctx) -> Result<Response, Fail> {
     let id = ctx.identity().await?;
+    state_gates(&id, "integrations/plugins")?;
     let roles = id.effective_roles();
     if !rbac_err(rbac::is_authorized(&ctx.app, &roles, "GET", "integrations"))? {
         return Err(Fail::http(403, "forbidden: superadmin only"));
@@ -566,6 +569,7 @@ pub async fn integrations_plugins(ctx: &Ctx) -> Result<Response, Fail> {
 
 pub async fn admin_attest(ctx: &Ctx) -> Result<Response, Fail> {
     let id = ctx.identity().await?;
+    state_gates(&id, "admin/attest")?;
     if !id.effective_roles().iter().any(|r| r == "superadmin") {
         return Err(Fail::http(403, "superadmin required"));
     }
@@ -652,7 +656,8 @@ fn err_name(e: &reqwest::Error) -> &'static str {
 }
 
 pub async fn admin_health(ctx: &Ctx) -> Result<Response, Fail> {
-    ctx.identity().await?;
+    let id = ctx.identity().await?;
+    state_gates(&id, "admin/health")?;
     let app = &ctx.app;
     let c = &app.cfg;
     let targets: Vec<(&str, Option<String>)> = vec![

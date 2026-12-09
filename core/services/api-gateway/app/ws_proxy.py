@@ -40,6 +40,12 @@ WS_SERVICE_ROUTES: dict[str, tuple[str, str]] = {
 
 @router.websocket("/ws/{path:path}")
 async def ws_gateway(websocket: WebSocket, path: str):
+    # The path is forwarded verbatim to the upstream: dot segments, "?", "#", a backslash or a
+    # control character would let it reach a different upstream route than the RBAC segment below.
+    if (any(seg in (".", "..") for seg in path.split("/")) or "?" in path or "#" in path
+            or "\\" in path or any(ord(c) < 32 or ord(c) == 127 for c in path)):
+        await websocket.close(code=4404)
+        return
     segment = path.split("/", 1)[0]
     route = WS_SERVICE_ROUTES.get(segment)
     if route is None:

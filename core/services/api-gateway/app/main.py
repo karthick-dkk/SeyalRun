@@ -134,6 +134,21 @@ _metrics = ServiceMetrics()
 app.middleware("http")(_metrics.middleware)
 
 
+def _require_settled_session(identity: dict) -> None:
+    """The gateway's own authenticated endpoints refuse a session that is still pending a
+    password change, MFA verification or MFA enrolment, exactly like the REST catch-all
+    (nav, session, prefs, touch and logout stay open: the login flow needs them)."""
+    if identity.get("pwc"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="password change required: POST /api/v1/auth/change-password")
+    if identity.get("mfa_pending"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="MFA verification required: POST /api/v1/auth/mfa/verify-login")
+    if identity.get("mfa_setup_required"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="your group requires MFA: POST /api/v1/auth/mfa/setup")
+
+
 @app.get("/health")
 async def health():
     checks: dict[str, bool] = {}
@@ -230,9 +245,10 @@ async def mcp_policy(request: Request):
     Any authenticated caller may read it; the playbook allowlist is enforced here
     in the gateway and deliberately not disclosed."""
     try:
-        await resolve_identity(request.headers.get("authorization"))
+        identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     current = await platform_settings.mcp_settings()
     if current is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -395,9 +411,10 @@ async def integration_info(request: Request):
     URL/console come from the DB setting (superadmin-editable) or .env; the API token is
     never exposed to the browser."""
     try:
-        await resolve_identity(request.headers.get("authorization"))
+        identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     console, api_url, api_token = await _integration_settings()
     # Only trust a console URL that actually looks like one (guards against a leaked
     # .env.example comment becoming the value); otherwise fall back to the API URL.
@@ -464,6 +481,7 @@ async def integrations_plugins(request: Request):
         identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     roles = identity.get("roles") or [identity.get("role", "user")]
     if not rbac.is_authorized(roles, "GET", "integrations"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden: superadmin only")
@@ -519,6 +537,7 @@ async def admin_attest(request: Request):
         identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     if "superadmin" not in (identity.get("roles") or [identity.get("role", "user")]):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="superadmin required")
 
@@ -558,9 +577,10 @@ async def admin_attest(request: Request):
 async def admin_health(request: Request):
     """Live health of every SeyalRun service + per-upstream response times (gateway obs)."""
     try:
-        await resolve_identity(request.headers.get("authorization"))
+        identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
 
     targets = {
         "api-gateway": None,

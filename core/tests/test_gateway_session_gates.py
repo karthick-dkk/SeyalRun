@@ -52,3 +52,26 @@ def test_path_rule_matches_what_is_forwarded():
     ok = ["users", "hosts/abc-1/test", "job-templates/7/run", "auth/mfa/verify-login"]
     refuse = lambda p: "?" in p or "#" in p or any(ord(c) < 32 or ord(c) == 127 for c in p)  # noqa: E731
     assert all(refuse(p) for p in bad) and not any(refuse(p) for p in ok)
+
+
+def test_gateway_own_endpoints_refuse_pending_sessions():
+    tree = ast.parse(MAIN)
+    guarded = {"mcp_policy", "integration_info", "integrations_plugins", "admin_attest", "admin_health"}
+    open_for_login_flow = {"auth_nav", "auth_prefs", "auth_session", "auth_touch", "auth_logout"}
+    seen = set()
+    for fn in (n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)):
+        src = ast.get_source_segment(MAIN, fn) or ""
+        if fn.name in guarded:
+            seen.add(fn.name)
+            assert "_require_settled_session(identity)" in src, f"{fn.name} must refuse pwc / MFA-pending sessions"
+            assert src.index("resolve_identity(") < src.index("_require_settled_session(identity)")
+        if fn.name in open_for_login_flow:
+            assert "_require_settled_session" not in src, f"{fn.name} is part of the login flow"
+    assert seen == guarded
+
+
+def test_ws_path_rule_refuses_traversal_and_delimiters():
+    body = _ws_body()
+    assert '(".", "..")' in body and '"?" in path' in body and '"#" in path' in body
+    assert body.index('(".", "..")') < body.index("WS_SERVICE_ROUTES.get(segment)"), \
+        "path rule runs before the route lookup and the upgrade"
