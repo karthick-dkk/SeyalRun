@@ -1,5 +1,5 @@
 comparison: exact
-error messages not compared: 3 recorded errors checked by class only (`record --messages` compares the text too)
+error messages not compared: 2 recorded errors checked by class only (`record --messages` compares the text too)
 pass  fmt         formatted
 pass  clippy      no warnings
 pass  cargo test  passed
@@ -14,9 +14,9 @@ pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes
 pass  error cases the original fails on purpose nowhere
 pass  panics      no unwrap, expect or panic where the original returns an error
 pass  build       built rust/adminapproval-rs/python/adminapproval_rs
-pass  recording   420 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 420 and dropped 0
+pass  recording   20 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 20 and dropped 0
 pass  coverage    the recorded cases ran 7 of the original's 7 lines (100%)
 pass  api         exports is_admin_role, waiver
-pass  behavior    420/420 recorded cases match
-pass  held-out    51 fresh and 50 perturbed inputs match the original (seed 366654207, 0.3s)
+pass  behavior    20/20 recorded cases match
+pass  held-out    96 fresh and 50 perturbed inputs match the original (seed 810771081, 0.1s)
 Gate passed.

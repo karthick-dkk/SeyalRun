@@ -1,0 +1,1 @@
+{"fn":"merge_roles","args":[null,null],"actual":{"error":"TypeError: 'None' is not an instance of 'Sequence'"},"reason":"bridge types both role lists as list[str]; Python also tolerates None (`direct or []`), recorded only from test_rbac_merge. The crate's merge_roles takes slices, so a Rust caller passes empty ones"}

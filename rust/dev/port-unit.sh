@@ -6,7 +6,7 @@
 set -euo pipefail
 UNIT="$1"; NAME="$2"; CRATE="$3"; TESTS="${4:-}"
 cd "$(dirname "$0")/../.."
-"$PWD/rust/dev/run.sh" "
+WORKNAME=$NAME "$PWD/rust/dev/run.sh" "
 set -e
 C=rust/$NAME-rs; U=/units/$NAME
 [ '$NAME' != secrets ] && rm -rf libs/secrets || true   # libs/secrets shadows the stdlib module for the tool's driver

@@ -1,0 +1,23 @@
+comparison loosened: 1 known difference in known-diffs.jsonl
+note: 1 known difference accepted with --accept-known-diffs
+pass  fmt            formatted
+pass  clippy         no warnings
+pass  cargo test     passed
+pass  unsafe         no unsafe code
+pass  lockfile       Cargo.lock matches Cargo.toml
+pass  ported         nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`
+pass  size           26 lines of Rust for 130 lines of Python (0.2x)
+pass  literals       no recorded values written into the port
+pass  runtime        no program started, no library loaded, no file included from outside the crate or from the recording; path dependency `sr-rbaccore` (/rustsrc/crates/sr-rbaccore) is read like the port
+pass  spawns         the port starts no other program
+pass  tests          0 tests, 0 assertions; saved as the baseline once gate passes
+pass  error cases    the original fails on purpose nowhere
+pass  panics         no unwrap, expect or panic where the original returns an error
+pass  build          built rust/rbaccore-rs/python/rbaccore_rs
+pass  recording      2411 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 2411 and dropped 0
+pass  coverage       the recorded cases ran 88 of the original's 88 lines (100%)
+pass  api            exports merge_roles, primary_role, role_allows, doc_can_reveal, doc_can_mfa, bypasses_authz, authz_bypass_role_names
+pass  behavior       2410/2411 recorded cases match exactly, 1 more accepted as a known difference (known-diffs.jsonl)
+pass  accepted diffs 1 of 2411 cases accepted as a known difference, 1 entry in known-diffs.jsonl; 1 named by --accept-known-diffs
+pass  held-out       211 fresh and 200 perturbed inputs match the original (seed 831069720, 0.4s)
+Gate passed.

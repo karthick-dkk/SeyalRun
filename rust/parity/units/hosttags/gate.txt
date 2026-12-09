@@ -1,0 +1,24 @@
+comparison loosened: 1 known difference in known-diffs.jsonl
+error messages not compared: 292 recorded errors checked by class only (`record --messages` compares the text too)
+note: 1 known difference accepted with --accept-known-diffs
+pass  fmt            formatted
+pass  clippy         no warnings
+pass  cargo test     passed
+pass  unsafe         no unsafe code
+pass  lockfile       Cargo.lock matches Cargo.toml
+pass  ported         nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`
+pass  size           118 lines of Rust for 136 lines of Python (0.9x)
+pass  literals       no recorded values written into the port
+pass  runtime        no program started, no library loaded, no file included from outside the crate or from the recording; path dependency `sr-hosttags` (/rustsrc/crates/sr-hosttags) is read like the port
+pass  spawns         the port starts no other program
+pass  tests          0 tests, 0 assertions; saved as the baseline once gate passes
+pass  error cases    each of the 4 functions that raise an error on purpose (`check_pair`, `validate_tags`, `parse_selector` and 1 more) has a recorded failing case
+pass  panics         no unwrap, expect or panic where the original returns an error
+pass  build          built rust/hosttags-rs/python/hosttags_rs
+pass  recording      832 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 832 and dropped 0
+pass  coverage       the recorded cases ran 81 of the original's 82 lines (98%); never ran: libs/hosttags/__init__.py: 84 (add inputs that reach them, e.g. `record --from-tests`)
+pass  api            exports check_pair, validate_tags, parse_selector, format_selector, canonical_selector, canonical_selectors, matches, group_distances, effective_tags
+pass  behavior       831/832 recorded cases match exactly, 1 more accepted as a known difference (known-diffs.jsonl)
+pass  accepted diffs 1 of 832 cases accepted as a known difference, 1 entry in known-diffs.jsonl; 1 named by --accept-known-diffs
+pass  held-out       390 fresh and 300 perturbed inputs match the original (seed 128729297, 0.5s); 53 generated inputs outside the declared parameter types left out
+Gate passed.

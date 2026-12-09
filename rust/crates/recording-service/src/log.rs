@@ -10,7 +10,10 @@ use std::{
     io::Write,
     sync::Mutex,
 };
-use tracing::{field::{Field, Visit}, Event, Level, Subscriber};
+use tracing::{
+    field::{Field, Visit},
+    Event, Level, Subscriber,
+};
 use tracing_subscriber::{layer::Context, Layer};
 
 pub struct JsonLines {
@@ -28,8 +31,16 @@ impl JsonLines {
             match OpenOptions::new().create(true).append(true).open(path) {
                 Ok(f) => Some(Mutex::new(f)),
                 Err(e) => {
-                    println!("{}", line(service, "warning", "recording_service::log",
-                        &format!("cannot open log file {path}: {e}; logging to stdout only"), Map::new()));
+                    println!(
+                        "{}",
+                        line(
+                            service,
+                            "warning",
+                            "recording_service::log",
+                            &format!("cannot open log file {path}: {e}; logging to stdout only"),
+                            Map::new()
+                        )
+                    );
                     None
                 }
             }
@@ -38,7 +49,13 @@ impl JsonLines {
     }
 }
 
-fn line(service: &str, level: &str, logger: &str, message: &str, extra: Map<String, Value>) -> String {
+fn line(
+    service: &str,
+    level: &str,
+    logger: &str,
+    message: &str,
+    extra: Map<String, Value>,
+) -> String {
     let mut v = json!({
         "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false),
         "level": level, "service": service, "logger": logger, "message": message,
@@ -58,14 +75,28 @@ struct Fields {
 impl Visit for Fields {
     fn record_debug(&mut self, f: &Field, v: &dyn std::fmt::Debug) {
         let s = format!("{v:?}");
-        if f.name() == "message" { self.message = s } else { self.extra.insert(f.name().into(), Value::String(s)); }
+        if f.name() == "message" {
+            self.message = s
+        } else {
+            self.extra.insert(f.name().into(), Value::String(s));
+        }
     }
     fn record_str(&mut self, f: &Field, v: &str) {
-        if f.name() == "message" { self.message = v.into() } else { self.extra.insert(f.name().into(), Value::String(v.into())); }
+        if f.name() == "message" {
+            self.message = v.into()
+        } else {
+            self.extra.insert(f.name().into(), Value::String(v.into()));
+        }
     }
-    fn record_i64(&mut self, f: &Field, v: i64) { self.extra.insert(f.name().into(), json!(v)); }
-    fn record_u64(&mut self, f: &Field, v: u64) { self.extra.insert(f.name().into(), json!(v)); }
-    fn record_bool(&mut self, f: &Field, v: bool) { self.extra.insert(f.name().into(), json!(v)); }
+    fn record_i64(&mut self, f: &Field, v: i64) {
+        self.extra.insert(f.name().into(), json!(v));
+    }
+    fn record_u64(&mut self, f: &Field, v: u64) {
+        self.extra.insert(f.name().into(), json!(v));
+    }
+    fn record_bool(&mut self, f: &Field, v: bool) {
+        self.extra.insert(f.name().into(), json!(v));
+    }
 }
 
 impl<S: Subscriber> Layer<S> for JsonLines {
@@ -73,8 +104,11 @@ impl<S: Subscriber> Layer<S> for JsonLines {
         let mut f = Fields::default();
         event.record(&mut f);
         let level = match *event.metadata().level() {
-            Level::ERROR => "error", Level::WARN => "warning", Level::INFO => "info",
-            Level::DEBUG => "debug", Level::TRACE => "debug",
+            Level::ERROR => "error",
+            Level::WARN => "warning",
+            Level::INFO => "info",
+            Level::DEBUG => "debug",
+            Level::TRACE => "debug",
         };
         let logger = event.metadata().target().replace("::", ".");
         let out = line(self.service, level, &logger, &f.message, f.extra);

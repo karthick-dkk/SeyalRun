@@ -1,0 +1,22 @@
+comparison: exact
+error messages not compared: 71 recorded errors checked by class only (`record --messages` compares the text too)
+pass  fmt         formatted
+pass  clippy      no warnings
+pass  cargo test  passed
+pass  unsafe      no unsafe code
+pass  lockfile    Cargo.lock matches Cargo.toml
+pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`
+pass  size        42 lines of Rust for 172 lines of Python (0.2x)
+pass  literals    no recorded values written into the port
+pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording; path dependency `sr-modules` (/rustsrc/crates/sr-modules) is read like the port
+pass  spawns      the port starts no other program
+pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes
+pass  error cases the 1 function that raises an error on purpose (`set_enabled`) has a recorded failing case
+pass  panics      no unwrap, expect or panic where the original returns an error
+pass  build       built rust/modules-rs/python/modules_rs
+pass  recording   2469 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 2469 and dropped 0
+pass  coverage    the recorded cases ran 95 of the original's 95 lines (100%)
+pass  api         exports module_for, disabled_keys, is_enabled, refusal, nav_flags, set_enabled, describe
+pass  behavior    2469/2469 recorded cases match
+pass  held-out    223 fresh and 200 perturbed inputs match the original (seed 198791613, 0.5s)
+Gate passed.

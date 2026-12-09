@@ -12,9 +12,22 @@ Alembic keeps owning the schema until the last Python service is gone.
 | `sr-adminapproval` | `core/libs/adminapproval` | gate passes |
 | `sr-elevation` | `core/libs/elevation` | gate passes (Unicode `isdigit`/`int` rules from Python's tables) |
 | `sr-keyshares` | `core/libs/keyshares` | gate passes; `split` is random, so Rust checks it by round trip |
+| `sr-hosttags` | `core/libs/hosttags` | gate passes (832 cases, 1 known diff) |
+| `sr-rbaccore` | `core/libs/rbaccore` | gate passes (2,411 cases, 1 known diff) |
+| `sr-mcpsettings` | `core/libs/mcpsettings` | gate passes (658 cases) |
+| `sr-apiscopes` | `core/libs/apiscopes` | gate passes (4,313 cases) |
+| `sr-modules` | `core/libs/modules` (pure logic; async client stays Python) | gate passes (2,469 cases) |
+| `sr-secrets` | `core/libs/dbcore/crypto.py` + `libs/secrets` scope map | AES-GCM/scrypt text format; cross-checked with Python both ways (`parity/vault_cross.py`); tool loop not usable here |
+| `sr-vaultkeys` | `core/libs/vaultkeys` (kp1 envelope, HKDF, sealed vault, rewrap rules) | cross-checked both ways; Vault Transit HTTP client and the unseal API are NOT ported |
+| `sr-servicetoken` | `core/libs/servicetoken` | HS256, Ed25519 signed callers, gateway identity, `user_or_caller`; 210 cross-checks (`parity/servicetoken_cross.py`) |
 | `recording-service` | `core/services/recording-service` | ported incl. S3 tiering, retention, owner on the row (4.1) and the JSONL file log; Dockerfile and `docker-compose.rust.yml` (opt-in) |
 
-## Parity gate
+## Parity gate (Docker only)
+`parity/run_recording_parity.sh` runs the Python and the Rust recording-service side by side on one
+Postgres (the local stack) with gateway-signed identities: 41 checks incl. unsigned/forged identity.
+`parity/servicetoken_cross.py` and `parity/vault_cross.py` cross-check the shared libraries.
+The older S3 scripts below still assume a Mac-hosted Postgres/S3 stand-in and were not re-run.
+
 `parity/recording_diff.py` runs the Python and Rust service against one
 Postgres and checks: identical digest/size on write, cross-verification of each
 other's rows, tamper detection, error bodies, and response key sets.

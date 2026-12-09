@@ -1,0 +1,35 @@
+//! Wrapper over rust/crates/sr-rbaccore (bridge stub signatures).
+#![forbid(unsafe_code)]
+
+use serde_json::Value;
+use sr_rbaccore as rc;
+
+pub fn merge_roles(direct: Vec<String>, group_roles: Vec<String>) -> Result<Vec<String>, String> {
+    Ok(rc::merge_roles(&direct, &group_roles))
+}
+
+pub fn primary_role(roles: Vec<String>) -> Result<String, String> {
+    Ok(rc::primary_role(&roles))
+}
+
+pub fn role_allows(doc: Option<Value>, method: String, seg: String) -> Result<bool, String> {
+    rc::role_allows(&doc.unwrap_or(Value::Null), &method, &seg)
+}
+
+pub fn doc_can_reveal(doc: Option<Value>) -> Result<bool, String> {
+    rc::doc_can_reveal(&doc.unwrap_or(Value::Null))
+}
+
+pub fn doc_can_mfa(doc: Option<Value>) -> Result<bool, String> {
+    rc::doc_can_mfa(&doc.unwrap_or(Value::Null))
+}
+
+pub fn bypasses_authz(roles: Vec<String>) -> Result<bool, String> {
+    Ok(rc::bypasses_authz(&roles))
+}
+
+pub fn authz_bypass_role_names() -> Result<Value, String> {
+    let mut names = rc::authz_bypass_role_names();
+    names.sort_unstable();
+    Ok(serde_json::json!({ "$set": names }))
+}

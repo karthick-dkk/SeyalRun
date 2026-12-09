@@ -1,0 +1,17 @@
+[package]
+name = "sr-vaultkeys"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/vaultkeys: kp1 wrapped-DEK format, key check value, sealed vault, provider selection, re-wrap rules"
+
+[dependencies]
+sr-secrets = { path = "../sr-secrets" }
+sr-keyshares = { path = "../sr-keyshares" }
+aes-gcm = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+hkdf = "0.12"
+sha2 = "0.10"
+hmac = "0.12"
+subtle = "2"
+zeroize = "1"

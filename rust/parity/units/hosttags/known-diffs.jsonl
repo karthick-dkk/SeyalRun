@@ -1,0 +1,1 @@
+{"fn":"check_pair","args":["env",1],"actual":{"error":"TypeError: 'int' object is not an instance of 'str'"},"reason":"bridge types check_pair's value as str, so a non-str is rejected as TypeError at the boundary; Python raises TagError. The crate path (validate_tags in port.rs) does give TagError for non-str values, and check_pair has no caller outside libs/hosttags"}

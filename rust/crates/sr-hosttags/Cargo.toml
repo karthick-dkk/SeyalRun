@@ -1,0 +1,7 @@
+[package]
+name = "sr-hosttags"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/hosttags: host tags, tag selectors and effective-tag inheritance"
+
+[dependencies]

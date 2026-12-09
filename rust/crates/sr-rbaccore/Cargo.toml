@@ -1,0 +1,8 @@
+[package]
+name = "sr-rbaccore"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/rbaccore: built-in role permission docs and the merge/check logic"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

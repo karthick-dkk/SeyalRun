@@ -1,0 +1,12 @@
+[package]
+name = "sr-secrets"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/secrets (service secret scope, fail-fast check) and core/libs/dbcore/crypto.py (AES-256-GCM secret text, scrypt key)"
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+scrypt = { version = "0.11", default-features = false }
+zeroize = "1"
