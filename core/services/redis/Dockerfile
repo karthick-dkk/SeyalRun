@@ -3,3 +3,5 @@
 # `apk upgrade` at build time picks them up (VA L3).
 FROM redis:7-alpine
 RUN apk upgrade --no-cache
+# compose already runs it as redis (docker-compose.yml); say so in the image too.
+USER redis

@@ -11,3 +11,5 @@ RUN apk upgrade --no-cache \
  && sed -i 's/exec gosu postgres /exec su-exec postgres /' /usr/local/bin/docker-*.sh \
  && ! grep -rq gosu /usr/local/bin/ \
  && su-exec postgres true
+
+USER postgres
