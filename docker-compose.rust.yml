@@ -1,0 +1,14 @@
+# Opt-in: run the Rust recording-service in place of the Python one.
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build recording-service
+# Same port, routes, database and environment. Logs go to stdout (docker logs)
+# and to /var/log/seyalrun/recording-service.jsonl on the shared log volume.
+services:
+  recording-service:
+    build:
+      context: ./rust
+      dockerfile: Dockerfile
+    healthcheck:
+      test: ["CMD", "/recording-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
