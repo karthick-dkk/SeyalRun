@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 import websockets
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from libs.apiscopes import scope_allows
 from libs.servicetoken import mint
 from libs.servicetoken.gateway import gateway_identity_header
 
@@ -59,9 +60,21 @@ async def ws_gateway(websocket: WebSocket, path: str):
         await websocket.close(code=1013)
         return
 
+    # The same session-state gates as the REST catch-all (main.py): a session that
+    # must still change its password, finish MFA or enrol in MFA reaches nothing else,
+    # and a terminal socket is something else.
+    if identity.get("pwc") or identity.get("mfa_pending") or identity.get("mfa_setup_required"):
+        await websocket.close(code=4403)
+        return
+
     # Zero-trust: enforce the same RBAC matrix on the WS upgrade.
     roles = identity.get("roles") or [identity.get("role", "user")]
-    if not rbac.is_authorized(roles, "GET", _WS_RBAC_SEGMENT.get(segment, segment)):
+    rbac_segment = _WS_RBAC_SEGMENT.get(segment, segment)
+    if not rbac.is_authorized(roles, "GET", rbac_segment):
+        await websocket.close(code=4403)
+        return
+    # A PAT is confined to its scopes on a WebSocket too (effective access = scopes ∩ role).
+    if identity.get("is_pat") and not scope_allows(identity.get("scopes") or [], rbac_segment, "GET", rbac_segment):
         await websocket.close(code=4403)
         return
     identity["role"] = rbac.primary_role(roles)   # forward real role (PAM correctness)

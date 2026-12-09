@@ -12,3 +12,70 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+
+# ---------------------------------------------------------------------------
+# zabbix-integration-service (Rust). Opt-in, same port 8106, routes, database, Redis keys
+# and environment as the Python service:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build zabbix-integration-service
+# Needs DB_ENGINE=postgres. The agentless monitor reads /app/monitoring/services.json,
+# copied into the image from core/monitoring (named build context below).
+# ---------------------------------------------------------------------------
+  zabbix-integration-service:
+    build:
+      context: ./rust
+      dockerfile: crates/zabbix-integration-service/Dockerfile
+      additional_contexts:
+        monitoring: ./core/monitoring
+    healthcheck:
+      test: ["CMD", "/zabbix-integration-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+# ---------------------------------------------------------------------------
+# metrics-service (Rust). Opt-in, same port 8107, routes, databases and environment as the
+# Python service (reads only the v_metrics_* views):
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build metrics-service
+# Needs DB_ENGINE=postgres. Logs go to stdout and to /var/log/seyalrun/metrics-service.jsonl.
+# ---------------------------------------------------------------------------
+  metrics-service:
+    build:
+      context: ./rust
+      dockerfile: crates/metrics-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "/metrics-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+# ---------------------------------------------------------------------------
+# mcp-server (Rust). Opt-in, same port 8110, routes and environment (GATEWAY_URL,
+# MCP_PUBLIC_ORIGIN) as the Python service. Holds no secret, logs to stdout only:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build mcp-server
+# ---------------------------------------------------------------------------
+  mcp-server:
+    build:
+      context: ./rust
+      dockerfile: crates/mcp-server/Dockerfile
+    healthcheck:
+      test: ["CMD", "/mcp-server", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+# ---------------------------------------------------------------------------
+# api-gateway (Rust). Opt-in, same port 8000, routes, headers, error texts and environment as the
+# Python gateway (REDIS_URL, *_SERVICE_URL, SERVICE_JWT_SECRET, GATEWAY_SIGNING_KEY, ...):
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build api-gateway
+# Stricter than Python on a few inputs (see rust/README.md): '?'/'#'/control characters in the path
+# are a 400, and WebSocket upgrades honour the password-change / MFA / PAT-scope gates.
+# ---------------------------------------------------------------------------
+  api-gateway:
+    build:
+      context: ./rust
+      dockerfile: crates/api-gateway/Dockerfile
+    healthcheck:
+      test: ["CMD", "/api-gateway", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5

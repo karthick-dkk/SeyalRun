@@ -20,6 +20,10 @@ Alembic keeps owning the schema until the last Python service is gone.
 | `sr-secrets` | `core/libs/dbcore/crypto.py` + `libs/secrets` scope map | AES-GCM/scrypt text format; cross-checked with Python both ways (`parity/vault_cross.py`); tool loop not usable here |
 | `sr-vaultkeys` | `core/libs/vaultkeys` (kp1 envelope, HKDF, sealed vault, rewrap rules) | cross-checked both ways; Vault Transit HTTP client and the unseal API are NOT ported |
 | `sr-servicetoken` | `core/libs/servicetoken` | HS256, Ed25519 signed callers, gateway identity, `user_or_caller`; 210 cross-checks (`parity/servicetoken_cross.py`) |
+| `api-gateway` | `core/services/api-gateway` (port 8000) | drop-in; Python-vs-Rust parity `run_gateway_parity.sh` 1,841 checks + 16 (Redis outage), 0 fail; docs/openapi routes and `rediss://` not ported |
+| `metrics-service` | `core/services/metrics-service` (8107) | drop-in; parity `run_metrics_parity.sh` 88 checks, 0 fail |
+| `mcp-server` | `core/services/mcp-server` (8110) | drop-in; parity `run_mcp_parity.sh` 587 checks, 0 fail; deep-nesting DoS found and fixed |
+| `zabbix-integration-service` | `core/services/zabbix-integration-service` (8106) | drop-in; parity `run_zabbix_parity.sh` 362 entries, 0 fail, 5 documented differences; plugin discovery is a static (empty) registry |
 | `recording-service` | `core/services/recording-service` | ported incl. S3 tiering, retention, owner on the row (4.1) and the JSONL file log; Dockerfile and `docker-compose.rust.yml` (opt-in) |
 
 ## Parity gate (Docker only)
@@ -57,3 +61,9 @@ saved to `rust/parity/units/<name>/cases.jsonl`, the gate output to `gate.txt`.
 time-based units skip `--from-tests` because test values are relative to "now".
 
 Known: clippy (new toolchain) flags three `map_or` in the spike's recording-service; not fixed here.
+
+## Not yet Rust
+identity-service (122 routes), inventory-service (56), terminal-service (SSH/WS), automation-service
+(Ansible/Salt executors) and posture-service (92 routes, scanner plugins). Dockerfiles for the ported
+services exist but none was built into a release image; `docker-compose.rust.yml` has opt-in blocks.
+Parity harnesses need the local stack (`stack-*` on colima) and the debug binaries in volume `sr-cache`.

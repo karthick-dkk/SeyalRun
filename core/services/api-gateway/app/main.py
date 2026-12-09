@@ -632,6 +632,11 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
     # upstream (after URL normalisation) serves another. Refuse them outright.
     if any(seg in (".", "..") for seg in path.split("/")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid path")
+    # An encoded "?" / "#" or a control character decodes into the path: the checks below
+    # would judge one path while the HTTP client forwards a shorter one (it starts the query
+    # at the "?"). Refuse them so authorization sees exactly what is forwarded.
+    if "?" in path or "#" in path or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid path")
     if path == "internal" or path.startswith("internal/"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
 

@@ -322,23 +322,24 @@ async fn list_recordings(
         authorized_host_ids(&s, &uid).await
     };
 
-    let rows =
-        match &q.session_id {
-            Some(sid) => sqlx::query(&format!(
+    let rows = match &q.session_id {
+        Some(sid) => {
+            sqlx::query(&format!(
                 "SELECT {COLS} FROM za_recordings WHERE session_id = $1 ORDER BY created_at DESC"
             ))
             .bind(sid)
             .fetch_all(&s.db)
-            .await,
-            None => {
-                sqlx::query(&format!(
-                    "SELECT {COLS} FROM za_recordings ORDER BY created_at DESC"
-                ))
-                .fetch_all(&s.db)
-                .await
-            }
+            .await
         }
-        .map_err(internal)?;
+        None => {
+            sqlx::query(&format!(
+                "SELECT {COLS} FROM za_recordings ORDER BY created_at DESC"
+            ))
+            .fetch_all(&s.db)
+            .await
+        }
+    }
+    .map_err(internal)?;
 
     let mut out = Vec::new();
     for r in &rows {

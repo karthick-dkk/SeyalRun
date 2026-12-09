@@ -1,0 +1,38 @@
+[package]
+name = "api-gateway"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/api-gateway (FastAPI): auth, RBAC, proxy, WS proxy, MCP gate, metrics"
+
+[dependencies]
+sr-servicetoken = { path = "../sr-servicetoken" }
+sr-rbaccore = { path = "../sr-rbaccore" }
+sr-apiscopes = { path = "../sr-apiscopes" }
+sr-modules = { path = "../sr-modules" }
+sr-mcpsettings = { path = "../sr-mcpsettings" }
+sr-pyjson = { path = "../sr-pyjson" }
+sr-secrets = { path = "../sr-secrets" }
+axum = { version = "0.7", features = ["ws"] }
+axum-server = { version = "0.7", default-features = false, features = ["tls-rustls-no-provider"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net", "sync", "fs"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pemfile = "2"
+webpki-roots = "0.26"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+percent-encoding = "2"
+libc = "0.2"
+url = "2"
+http = "1"
+bytes = "1"
+subtle = "2"
+chrono = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
