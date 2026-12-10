@@ -79,3 +79,39 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+
+# ---------------------------------------------------------------------------
+# identity-service (Rust). Opt-in, same port 8101, routes, database (Alembic still owns the schema),
+# Redis keys and environment as the Python service:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build identity-service
+# Needs DB_ENGINE=postgres, JWT_ALGORITHM=HS256. Logs go to stdout and to
+# /var/log/seyalrun/identity-service.jsonl. The seed (`python -m app.seed`) and Alembic migrations
+# are still run from the Python image by install.sh (see rust/README.md "Not ported").
+# ---------------------------------------------------------------------------
+  identity-service:
+    build:
+      context: ./rust
+      dockerfile: crates/identity-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "/identity-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+# ---------------------------------------------------------------------------
+# automation-service (Rust). Opt-in, same port 8105, routes, database (Alembic still owns the
+# schema), Redis channels, background loops (scheduler, housekeeping) and environment as the Python
+# service; ansible / salt-ssh / ssh stay as subprocesses from the same toolchain:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build automation-service
+# ---------------------------------------------------------------------------
+  automation-service:
+    build:
+      context: ./rust
+      dockerfile: crates/automation-service/Dockerfile
+      additional_contexts:
+        automation: ./core/services/automation-service
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/automation-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5

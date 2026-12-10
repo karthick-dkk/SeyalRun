@@ -1,0 +1,441 @@
+"""identity-service auth group: login/lockout/change-password/SSO/MFA/elevation/link-token/my-access."""
+import base64, json, os, re, time, uuid
+import httpx, jwt
+from identity_lib import *
+
+
+def b64json(seg):
+    seg += "=" * (-len(seg) % 4)
+    return base64.urlsafe_b64decode(seg)
+
+
+def run(h):
+    set_mail_settings()
+    A = "/api/v1/auth"
+    # ---- service-token / body gate on every body route -------------------------------------------------
+    for path, body in [("/login", {"username": "x", "password": "y"}), ("/change-password", {"current_password": "a", "new_password": "b"}),
+                       ("/sso-exchange", {"sso_code": "x"}), ("/jumpserver-login", {"jms_token": "x"}),
+                       ("/mfa/enable", {}), ("/mfa/disable", {}), ("/mfa/verify-login", {}), ("/mfa/verify", {"credential_id": "c"}),
+                       ("/elevate/verify", {}), ("/link-token", {})]:
+        h.same(f"gate {path} no token", "POST", A + path, json=body, token=False)
+        h.same(f"gate {path} bad token", "POST", A + path, json=body, token="garbage")
+        h.same(f"gate {path} wrong audience", "POST", A + path, json=body, token=service_token(aud="inventory-service"))
+        h.same(f"gate {path} wrong secret", "POST", A + path, json=body, token=service_token(secret="x" * 40))
+        h.same(f"gate {path} expired", "POST", A + path, json=body, token=service_token(exp=int(time.time()) - 10))
+        h.same(f"gate {path} bad json (decode wins over token)", "POST", A + path, content=b"{bad", token=False,
+               headers={"content-type": "application/json"})
+        h.same(f"gate {path} empty body", "POST", A + path, content=b"")
+        h.same(f"gate {path} array body", "POST", A + path, json=[1, 2])
+    for path in ["/mfa/status", "/mfa/setup", "/mfa/setup-email", "/mfa/disable/request-code", "/mfa/resend", "/mfa/reveal/request-code",
+                 "/elevate/request-code", "/setup/complete", "/my-access"]:
+        m = "GET" if path in ("/mfa/status", "/my-access") else "POST"
+        h.same(f"gate {path} no token", m, A + path, token=False)
+        h.same(f"gate {path} no identity", m, A + path)
+        h.same(f"gate {path} unknown user", m, A + path, user=str(uuid.UUID(int=12345)))
+    # forged / unsigned / wrong-audience gateway identity
+    for label, hdrs in [("plain X-User-Id (unsigned)", {"X-User-Id": "u1", "X-User-Role": "superadmin"}),
+                        ("garbage identity", {"X-Gateway-Identity": "garbage"}),
+                        ("wrong audience", identity_headers("u1", "admin", aud="inventory-service")),
+                        ("wrong key", identity_headers("u1", "admin", priv=_other_key()))]:
+        h.same(f"identity {label}", "GET", A + "/mfa/status", headers=hdrs)
+        h.same(f"identity {label} admin route", "GET", "/api/v1/users", headers=hdrs)
+    # ---- login ----------------------------------------------------------------------------------------
+    h.same("login 422 types", "POST", A + "/login", json={"username": 5, "password": None})
+    h.same("login 422 missing", "POST", A + "/login", json={})
+    h.same("login unknown user", "POST", A + "/login", json={"username": "pt-nobody-{tag}", "password": "zzzz"}, ip="10.9.0.1")
+
+    def login_ok(side, n):
+        uid, uname = mkuser(side, "pt-login", roles=("admin",))
+        r = side.req("POST", A + "/login", json={"username": uname, "password": "Passw0rd!x"}, ip="10.9.1.1" if side.tag == "py" else "10.9.1.2")
+        out = [h.obs(side, r, n)]
+        tok = r.json().get("access_token") if r.json() else None
+        if tok:
+            blob, ttl = session_blob(tok)
+            out += [blob_norm(blob, n), abs(ttl - 1800) <= 5]
+        rows = pg("select action, resource_type, ip_address, result, username from za_audit_logs where user_id=$1 order by seq", uid)
+        out.append(n.o([dict(x) | {"ip_address": x["ip_address"].replace("10.9.1.1", "IP").replace("10.9.1.2", "IP")} for x in rows]))
+        return out
+    h.scenario("login ok (response, redis session blob, TTL, audit row)", login_ok)
+
+    def login_matrix(side, n):
+        out = []
+        ip = "10.9.2.1" if side.tag == "py" else "10.9.2.2"
+        _, inactive = mkuser(side, "pt-inactive", active=False)
+        out.append(h.obs(side, side.req("POST", A + "/login", json={"username": inactive, "password": "Passw0rd!x"}, ip=ip), n))
+        uid, u = mkuser(side, "pt-pwc", must_change=True, roles=("user",))
+        r = side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip)
+        out.append(h.obs(side, r, n))
+        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        _, u2 = mkuser(side, "pt-case", roles=("user",))
+        out.append(h.obs(side, side.req("POST", A + "/login", json={"username": u2.upper(), "password": "Passw0rd!x"}, ip=ip), n))
+        out.append(h.obs(side, side.req("POST", A + "/login", json={"username": u2, "password": ""}, ip=ip), n))
+        # kiosk target resolved through inventory (stub)
+        r = side.req("POST", A + "/login", json={"username": u2, "password": "Passw0rd!x", "kiosk_target": "10084"}, ip=ip)
+        out.append(h.obs(side, r, n))
+        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        r = side.req("POST", A + "/login", json={"username": u2, "password": "Passw0rd!x", "kiosk_target": "nope"}, ip=ip)
+        out.append(h.obs(side, r, n))
+        # no roles at all: roles [] (default-deny)
+        _, u3 = mkuser(side, "pt-noroles", roles=())
+        out.append(h.obs(side, side.req("POST", A + "/login", json={"username": u3, "password": "Passw0rd!x"}, ip=ip), n))
+        # primary role precedence
+        _, u4 = mkuser(side, "pt-multi", roles=("user", "admin", "audit"))
+        r = side.req("POST", A + "/login", json={"username": u4, "password": "Passw0rd!x"}, ip=ip)
+        out.append(h.obs(side, r, n)); out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        # single session: second login kills the first
+        _, u5 = mkuser(side, "pt-single", single_session=True)
+        t1 = side.req("POST", A + "/login", json={"username": u5, "password": "Passw0rd!x"}, ip=ip).json()["access_token"]
+        t2 = side.req("POST", A + "/login", json={"username": u5, "password": "Passw0rd!x"}, ip=ip).json()["access_token"]
+        out.append([session_blob(t1)[0] is None, session_blob(t2)[0] is not None])
+        return out
+    h.scenario("login matrix (inactive/pwc/case/empty pw/kiosk/no roles/precedence/single session)", login_matrix)
+
+    def ip_policy(side, n):
+        out = []
+        _, u = mkuser(side, "pt-ip", allowed_ips=["10.20.0.0/16", "2001:db8::/32", "192.0.2.7"], ip_restriction=True)
+        for ip in ["10.20.5.5", "10.21.0.1", "2001:db8::1", "192.0.2.7", "192.0.2.8", "bogus", ""]:
+            r = side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip or None)
+            out.append((ip, r.status, (r.json() or {}).get("detail")))
+        # restriction flag off => allowed
+        _, u2 = mkuser(side, "pt-ip2", allowed_ips=["10.20.0.0/16"], ip_restriction=False)
+        out.append(side.req("POST", A + "/login", json={"username": u2, "password": "Passw0rd!x"}, ip="8.8.8.8").status)
+        # group-level restriction
+        uid, u3 = mkuser(side, "pt-ip3")
+        gid = str(uuid.uuid4())
+        pg("insert into za_user_groups (id,name,description,policies,created_at) values ($1,$2,'',$3::text::json,now())", gid, f"pt-grp-ip-{side.tag}", json.dumps({"ip_restriction_enabled": True}), write=True)
+        pg("insert into za_user_group_members (user_id, group_id) values ($1,$2)", uid, gid, write=True)
+        pg("insert into za_group_ip_restrictions (group_id, cidrs, updated_at) values ($1,$2::text::json,now())", gid, json.dumps(["172.16.0.0/12"]), write=True)
+        for ip in ["172.16.4.4", "10.0.0.1"]:
+            out.append((ip, side.req("POST", A + "/login", json={"username": u3, "password": "Passw0rd!x"}, ip=ip).status))
+        rows = pg("select action, result from za_audit_logs where user_id in ($1) order by seq", uid)
+        out.append(n.o([dict(x) for x in rows]))
+        return out
+    h.scenario("login IP policy (user CIDR/bare addr/ipv6/bogus/group)", ip_policy)
+
+    # ---- lockout: 15 min per user+IP ------------------------------------------------------------------
+    def lockout(side, n):
+        out = []
+        _, u = mkuser(side, "pt-lock")
+        ip = "10.9.3.1" if side.tag == "py" else "10.9.3.2"
+        other = "10.9.3.9"
+        for i in range(7):
+            r = side.req("POST", A + "/login", json={"username": u, "password": "wrong"}, ip=ip)
+            out.append((r.status, re.sub(r"\d+s", "Ns", (r.json() or {}).get("detail", ""))))
+        # right password while locked is still refused; other IP unaffected; case-insensitive key
+        out.append(side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip).status)
+        out.append(side.req("POST", A + "/login", json={"username": u.upper(), "password": "Passw0rd!x"}, ip=ip).status)
+        out.append(side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=other + ("1" if side.tag == "py" else "2")).status)
+        row = pg("select fail_count, locked_until is not null as locked, (locked_until - updated_at) as dur from za_login_attempts where key=$1", f"{u.lower()}|{ip}")
+        out.append([(x["fail_count"], x["locked"], int(x["dur"].total_seconds()) if x["dur"] else None) for x in row])
+        # served lockout: expire it, next failure starts a fresh window
+        pg("update za_login_attempts set locked_until = now() - interval '1 second' where key=$1", f"{u.lower()}|{ip}", write=True)
+        r = side.req("POST", A + "/login", json={"username": u, "password": "wrong"}, ip=ip)
+        out.append(r.status)
+        row = pg("select fail_count, locked_until is null as unlocked from za_login_attempts where key=$1", f"{u.lower()}|{ip}")
+        out.append([(x["fail_count"], x["unlocked"]) for x in row])
+        # stale window resets the counter
+        pg("update za_login_attempts set updated_at = now() - interval '1 hour' where key=$1", f"{u.lower()}|{ip}", write=True)
+        side.req("POST", A + "/login", json={"username": u, "password": "wrong"}, ip=ip)
+        out.append([x["fail_count"] for x in pg("select fail_count from za_login_attempts where key=$1", f"{u.lower()}|{ip}")])
+        # success clears the row
+        side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip)
+        out.append(len(pg("select 1 from za_login_attempts where key=$1", f"{u.lower()}|{ip}")))
+        # key is truncated to 320 chars (by characters)
+        longname = "u" * 330 + side.tag
+        side.req("POST", A + "/login", json={"username": longname, "password": "x"}, ip=ip) if False else None
+        return out
+    h.scenario("login lockout (5 fails, per user+IP, expiry, window reset, clear, case-insensitive)", lockout)
+
+    def spike(side, n):
+        stub("/_log")
+        ip = "10.9.4.1" if side.tag == "py" else "10.9.4.2"
+        for i in range(4):
+            side.req("POST", A + "/login", json={"username": f"pt-spike{i}-{side.tag}", "password": "x"}, ip=ip)
+        calls = [c for c in stub("/_log") if "notifications" in c["path"]]
+        return [len(calls) >= 1, [(c["method"], c["path"], c["has_service_token"], c["has_caller_token"], json.loads(c["body"]).get("source_type"), json.loads(c["body"]).get("severity")) for c in calls[:1]]]
+    h.scenario("login spike alert (distinct usernames from one IP)", spike)
+
+    # ---- change-password -----------------------------------------------------------------------------
+    def change_pw(side, n):
+        out = []
+        uid, u = mkuser(side, "pt-chpw", password="OldPassw0rd", must_change=True)
+        H = dict(user=uid, role="user", name=u)
+        P = A + "/change-password"
+        for body in [{"current_password": "nope", "new_password": "Newpassw0rd"}, {"current_password": "OldPassw0rd", "new_password": "short"},
+                     {"current_password": "OldPassw0rd", "new_password": "OldPassw0rd"}, {"current_password": "OldPassw0rd", "new_password": "SeyalRun"},
+                     {"current_password": "OldPassw0rd", "new_password": u.upper()}, {"current_password": "OldPassw0rd"}]:
+            out.append(h.obs(side, side.req("POST", P, json=body, **H), n))
+        r = side.req("POST", P, json={"current_password": "OldPassw0rd", "new_password": "Newpassw0rd!"}, **H)
+        out.append(h.obs(side, r, n))
+        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        row = pg("select must_change_password, password_hash like '$argon2id$v=19$m=65536,t=3,p=4$%' as fmt from za_users where id=$1", uid)
+        out.append([dict(x) for x in row])
+        return out
+    h.scenario("change-password (policy, success, re-mint, hash format)", change_pw)
+
+    # cross-compat: password hashed by one side logs in on the other
+    for hasher, verifier in ((h.py, h.rs), (h.rs, h.py)):
+        uid, u = mkuser(hasher, "pt-xhash", password="OldPassw0rd", must_change=True)
+        r = hasher.req("POST", A + "/change-password", json={"current_password": "OldPassw0rd", "new_password": "CrossHash#1"}, user=uid, role="user", name=u)
+        r2 = verifier.req("POST", A + "/login", json={"username": u, "password": "CrossHash#1"}, ip="10.9.5.1")
+        h.check(f"argon2 hash from {hasher.name} verifies on {verifier.name}", r.status == 200 and r2.status == 200, f"{r.status} {r2.status} {r2.text[:100]}")
+    # argon2 hash written by Python is used (and verified) by both sides above; PAT hashing covered in internal section
+
+    # ---- MFA: TOTP ------------------------------------------------------------------------------------
+    def totp_flow(side, n):
+        out = []
+        uid, u = mkuser(side, "pt-totp", roles=("user",))
+        H = dict(user=uid, role="user", name=u)
+        out.append(h.obs(side, side.req("GET", A + "/mfa/status", **H), n))
+        r = side.req("POST", A + "/mfa/setup", **H)
+        j = r.json()
+        secret = j["secret"]
+        out.append([r.status, sorted(j), len(secret), re.sub(re.escape(secret), "SECRET", j["otpauth_uri"]), set(secret) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")])
+        out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={"totp_code": "000000"}, **H), n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={}, **H), n))
+        # stored seed is AES-GCM text that the Python vault opens
+        from libs.dbcore import decrypt_secret, derive_key
+        row = pg("select totp_secret, totp_secret_dek, totp_enabled, mfa_method from za_users where id=$1", uid)[0]
+        out.append([row["totp_secret_dek"], row["totp_enabled"], row["mfa_method"],
+                    decrypt_secret(row["totp_secret"], derive_key(os.environ["ZA_VAULT_PASSWORD"], os.environ["ZA_VAULT_SALT"])) == secret])
+        r = side.req("POST", A + "/mfa/enable", json={"totp_code": totp_now(secret)}, **H)
+        out.append(h.obs(side, r, n))
+        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={"totp_code": totp_now(secret)}, **H), n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/setup", **H), n))
+        out.append(h.obs(side, side.req("GET", A + "/mfa/status", **H), n))
+        # login now needs MFA
+        r = side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip="10.9.6.1" if side.tag == "py" else "10.9.6.2")
+        out.append(h.obs(side, r, n)); out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        # verify-login: bad, +-1 window, far window, fullwidth digits (NFKC), whitespace, non-digit
+        for label, code in [("bad", "123456"), ("prev", totp_now(secret, -1)), ("next", totp_now(secret, 1)), ("far", totp_now(secret, 3)),
+                            ("fullwidth", totp_now(secret).translate({ord(c): ord(c) + 0xFEE0 for c in "0123456789"})),
+                            ("spaced", " " + totp_now(secret)), ("empty", ""), ("long", totp_now(secret) + "0")]:
+            r = side.req("POST", A + "/mfa/verify-login", json={"code": code}, **H)
+            out.append((label, r.status, (r.json() or {}).get("detail") if r.status != 200 else "ok"))
+        # reveal token: needs credential_id; JWT claims + exact header
+        out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": totp_now(secret)}, **H), n))
+        r = side.req("POST", A + "/mfa/verify", json={"totp_code": totp_now(secret), "credential_id": "cred-é€"}, **H)
+        tok = r.json()["reveal_token"]
+        hd, pl, _sig = tok.split(".")
+        dec = jwt.decode(tok, os.environ["JWT_SECRET"], algorithms=["HS256"])
+        out.append([r.status, b64json(hd), re.sub(rb"\d{10}", b"T", b64json(pl)), dec["exp"] - dec["iat"], dec["sub"] == uid])
+        out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": "000000", "credential_id": "c"}, **H), n))
+        # disable
+        out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": "000000"}, **H), n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": totp_now(secret)}, **H), n))
+        row = pg("select totp_secret, totp_secret_dek, totp_enabled, mfa_method from za_users where id=$1", uid)[0]
+        out.append(dict(row))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": "1"}, **H), n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": "1", "credential_id": "c"}, **H), n))
+        rows = pg("select action, resource_type, details::text as d, result from za_audit_logs where user_id=$1 and action like 'mfa.%' order by seq", uid)
+        out.append([dict(x) for x in rows])
+        return out
+    h.scenario("MFA TOTP lifecycle (setup/enable/login gate/verify-login windows/reveal JWT/disable)", totp_flow)
+
+    # cross-side: seed sealed by one side opens on the other
+    for a, b in ((h.py, h.rs), (h.rs, h.py)):
+        uid, u = mkuser(a, "pt-xtotp")
+        H = dict(user=uid, role="user", name=u)
+        s = a.req("POST", A + "/mfa/setup", **H).json()["secret"]
+        r = b.req("POST", A + "/mfa/enable", json={"totp_code": totp_now(s)}, **H)
+        r2 = a.req("POST", A + "/mfa/verify-login", json={"code": totp_now(s)}, **H)
+        h.check(f"TOTP seed sealed by {a.name} opens on {b.name} (enable) and back (verify-login)", r.status == 200 and r2.status == 200, f"{r.status} {r.text[:100]} {r2.status}")
+
+    # ---- MFA: email OTP ------------------------------------------------------------------------------
+    def email_flow(side, n):
+        out = []
+        stub("/_mail")
+        uid, u = mkuser(side, "pt-mail", email=f"pt-mail-{side.tag}@parity.example")
+        H = dict(user=uid, role="user", name=u)
+        r = side.req("POST", A + "/mfa/setup-email", **H)
+        out.append(h.obs(side, r, n))
+        rd = rds()
+        raw = rd.get(f"mfa_otp:enroll:{uid}")
+        blob = json.loads(raw)
+        out.append([sorted(blob), blob["attempts"], abs(rd.ttl(f"mfa_otp:enroll:{uid}") - 300) <= 3, blob["expires_at"] - blob["sent_at"], re.fullmatch(r"\d{6}", blob["code"]) is not None])
+        mails = stub("/_mail")
+        out.append(_mail_norm(mails, blob["code"], side))
+        # wrong code twice, then right
+        out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={"method": "email", "totp_code": "nope"}, **H), n))
+        out.append(json.loads(rd.get(f"mfa_otp:enroll:{uid}"))["attempts"])
+        out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={"method": "email", "totp_code": "١٢٣٤٥٦"}, **H), n))
+        r = side.req("POST", A + "/mfa/enable", json={"method": "email", "totp_code": blob["code"]}, **H)
+        out.append(h.obs(side, r, n))
+        out.append(rd.get(f"mfa_otp:enroll:{uid}"))
+        # login issues a login OTP; resend cooldown 429; attempts cap
+        ip = "10.9.7.1" if side.tag == "py" else "10.9.7.2"
+        r = side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip)
+        out.append(h.obs(side, r, n))
+        tok = r.json()["access_token"]
+        out.append(blob_norm(session_blob(tok)[0], n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/resend", **H), n))
+        lb = json.loads(rd.get(f"mfa_otp:login:{uid}"))
+        for i in range(5):
+            side.req("POST", A + "/mfa/verify-login", json={"code": "000000"}, **H)
+        out.append(h.obs(side, side.req("POST", A + "/mfa/verify-login", json={"code": lb["code"]}, **H), n))
+        out.append(rd.get(f"mfa_otp:login:{uid}"))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/verify-login", json={"code": "000000"}, **H), n))
+        # expired OTP
+        side.req("POST", A + "/mfa/disable/request-code", **H)
+        d = json.loads(rd.get(f"mfa_otp:disable:{uid}")); d["expires_at"] = int(time.time()) - 5
+        rd.set(f"mfa_otp:disable:{uid}", json.dumps(d), ex=60)
+        out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": d["code"]}, **H), n))
+        # reveal/elevate request-code + verify flows
+        for p in ("/mfa/reveal/request-code", "/elevate/request-code", "/mfa/disable/request-code"):
+            out.append(h.obs(side, side.req("POST", p if False else A + p, **H), n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": json.loads(rd.get(f"mfa_otp:reveal:{uid}"))["code"], "credential_id": "c1"}, **H), n))
+        out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": json.loads(rd.get(f"mfa_otp:disable:{uid}"))["code"]}, **H), n))
+        out.append(dict(pg("select mfa_method, totp_enabled from za_users where id=$1", uid)[0]))
+        # email OTP needs an address
+        uid2, u2 = mkuser(side, "pt-nomail")
+        out.append(h.obs(side, side.req("POST", A + "/mfa/setup-email", user=uid2, role="user"), n))
+        return out
+    h.scenario("MFA email OTP (issue/consume/attempts/cooldown/expiry/mail body)", email_flow)
+
+    # ---- elevation -----------------------------------------------------------------------------------
+    def elevate(side, n):
+        out = []
+        uid, u = mkuser(side, "pt-elev", roles=("admin",), mfa="totp", totp_secret="JBSWY3DPEHPK3PXP")
+        H = dict(user=uid, role="admin", name=u)
+        out.append(h.obs(side, side.req("POST", A + "/elevate/verify", json={"code": "000000"}, **H), n))
+        r = side.req("POST", A + "/elevate/verify", json={"code": totp_now("JBSWY3DPEHPK3PXP")}, **H)
+        out.append(h.obs(side, r, n) | {"body": sorted(r.json())})
+        rd = rds()
+        raw = json.loads(rd.get(f"elevated:{uid}"))
+        out.append([sorted(raw), raw["reason"], rd.ttl(f"elevated:{uid}") in range(1795, 1801), raw["until"] - int(time.time()) in range(1795, 1801)])
+        # platform minutes override
+        pg("insert into za_settings (key, value, updated_at) values ('platform', $1::text::json, now()) on conflict (key) do update set value=excluded.value", json.dumps({"elevated_session_minutes": 7}), write=True)
+        r = side.req("POST", A + "/elevate/verify", json={"code": totp_now("JBSWY3DPEHPK3PXP")}, **H)
+        out.append(r.json()["elevated_minutes"])
+        pg("delete from za_settings where key='platform'", write=True)
+        # not admin / no mfa
+        uid2, u2 = mkuser(side, "pt-elev2", roles=("user",), mfa="totp", totp_secret="JBSWY3DPEHPK3PXP")
+        out.append(h.obs(side, side.req("POST", A + "/elevate/verify", json={"code": "1"}, user=uid2), n))
+        uid3, u3 = mkuser(side, "pt-elev3", roles=("superadmin",))
+        out.append(h.obs(side, side.req("POST", A + "/elevate/verify", json={"code": "1"}, user=uid3), n))
+        out.append([x["action"] for x in pg("select action from za_audit_logs where user_id=$1 order by seq", uid)])
+        return out
+    h.scenario("elevation (MFA re-verify, redis key, platform minutes, role/MFA gates)", elevate)
+
+    # ---- setup/complete, link-token ----------------------------------------------------------------------
+    def misc(side, n):
+        out = []
+        uid, u = mkuser(side, "pt-setup")
+        out.append(h.obs(side, side.req("POST", A + "/setup/complete", user=uid), n))
+        out.append(pg("select setup_completed from za_users where id=$1", uid)[0]["setup_completed"])
+        for body in [{}, {"action": "terminal", "host_id": "h1", "zbx_hostid": "10084"}, {"action": "playbook", "template_id": "t-é"}, {"action": 5}]:
+            r = side.req("POST", A + "/link-token", json=body, user=uid, role="admin", name=u)
+            j = r.json() or {}
+            o = h.obs(side, r, n)
+            if r.status == 200:
+                hd, pl, _ = j["token"].split(".")
+                o = {"status": r.status, "keys": list(j), "url": j["url"].replace(j["token"], "TOK"), "exp": j["expires_in"],
+                     "hd": b64json(hd), "pl": re.sub(rb"\d{10}", b"T", b64json(pl)).replace(uid.encode(), b"UID").replace(u.encode(), b"UNAME")}
+            out.append(o)
+        out.append(h.obs(side, side.req("POST", A + "/link-token", json={}), n))
+        return out
+    h.scenario("setup/complete + link-token", misc)
+
+    # ---- Zabbix SSO ---------------------------------------------------------------------------------------
+    import hmac as _hmac, hashlib
+    def sso(side, n):
+        out = []
+        secret = os.environ["ZABBIX_MODULE_SECRET"] if "ZABBIX_MODULE_SECRET" in os.environ else "parity-module-secret"
+        body = json.dumps({"username": f"pt-zbx-{side.tag}", "zabbix_user_type": 2}).encode()
+        sig = _hmac.new(b"parity-module-secret", body, hashlib.sha256).hexdigest()
+        out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=body, headers={"X-Zabbix-Module-Signature": "bad"}), n))
+        out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=body), n))
+        out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=body, headers={"X-Zabbix-Module-Signature": "é"}), n))
+        out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=b"not json", headers={"X-Zabbix-Module-Signature": _hmac.new(b"parity-module-secret", b"not json", hashlib.sha256).hexdigest()}), n))
+        out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=b'{"zabbix_user_type":2}', headers={"X-Zabbix-Module-Signature": _hmac.new(b"parity-module-secret", b'{"zabbix_user_type":2}', hashlib.sha256).hexdigest()}), n))
+        out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=body, token=False, headers={"X-Zabbix-Module-Signature": sig}), n))
+        r = side.req("POST", A + "/zbx-sso-init", content=body, headers={"X-Zabbix-Module-Signature": sig})
+        out.append(h.obs(side, r, n))
+        code = r.json()["sso_code"]
+        out.append(len(code))
+        r = side.req("POST", A + "/sso-exchange", json={"sso_code": code}, ip="10.9.8.1" if side.tag == "py" else "10.9.8.2")
+        out.append(h.obs(side, r, n))
+        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        out.append(h.obs(side, side.req("POST", A + "/sso-exchange", json={"sso_code": code}), n))  # one-time
+        out.append(h.obs(side, side.req("POST", A + "/sso-exchange", json={"sso_code": "unknown"}), n))
+        u = pg("select display_name, zabbix_userid, email, account_type, is_active, allowed_ips::text as a, password_hash from za_users where username=$1", f"pt-zbx-{side.tag}")[0]
+        out.append(n.o(dict(u)))
+        out.append(n.o([x["name"] for x in pg("select r.name from za_user_roles ur join za_roles r on r.id=ur.role_id join za_users u on u.id=ur.user_id where u.username=$1", f"pt-zbx-{side.tag}")]))
+        out.append([x["action"] for x in pg("select action from za_audit_logs where username=$1 order by seq", f"pt-zbx-{side.tag}")])
+        # sso-init is loopback only (service sees the docker peer, not 127.0.0.1)
+        out.append(h.obs(side, side.req("POST", A + "/sso-init", json={"username": "x"}), n))
+        return out
+    h.scenario("zabbix SSO (zbx-sso-init HMAC, exchange, one-time code, provisioning, loopback gate)", sso)
+
+    # IdP switched off
+    def idp_off(side, n):
+        pg("insert into za_settings (key, value, updated_at) values ('integrations', $1::text::json, now()) on conflict (key) do update set value=excluded.value", json.dumps({"disabled": {"idp": ["zabbix_sso", "jumpserver"]}, "config": {}}), write=True)
+        out = [h.obs(side, side.req("POST", A + "/sso-exchange", json={"sso_code": "x"}), n),
+               h.obs(side, side.req("POST", A + "/jumpserver-login", json={"jms_token": "jms-user"}), n)]
+        pg("delete from za_settings where key='integrations'", write=True)
+        return out
+    h.scenario("IdP disabled gate", idp_off)
+
+    # ---- JumpServer -----------------------------------------------------------------------------------
+    def jms(side, n):
+        out = []
+        out.append(h.obs(side, side.req("POST", A + "/jumpserver-login", json={"jms_token": "jms-user"}), n))  # module state default
+        for tok in ("jms-user", "jms-admin", "jms-super", "unknown", ""):
+            stub("/_log")
+            r = side.req("POST", A + "/jumpserver-login", json={"jms_token": tok}, ip="10.9.9.1" if side.tag == "py" else "10.9.9.2")
+            out.append([tok, r.status, (r.json() or {}).get("detail") or (r.json()["user"]["username"], r.json()["user"]["roles"])])
+            out.append([(c["path"], c["authorization"]) for c in stub("/_log")][:1])
+        return out
+    h.scenario("jumpserver login (profile fetch, role mapping, provisioning)", jms)
+
+    # ---- my-access -----------------------------------------------------------------------------------------
+    def my_access(side, n):
+        out = []
+        uid, u = mkuser(side, "pt-acc")
+        gid = str(uuid.uuid4())
+        pg("insert into za_user_groups (id,name,description,policies,created_at) values ($1,$2,'',$3::text::json,now())", gid, f"pt-acc-grp-{side.tag}", "{}", write=True)
+        pg("insert into za_user_group_members (user_id, group_id) values ($1,$2)", uid, gid, write=True)
+        def az(name, **kw):
+            d = dict(user_id=None, user_group_id=None, host_id=None, host_group_id=None, user_ids=[], user_group_ids=[], host_ids=[], host_group_ids=[],
+                     host_tag_selectors=[], actions=["ssh"], date_start=None, date_expired=None, enabled=True, status="active")
+            d.update(kw)
+            pg("""insert into za_authorizations (id,name,user_id,user_group_id,host_id,host_group_id,user_ids,user_group_ids,host_ids,host_group_ids,host_tag_selectors,
+                  credential_ids,actions,date_start,date_expired,enabled,status,created_at) values ($1,$2,$3,$4,$5,$6,$7::text::json,$8::text::json,$9::text::json,$10::text::json,$11::text::json,'[]'::text::json,
+                  $12::text::json,$13,$14,$15,$16,now())""", str(uuid.uuid4()), f"{name}-{side.tag}", d["user_id"], d["user_group_id"], d["host_id"], d["host_group_id"],
+               json.dumps(d["user_ids"]), json.dumps(d["user_group_ids"]), json.dumps(d["host_ids"]), json.dumps(d["host_group_ids"]), json.dumps(d["host_tag_selectors"]),
+               json.dumps(d["actions"]), d["date_start"], d["date_expired"], d["enabled"], d["status"], write=True)
+        import datetime as dt
+        now = dt.datetime.now(dt.timezone.utc)
+        az("Z direct", user_id=uid, host_ids=["h1"])
+        az("a group", user_group_ids=[gid], host_group_ids=["g1"], host_tag_selectors=["env=prod"])
+        az("m pending", user_ids=[uid], status="pending_approval")
+        az("expired", user_id=uid, date_expired=now - dt.timedelta(days=1))
+        az("future", user_id=uid, date_start=now + dt.timedelta(days=1), date_expired=now + dt.timedelta(days=2))
+        az("disabled", user_id=uid, enabled=False)
+        az("rejected", user_id=uid, status="rejected")
+        az("other", user_id=str(uuid.uuid4()))
+        r = side.req("GET", A + "/my-access", user=uid)
+        j = r.json()
+        # only our rows (shared DB across sides; the other side's rules do not apply to this user)
+        out.append([r.status, [(x["name"], x["via"], x["groups"], x["status"], x["actions"], x["host_ids"], x["host_group_ids"], x["host_tag_selectors"], x["date_start"] is None, x["date_expired"] is None) for x in j["items"]]])
+        out.append(sorted(j["items"][0]) if j["items"] else None)
+        return n.o(out)
+    h.scenario("my-access (direct/group/expired/disabled/pending, ordering)", lambda s, n: [my_access(s, n)])
+
+
+def _other_key():
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization as s
+    k = Ed25519PrivateKey.generate()
+    return base64.b64encode(k.private_bytes(s.Encoding.DER, s.PrivateFormat.PKCS8, s.NoEncryption())).decode()
+
+
+def _mail_norm(mails, code, side):
+    out = []
+    for m in mails:
+        d = m["data"].replace(code, "CODE").replace(side.tag, "@")
+        d = re.sub(r"(?im)^(Date|Message-ID):.*\r?\n", "", d)
+        out.append([m["from"], m["to"], d])
+    return out

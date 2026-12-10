@@ -1,0 +1,41 @@
+[package]
+name = "automation-service"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/automation-service (job templates, runs, schedules, approvals, executors, notifications, housekeeping)"
+
+[dependencies]
+sr-servicetoken = { path = "../sr-servicetoken" }
+sr-pyjson = { path = "../sr-pyjson" }
+sr-secrets = { path = "../sr-secrets" }
+sr-adminapproval = { path = "../sr-adminapproval" }
+axum = { version = "0.7", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "process", "fs", "io-util", "net"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager", "aio"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+async-trait = "0.1"
+futures-util = "0.3"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+subtle = "2"
+chrono = "0.4"
+chrono-tz = "0.10"
+uuid = { version = "1", features = ["v4"] }
+percent-encoding = "2"
+form_urlencoded = "1"
+regex = "1"
+fancy-regex = "0.14"
+rand = "0.8"
+libc = "0.2"
+tempfile = "3"
+serde_yaml = "0.9"
+russh = "0.54"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

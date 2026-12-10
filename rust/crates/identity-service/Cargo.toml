@@ -1,0 +1,47 @@
+[package]
+name = "identity-service"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/identity-service: users, auth/MFA/sessions, PATs, groups, roles, RBAC settings, approvals, audit"
+
+[dependencies]
+sr-servicetoken = { path = "../sr-servicetoken" }
+sr-pyjson = { path = "../sr-pyjson" }
+sr-audithash = { path = "../sr-audithash" }
+sr-secrets = { path = "../sr-secrets" }
+sr-rbaccore = { path = "../sr-rbaccore" }
+sr-apiscopes = { path = "../sr-apiscopes" }
+sr-hosttags = { path = "../sr-hosttags" }
+sr-modules = { path = "../sr-modules" }
+sr-mcpsettings = { path = "../sr-mcpsettings" }
+sr-adminapproval = { path = "../sr-adminapproval" }
+sr-elevation = { path = "../sr-elevation" }
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net", "sync", "process"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+argon2 = "0.5"
+base32 = "0.5"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+unicode-normalization = "0.1"
+subtle = "2"
+rand = "0.8"
+base64 = "0.22"
+ipnet = "2"
+percent-encoding = "2"
+bytes = "1"
+http = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

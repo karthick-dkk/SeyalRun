@@ -1,0 +1,34 @@
+[package]
+name = "terminal-service"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/terminal-service (SSH/WebSocket terminal sessions, SFTP, supervision)"
+
+[dependencies]
+sr-servicetoken = { path = "../sr-servicetoken" }
+sr-elevation = { path = "../sr-elevation" }
+axum = { version = "0.7", features = ["ws", "multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net", "io-util", "fs"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order", "unbounded_depth"] }
+russh = "0.66"
+russh-sftp = "4"
+fancy-regex = "0.21"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+percent-encoding = "2"
+form_urlencoded = "1"
+unicode-general-category = "1"
+regex = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
