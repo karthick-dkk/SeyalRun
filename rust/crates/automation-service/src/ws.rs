@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn frames_are_python_json_dumps() {
         assert_eq!(ping_text(), r#"{"type": "ping"}"#);
-        assert_eq!(line_frame(&json!("\u{e9}")), r#"{"type": "line", "line": "é"}"#);
+        assert_eq!(line_frame(&json!("\u{e9}")), r#"{"type": "line", "line": "\u00e9"}"#);
         assert_eq!(
             done_frame("error", None),
             r#"{"type": "done", "status": "error", "exit_code": null}"#

@@ -375,7 +375,7 @@ pub async fn reveal_template(c: &Ctx, id: &str) -> Res<Response> {
     }
     let role = hdr(c, "x-user-role").unwrap_or_else(|| "user".into());
     let until = hdr(c, "x-elevated-until").unwrap_or_default();
-    if !((role == "admin" || role == "superadmin") && sr_elevation::elevation_active(&until)) {
+    if !((role == "admin" || role == "superadmin") && sr_elevation::elevation_active(&until).map_err(|_| Fail::Unhandled)?) {
         let _ = audit::log_action(
             &c.s,
             audit::Entry {
@@ -691,7 +691,7 @@ pub async fn reveal_credential(c: &Ctx, id: &str) -> Res<Response> {
     let until = hdr(c, "x-elevated-until").unwrap_or_default();
     let mut elevation_used = false;
     if !authorized_for_reveal(c, id, &actor).await? {
-        if (role == "admin" || role == "superadmin") && sr_elevation::elevation_active(&until) {
+        if (role == "admin" || role == "superadmin") && sr_elevation::elevation_active(&until).map_err(|_| Fail::Unhandled)? {
             elevation_used = true;
         } else {
             return http(403, "not authorized to reveal this credential — request access in Admin → Authorizations");

@@ -307,6 +307,5 @@ pub async fn test_gateway(c: &Ctx, zone_id: &str, id: &str) -> Res<Response> {
         Ok(Err(e)) => (false, e),
     };
     let latency = (start.elapsed().as_secs_f64() * 1000.0) as i64;
-    let _ = Row::columns;
     Ok(json_response(200, &json!({"gateway_id": id, "reachable": reachable, "latency_ms": latency, "error": error})))
 }

@@ -298,13 +298,10 @@ async fn session(
         }
     };
     // From here Python's code raises KeyError/AttributeError/ValueError on malformed upstream data,
-    // outside any handler: the socket just dies.
-    let host_ip = pget(&host, "ip").map_err(|_| Abrupt)?.cloned().ok_or(Abrupt)?;
-    let host_ip = match &host_ip {
-        Value::String(x) => x.clone(),
-        _ => return Err(Abrupt),
-    };
-    let host_port = port_of(pget(&host, "port").map_err(|_| Abrupt)?).map_err(|_| Abrupt)?;
+    // outside any handler: the socket just dies. WHERE it dies is kept (a host without an address is
+    // only noticed when the connection is set up, after the policy and access lookups).
+    let host_ip_raw: Option<Value> = pget(&host, "ip").map_err(|_| Abrupt)?.cloned();
+    let host_port_raw = port_of(pget(&host, "port").map_err(|_| Abrupt)?);
 
     // ProxyJump chain: each ancestor zone contributes at most one hop, root first.
     let mut hops: Vec<russh::client::Handle<ssh::Client>> = vec![];
@@ -320,7 +317,13 @@ async fn session(
             out.close(4500).await;
             return Ok(());
         };
-        let target = (host_ip.trim().to_lowercase(), host_port);
+        // `(host.get("ip") or "").strip().lower(), int(host.get("port") or 22)`
+        let target_ip = match &host_ip_raw {
+            Some(Value::String(x)) => x.clone(),
+            Some(v) if truthy(v) => return Err(Abrupt),
+            _ => String::new(),
+        };
+        let target = (target_ip.trim().to_lowercase(), host_port_raw.map_err(|_| Abrupt)?);
         let chain = match pget(&chain_data, "chain").map_err(|_| Abrupt)? {
             Some(Value::Array(a)) => a.clone(),
             None => vec![],
@@ -421,6 +424,11 @@ async fn session(
     load_deadline!();
 
     // connect to the target
+    let host_ip = match host_ip_raw {
+        Some(Value::String(x)) => x,
+        _ => return Err(Abrupt),
+    };
+    let host_port = host_port_raw.map_err(|_| Abrupt)?;
     let auth = {
         let secret_type = cred_secret.get("secret_type").map(py_str).unwrap_or("password".into());
         let secret_data = cred_secret.get("secret").cloned().unwrap_or(json!({}));
@@ -739,7 +747,10 @@ async fn session(
                                         let fname = f.get("name").map(py_str).unwrap_or_default();
                                         let fid = f.get("id").cloned().unwrap_or(json!(""));
                                         let fid_opt = if truthy(&fid) { Some(py_str(&fid)) } else { None };
-                                        spawn_audit_command(s, sid, &command, fid_opt.as_deref(), &py_str(&action));
+                                        // a filter id that is not text fails the insert in Python (the
+                                        // row is lost, the command log line is still written)
+                                        let storable = !truthy(&fid) || fid.is_string();
+                                        spawn_audit_command(s, sid, &command, fid_opt.as_deref(), &py_str(&action), storable);
                                         let action_s = action.as_str().map(str::to_string);
                                         if action_s.as_deref() == Some("deny") {
                                             clear_line(&wr).await;
@@ -765,13 +776,13 @@ async fn session(
                                     } else if !command.is_empty() {
                                         if default_deny {
                                             clear_line(&wr).await;
-                                            spawn_audit_command(s, sid, &command, None, "denied_by_default");
+                                            spawn_audit_command(s, sid, &command, None, "denied_by_default", true);
                                             if !out.out("\r\n[blocked by default policy]\r\n").await {
                                                 return Err(Boom);
                                             }
                                             continue;
                                         }
-                                        spawn_audit_command(s, sid, &command, None, "logged");
+                                        spawn_audit_command(s, sid, &command, None, "logged", true);
                                     }
                                 }
                                 if wr.data_bytes(data.into_bytes()).await.is_err() {
@@ -925,7 +936,26 @@ async fn connect_hop(
         .get("host")
         .map(py_str)
         .ok_or_else(|| "'host'".to_string())?;
-    let port = port_of(hop.get("port")).map_err(|_| "invalid port".to_string())?;
+    // `int(hop.get("port", 22))`: only an ABSENT port defaults; null is a TypeError
+    let port = match hop.get("port") {
+        None => 22,
+        Some(Value::Null) => {
+            return Err("int() argument must be a string, a bytes-like object or a real number, not 'NoneType'".into())
+        }
+        Some(v @ (Value::Array(_) | Value::Object(_))) => {
+            return Err(format!(
+                "int() argument must be a string, a bytes-like object or a real number, not '{}'",
+                if v.is_array() { "list" } else { "dict" }
+            ))
+        }
+        Some(v) => match pyval::py_int(v).ok().and_then(|n| u16::try_from(n).ok()) {
+            Some(p) => p,
+            None => match v {
+                Value::String(_) => return Err(format!("invalid literal for int() with base 10: {}", pyval::py_repr(v))),
+                _ => return Err("invalid port".into()),
+            },
+        },
+    };
     ssh::connect(
         s.cfg.ssh_known_hosts_path.trim(),
         via,
@@ -970,7 +1000,7 @@ async fn clear_line(wr: &ChannelWriteHalf<Msg>) {
     let _ = wr.data_bytes(vec![0x15u8]).await;
 }
 
-fn spawn_audit_command(s: &S, sid: &str, command: &str, filter_id: Option<&str>, action: &str) {
+fn spawn_audit_command(s: &S, sid: &str, command: &str, filter_id: Option<&str>, action: &str, store: bool) {
     let (s, sid, command, filter_id, action) = (
         s.clone(),
         sid.to_string(),
@@ -979,7 +1009,9 @@ fn spawn_audit_command(s: &S, sid: &str, command: &str, filter_id: Option<&str>,
         action.to_string(),
     );
     tokio::spawn(async move {
-        let _ = db::add_command(&s.db, &sid, &command, filter_id.as_deref(), &action).await;
+        if store {
+            let _ = db::add_command(&s.db, &sid, &command, filter_id.as_deref(), &action).await;
+        }
         // the categorized line a log shipper routes on (logger name = routing category)
         tracing::info!(target: "seyalrun.command", category = "command", session_id = sid.as_str(),
             command = command.as_str(), action = action.as_str(),

@@ -124,7 +124,7 @@ salt("s05_sudo_state_failed", "salt_ssh_state",
 salt("s06_empty_command", "salt_ssh_command", {"target_host_ids": ["h1"], "params": {"command": "   "}})
 salt("s07_no_targets_resolved", "salt_ssh_state", {"target_host_ids": ["h5"], "params": {"script_content": "a: b"}})
 salt("s08_cancel", "salt_ssh_command", {"target_host_ids": ["h1"], "credential_id": "c-pw", "params": {"command": "sleep"}},
-     {"salt_sleep": 60}, cancel=True, expect_diff=["alive.salt-ssh", "stubs.SIGTERM"])
+     {"salt_sleep": 60}, cancel=True, expect_diff=["alive.salt-ssh", "events"])  # Rust also SIGTERMs salt-ssh (Python leaves it running)
 salt("s09_real_salt_binary", "salt_ssh_command",
      {"target_host_ids": ["h1"], "credential_id": "c-pw", "params": {"command": "true"}},
      path="/usr/local/bin:/usr/bin:/bin")

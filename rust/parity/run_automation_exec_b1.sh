@@ -48,6 +48,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Shared inputs: an ed25519 key for the ssh_key scenarios, the signing key for X-Caller-Token.
+docker run --rm -v "$VOL":/cache seyalrun-rust-dev sh -c 'mkdir -p /cache/b1-out && chmod 777 /cache/b1-out'  # the service image is not root
 docker run --rm -v "$VOL":/cache stack-automation-service python -c '
 import asyncssh, base64, os
 os.makedirs("/cache/b1-out", exist_ok=True)

@@ -267,7 +267,7 @@ async fn plugins(c: &Ctx) -> Res<Response> {
         .s
         .registry()
         .iter()
-        .map(|e| {
+        .map(|(_, e)| {
             json!({
                 "kind": "executor",
                 "name": e.name(),
@@ -609,7 +609,7 @@ async fn run() {
     let _ = state.executors.set(exec::Registry::builtin());
     tracing::info!(
         "executors loaded: {:?}",
-        state.registry().names().collect::<Vec<_>>()
+        state.registry().names()
     );
 
     // First and on its own: deploys start this service before running its migrations, so the

@@ -183,10 +183,16 @@ pub async fn hosts(s: &S, req: &Req) -> Res<Response> {
     let mut out: Vec<Value> = vec![];
     for host_id in py_iter(&allowed)? {
         let hid = py_str(&host_id);
+        // httpx's query encoding of a non-string value: None -> "", True/False -> "true"/"false"
+        let hid_q = match &host_id {
+            Value::Null => String::new(),
+            Value::Bool(b) => b.to_string(),
+            _ => hid.clone(),
+        };
         let resolve = match identity_get(
             s,
             "/internal/authz/resolve",
-            &[("user_id", &uid), ("host_id", &hid)],
+            &[("user_id", &uid), ("host_id", &hid_q)],
         )
         .await
         {
@@ -547,6 +553,11 @@ pub async fn terminate_session(s: &S, req: &Req) -> Res<Response> {
     .await;
     let mut r = Response::new(axum::body::Body::empty());
     *r.status_mut() = axum::http::StatusCode::NO_CONTENT;
+    // FastAPI's default response class still names its media type on an empty 204
+    r.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
     Ok(r)
 }
 

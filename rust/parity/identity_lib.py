@@ -25,6 +25,8 @@ from libs.servicetoken import mint
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?")
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+# the side tag as a token of its own ("pt-user-rs", "a-rs@x", "pt.sum.rs"), never inside a word ("parsing")
+TAGRE = {t: re.compile(rf"(?<![A-Za-z0-9]){t}(?![A-Za-z0-9])") for t in ("py", "rs")}
 TOK = re.compile(r"\b(sr_[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{43})\b")
 
 
@@ -41,6 +43,9 @@ def identity_headers(user_id="", role="user", name="", extra=None, priv=None, au
         return {}
     hdr = gateway_identity_header(aud, h, priv or os.environ["GATEWAY_TEST_PRIV"])
     return dict(hdr) if hdr else {}
+
+
+HITS = {}  # side name -> [(method, path, status)]: every request sent, for the coverage gate
 
 
 class Side:
@@ -62,11 +67,20 @@ class Side:
         if ip:
             hh["X-Real-IP"] = ip
         hh.update(headers or {})
-        try:
-            r = self.client.request(method, self.url + path, json=json, content=content, headers=hh, params=params,
-                                    follow_redirects=False)
-        except Exception as e:  # connection reset etc.
-            return Resp(0, {}, "ERR " + type(e).__name__, None)
+        r = None
+        for attempt in (0, 1):  # one retry: a keep-alive connection the server closed after its previous answer
+            try:
+                r = self.client.request(method, self.url + path, json=json, content=content, headers=hh, params=params,
+                                        follow_redirects=False)
+                break
+            except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError) as e:
+                err = e
+            except Exception as e:  # connection refused etc.
+                err = e
+                break
+        if r is None:
+            return Resp(0, {}, "ERR " + type(err).__name__, None)
+        HITS.setdefault(self.name, []).append((method.upper(), path.split("?")[0], r.status_code))
         return Resp(r.status_code, dict(r.headers), r.text, r)
 
 
@@ -88,7 +102,7 @@ class Norm:
         self.side, self.map = side, {}
 
     def s(self, v):
-        v = v.replace(self.side.tag, "@")
+        v = TAGRE[self.side.tag].sub("@", v)
         def u(m):
             return self.map.setdefault(m.group(0), f"<id{len(self.map)+1}>")
         v = UUID.sub(u, v)
@@ -100,11 +114,37 @@ class Norm:
     def o(self, x):
         if isinstance(x, dict):
             return {self.s(k): self.o(v) for k, v in x.items()}
-        if isinstance(x, list):
+        if isinstance(x, (list, tuple)):
             return [self.o(v) for v in x]
         if isinstance(x, str):
             return self.s(x)
         return x
+
+
+def _leaf_diff(a, b, limit=6):
+    """The differing leaves of two observations (path, py value, rs value), not two truncated dumps."""
+    out = []
+
+    def walk(x, y, p):
+        if len(out) >= limit:
+            return
+        if isinstance(x, dict) and isinstance(y, dict):
+            for k in sorted(set(x) | set(y), key=str):
+                if k not in x or k not in y:
+                    out.append((f"{p}/{k}", x.get(k, "<absent>"), y.get(k, "<absent>")))
+                else:
+                    walk(x[k], y[k], f"{p}/{k}")
+        elif isinstance(x, (list, tuple)) and isinstance(y, (list, tuple)):
+            if len(x) != len(y):
+                out.append((p + "#len", len(x), len(y)))
+            for i, (u, v) in enumerate(zip(x, y)):
+                walk(u, v, f"{p}[{i}]")
+        elif x != y:
+            out.append((p, x, y))
+    walk(a, b, "")
+    if not out:
+        out.append(("", a, b))
+    return "".join(f"\n  at {p or '/'}\n    py={json.dumps(x, default=str)[:700]}\n    rs={json.dumps(y, default=str)[:700]}" for p, x, y in out[:limit])
 
 
 HDR_KEYS = ("content-type", "location", "x-vault-state", "allow", "www-authenticate")
@@ -135,6 +175,35 @@ class Harness:
     def check(self, label, ok, detail=""):
         self._ok(label, bool(ok), detail)
 
+    def coverage(self):
+        """Every route of the Python app must have been exercised BEHAVIOURALLY on both sides: at least one
+        request that Starlette would dispatch to that route (first full match) and that the Python
+        original answered with a non-error status, i.e. the handler body ran, not just a gate."""
+        from app.main import app
+        from starlette.routing import Match
+        routes = [r for r in app.routes if getattr(r, "methods", None)
+                  and r.path not in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")]
+
+        def owner(method, path):
+            for r in routes:
+                m, _ = r.matches({"type": "http", "method": method, "path": path})
+                if m == Match.FULL:
+                    return r
+            return None
+        done = {}
+        for name in ("py", "rs"):
+            for method, path, status in HITS.get(name, []):
+                r = owner(method, path)
+                if r is not None and 200 <= status < 400:
+                    done.setdefault((method, r.path), set()).add(name)
+        n = 0
+        for r in routes:
+            for m in sorted(r.methods - {"HEAD"}):
+                n += 1
+                got = done.get((m, r.path), set())
+                self._ok(f"coverage {m} {r.path}", got == {"py", "rs"}, f"successful requests seen on: {sorted(got) or 'neither side'}")
+        print("ROUTES WITH BEHAVIOURAL COVERAGE CHECKED:", n)
+
     # ------------------------------------------------------------------ observation
     def obs(self, side, r, n=None, *, body=True, headers=True, status=True):
         n = n or Norm(side)
@@ -156,8 +225,16 @@ class Harness:
             try:
                 outs.append(fn(side, n))
             except Exception as e:  # a crash in the scenario is a failure of that side
-                outs.append(["EXC", type(e).__name__, str(e)[:300]])
-        self._ok(label, outs[0] == outs[1], f"\n  py={json.dumps(outs[0], default=str)[:1200]}\n  rs={json.dumps(outs[1], default=str)[:1200]}")
+                import traceback
+                tb = [f for f in traceback.extract_tb(e.__traceback__) if "identity_" in f.filename]
+                outs.append(["EXC", type(e).__name__, str(e)[:300], " < ".join(f"{os.path.basename(f.filename)}:{f.lineno}" for f in tb[-3:])])
+        a, b, where = outs[0], outs[1], ""
+        if a != b and isinstance(a, list) and isinstance(b, list) and a[:1] != ["EXC"] and b[:1] != ["EXC"]:
+            i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            where = f" (first difference at step {i} of {len(a)}/{len(b)})"
+            a, b = a[i:i + 1], b[i:i + 1]
+        crashed = any(isinstance(x, list) and x[:1] == ["EXC"] for x in outs)   # a scenario that raised proves nothing, even if both sides raised alike
+        self._ok(label + where + (" [scenario raised]" if crashed else ""), outs[0] == outs[1] and not crashed, _leaf_diff(a, b))
         return outs
 
     def same(self, label, method, path, **kw):
@@ -172,7 +249,7 @@ class Harness:
             p = path.replace("{tag}", side.tag)
             r = side.req(method, p, **kw2)
             outs.append(self.obs(side, r, n))
-        self._ok(label, outs[0] == outs[1], f"\n  py={json.dumps(outs[0], default=str)[:1200]}\n  rs={json.dumps(outs[1], default=str)[:1200]}")
+        self._ok(label, outs[0] == outs[1], _leaf_diff(outs[0], outs[1]))
         return outs
 
 
@@ -280,3 +357,34 @@ def set_mail_settings(side_suffix=""):
           values (1,'smtp',true,'noreply@parity.example','SeyalRun',$1,2525,'','',false,'','','','',now())
           on conflict (id) do update set provider='smtp', enabled=true, smtp_host=$1, smtp_port=2525, smtp_use_tls=false,
           from_address='noreply@parity.example', from_name='SeyalRun'""", host, write=True)
+
+
+def audit_mark():
+    return pg("select coalesce(max(seq),0) s from za_audit_logs")[0]["s"]
+
+
+def audit_since(mark, n, prefix=None):
+    """Audit rows written after `mark` (a scenario runs one side at a time, so these are that side's),
+    normalised; every row must be chained."""
+    rows = pg("select user_id, username, action, resource_type, resource_id, details::text as details, ip_address, "
+              "session_id, result, prev_hash, entry_hash from za_audit_logs where seq > $1 order by seq", mark)
+    out = []
+    for r in rows:
+        if prefix and not r["action"].startswith(prefix):
+            continue
+        ok = bool(re.fullmatch(r"[0-9a-f]{64}", r.pop("entry_hash") or "")) and bool(r.pop("prev_hash"))
+        r["details"] = json.loads(r["details"])
+        out.append(n.o(r) | {"chained": ok})
+    return out
+
+
+def mail_view(m, n):
+    """A received mail, decoded: envelope, the headers that matter and each text part."""
+    import email
+    msg = email.message_from_string(m["data"])
+    parts = [p for p in msg.walk() if not p.is_multipart()]
+    return n.o({"from": m["from"], "to": m["to"],
+                "headers": {k: msg.get(k) for k in ("Subject", "From", "To", "Reply-To", "MIME-Version") if msg.get(k) is not None},
+                "type": msg.get_content_type(),
+                "parts": [[p.get_content_type(), p.get_content_charset(), p.get("Content-Transfer-Encoding"),
+                           (p.get_payload(decode=True) or b"").decode("utf-8", "replace")] for p in parts]})

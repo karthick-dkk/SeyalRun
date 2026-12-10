@@ -189,6 +189,29 @@ fn glob(p: &str, s: &str) -> bool {
     pi == p.len()
 }
 
+/// An OS-level connect failure in the words Python's OSError uses: "[Errno 111] Connection refused".
+fn os_error_text(e: &std::io::Error) -> String {
+    let text = e.to_string();
+    if let Some(code) = e.raw_os_error() {
+        let msg = text.split(" (os error").next().unwrap_or(&text);
+        return format!("[Errno {code}] {msg}");
+    }
+    // getaddrinfo failures (socket.gaierror)
+    if let Some(msg) = text.strip_prefix("failed to lookup address information: ") {
+        let code = match msg {
+            "Name or service not known" => Some(-2),
+            "Temporary failure in name resolution" => Some(-3),
+            "No address associated with hostname" => Some(-5),
+            _ => None,
+        };
+        return match code {
+            Some(c) => format!("[Errno {c}] {msg}"),
+            None => msg.to_string(),
+        };
+    }
+    text
+}
+
 pub struct Conn {
     pub handle: client::Handle<Client>,
     /// The ProxyJump hops this connection rides on; dropped with it.
@@ -207,11 +230,64 @@ impl Conn {
     }
 }
 
-fn config() -> Arc<client::Config> {
+/// The host-key algorithms to ask for. With a known_hosts file, only the key types the file lists
+/// for this host:port are offered (as OpenSSH and asyncssh do): a server listed with its RSA key
+/// alone must present that key, or it could never be verified. The check itself is unchanged; a
+/// host with no usable entry keeps the default order and is refused by `check_server_key`.
+fn host_key_algs(known_hosts: &str, host: &str, port: u16) -> Option<Vec<ssh_key::Algorithm>> {
+    use ssh_key::Algorithm as A;
+    if known_hosts.is_empty() {
+        return None;
+    }
+    let text = std::fs::read_to_string(known_hosts).ok()?;
+    let mut listed: Vec<A> = vec![];
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut f = line.split_whitespace();
+        let first = f.next().unwrap_or("");
+        if first.starts_with('@') {
+            continue; // @revoked / @cert-authority never make a key type acceptable
+        }
+        let (Some(kt), Some(b64)) = (f.next(), f.next()) else {
+            continue;
+        };
+        if !host_matches(first, host, port) {
+            continue;
+        }
+        if let Ok(k) = ssh_key::PublicKey::from_openssh(&format!("{kt} {b64}")) {
+            listed.push(k.algorithm());
+        }
+    }
+    let same_family = |want: &A, have: &A| match (want, have) {
+        (A::Rsa { .. }, A::Rsa { .. }) => true,
+        (a, b) => a == b,
+    };
+    let algs: Vec<A> = russh::Preferred::DEFAULT
+        .key
+        .iter()
+        .filter(|a| listed.iter().any(|l| same_family(a, l)))
+        .cloned()
+        .collect();
+    if algs.is_empty() {
+        None
+    } else {
+        Some(algs)
+    }
+}
+
+fn config(known_hosts: &str, host: &str, port: u16) -> Arc<client::Config> {
+    let mut preferred = russh::Preferred::DEFAULT.clone();
+    if let Some(algs) = host_key_algs(known_hosts, host, port) {
+        preferred.key = std::borrow::Cow::Owned(algs);
+    }
     Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 5,
         inactivity_timeout: None,
+        preferred,
         ..Default::default()
     })
 }
@@ -236,10 +312,11 @@ pub async fn connect(
     };
     let fail = |e: russh::Error, why: &Arc<Mutex<Option<String>>>| -> String {
         if let Some(w) = why.lock().unwrap().clone() {
-            return w;
+            // asyncssh names the host in this one
+            return if w == "Host key is not trusted" { format!("{w} for host {host}") } else { w };
         }
         match e {
-            russh::Error::UnknownKey => "Host key is not trusted".to_string(),
+            russh::Error::UnknownKey => format!("Host key is not trusted for host {host}"),
             russh::Error::Disconnect => "Connection lost".to_string(),
             e => {
                 let t = e.to_string();
@@ -258,7 +335,7 @@ pub async fn connect(
                     .channel_open_direct_tcpip(host.to_string(), port as u32, "127.0.0.1", 0)
                     .await
                     .map_err(|e| format!("Channel open failed: {e}"))?;
-                client::connect_stream(config(), ch.into_stream(), handler)
+                client::connect_stream(config(known_hosts, host, port), ch.into_stream(), handler)
                     .await
                     .map_err(|e| match e {
                         CErr::Russh(e) => fail(e, &why),
@@ -274,15 +351,15 @@ pub async fn connect(
                     .map_err(|_| "Connection timed out".to_string())?,
                     None => tokio::net::TcpStream::connect((host, port)).await,
                 }
-                .map_err(|e| format!("{e}"))?;
-                client::connect_stream(config(), stream, handler)
+                .map_err(|e| os_error_text(&e))?;
+                client::connect_stream(config(known_hosts, host, port), stream, handler)
                     .await
                     .map_err(|e| match e {
                         CErr::Russh(e) => fail(e, &why),
                     })?
             }
         };
-        authenticate(&mut handle, username, auth).await?;
+        authenticate(&mut handle, username, auth, host).await?;
         Ok::<_, String>(handle)
     };
     match timeouts {
@@ -297,8 +374,10 @@ async fn authenticate(
     h: &mut client::Handle<Client>,
     username: &str,
     auth: &Auth,
+    host: &str,
 ) -> Result<(), String> {
-    let denied = || "Permission denied".to_string();
+    // asyncssh's PermissionDenied text
+    let denied = || format!("Permission denied for user {username} on host {host}");
     match auth {
         Auth::Password(pw) => {
             let r = h

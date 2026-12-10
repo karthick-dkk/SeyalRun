@@ -49,6 +49,11 @@ pub fn ok(status: u16, v: &Value) -> fapi::HRes {
 pub fn no_content() -> Response {
     let mut r = Response::new(axum::body::Body::empty());
     *r.status_mut() = axum::http::StatusCode::NO_CONTENT;
+    // FastAPI builds the 204 with its default JSONResponse class: no body, but the header is there.
+    r.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
     r
 }
 
@@ -136,4 +141,37 @@ pub fn jwt_hs256(claims: &Value, secret: &str) -> String {
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("hmac key");
     mac.update(signing.as_bytes());
     format!("{signing}.{}", b64.encode(mac.finalize().into_bytes()))
+}
+
+/// `urllib.parse.urlencode` (what httpx writes for `params=`): `quote_plus` of every key and
+/// value. Unlike a form encoder it keeps `~` and escapes `*`.
+pub fn py_urlencode<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
+    fn q(s: &str, out: &mut String) {
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+    }
+    let mut out = String::new();
+    for (i, (k, v)) in pairs.iter().enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        q(k.as_ref(), &mut out);
+        out.push('=');
+        q(v.as_ref(), &mut out);
+    }
+    out
+}
+
+/// A URL with httpx-style query parameters.
+pub fn with_params<K: AsRef<str>, V: AsRef<str>>(url: String, pairs: &[(K, V)]) -> String {
+    if pairs.is_empty() {
+        url
+    } else {
+        format!("{url}?{}", py_urlencode(pairs))
+    }
 }

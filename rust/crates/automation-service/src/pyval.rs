@@ -121,8 +121,17 @@ pub fn py_str(v: &Value) -> String {
     }
 }
 
-/// Python `int(s)` for a str (ASCII digits; single underscores between digits).
+/// pydantic's int from a str (ASCII digits; single underscores between digits).
 pub fn int_from_str(s: &str) -> Option<i128> {
+    int_from(s, |c| c.to_digit(10))
+}
+
+/// Python `int(s)` for a str: as above, with every Unicode decimal digit (`int("٣") == 3`).
+pub fn py_int_from_str(s: &str) -> Option<i128> {
+    int_from(s, crate::cron::digit_value)
+}
+
+fn int_from(s: &str, digit: impl Fn(char) -> Option<u32>) -> Option<i128> {
     let t = py_strip(s);
     let (neg, digits) = match t.as_bytes().first()? {
         b'+' => (false, &t[1..]),
@@ -141,7 +150,7 @@ pub fn int_from_str(s: &str) -> Option<i128> {
         if c == '_' {
             continue;
         }
-        let d = c.to_digit(10)? as i128;
+        let d = digit(c)? as i128;
         n = n.saturating_mul(10).saturating_add(d);
     }
     Some(if neg { -n } else { n })
@@ -169,7 +178,7 @@ pub fn py_int(v: &Value) -> Result<i128, ()> {
                 _ => Err(()),
             }
         }
-        Value::String(s) => int_from_str(s).ok_or(()),
+        Value::String(s) => py_int_from_str(s).ok_or(()),
         _ => Err(()),
     }
 }

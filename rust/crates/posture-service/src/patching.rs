@@ -1,5 +1,14 @@
 //! M3/M4 patching API (app/api/patching.py): mirrors, package operations, windows, baselines,
-//! rollouts. Ported so far: mirrors (repos). The rest answers 501 UNPORTED.
+//! rollouts.
+
+#[path = "patch_util.rs"]
+mod patch_util;
+#[path = "patch_ops.rs"]
+mod patch_ops;
+#[path = "patch_windows.rs"]
+mod patch_windows;
+#[path = "patch_rollouts.rs"]
+mod patch_rollouts;
 
 use crate::bodyv::{model_obj, FieldsExt};
 use crate::db::{self, Dbx, Val};
@@ -186,6 +195,29 @@ pub async fn handle(c: &Ctx, m: &str, t: &str, cap: &[String], raw: &[u8]) -> Op
         ("POST", "/patch-repos") => create_repo(c, raw).await,
         ("PUT", "/patch-repos/{repo_id}") => update_repo(c, &cap[0], raw).await,
         ("DELETE", "/patch-repos/{repo_id}") => delete_repo(c, &cap[0]).await,
+        ("POST", "/hosts/{host_id}/packages") => patch_ops::package_op(c, &cap[0], raw).await,
+        ("POST", "/hosts/{host_id}/reboot") => patch_ops::reboot_host(c, &cap[0], raw).await,
+        ("GET", "/package-ops") => patch_ops::list_package_ops(c).await,
+        ("GET", "/patch-windows") => patch_windows::list_windows(c).await,
+        ("POST", "/patch-windows") => patch_windows::create_window(c, raw).await,
+        ("PUT", "/patch-windows/{window_id}") => patch_windows::update_window(c, &cap[0], raw).await,
+        ("GET", "/patch-windows/{window_id}/hosts") => patch_windows::window_hosts(c, &cap[0]).await,
+        ("DELETE", "/patch-windows/{window_id}") => patch_windows::delete_window(c, &cap[0]).await,
+        ("GET", "/patch-baselines") => patch_windows::list_baselines(c).await,
+        ("POST", "/patch-baselines") => patch_windows::create_baseline(c, raw).await,
+        ("PUT", "/patch-baselines/{baseline_id}") => patch_windows::update_baseline(c, &cap[0], raw).await,
+        ("DELETE", "/patch-baselines/{baseline_id}") => patch_windows::delete_baseline(c, &cap[0]).await,
+        ("POST", "/patches/preview") => patch_rollouts::preview_rollout(c, raw).await,
+        ("POST", "/patches") => patch_rollouts::create_rollout(c, raw).await,
+        ("GET", "/patches") => patch_rollouts::list_rollouts(c).await,
+        ("GET", "/patches/{rollout_id}") => patch_rollouts::get_rollout(c, &cap[0]).await,
+        ("POST", "/patches/{rollout_id}/approve") => patch_rollouts::approve_rollout(c, &cap[0], raw).await,
+        ("POST", "/patches/{rollout_id}/reject") => patch_rollouts::decision(c, &cap[0], "reject", raw).await,
+        ("POST", "/patches/{rollout_id}/pause") => patch_rollouts::decision(c, &cap[0], "pause", raw).await,
+        ("POST", "/patches/{rollout_id}/resume") => patch_rollouts::decision(c, &cap[0], "resume", raw).await,
+        ("POST", "/patches/{rollout_id}/cancel") => patch_rollouts::decision(c, &cap[0], "cancel", raw).await,
+        ("POST", "/patches/{rollout_id}/hosts/{host_id}/{action}") => patch_rollouts::host_action(c, &cap[0], &cap[1], &cap[2], raw).await,
+        ("GET", "/patches/{rollout_id}/evidence") => patch_rollouts::evidence(c, &cap[0]).await,
         _ => return None,
     })
 }

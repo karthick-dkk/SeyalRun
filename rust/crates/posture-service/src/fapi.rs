@@ -350,7 +350,7 @@ pub enum Body_ {
     Raw(String),
 }
 
-fn is_json_content_type(ct: &str) -> bool {
+pub fn is_json_content_type(ct: &str) -> bool {
     let main = ct
         .split(';')
         .next()

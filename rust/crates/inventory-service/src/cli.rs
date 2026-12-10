@@ -297,8 +297,11 @@ fn pool<'a>(e: &'a [(&'static str, PgPool); 2], db: &str) -> &'a PgPool {
     &e.iter().find(|(n, _)| *n == db).expect("known db").1
 }
 
+fn vk<T>(r: Result<T, VaultError>) -> Result<T, String> {
+    r.map_err(|x| x.to_string())
+}
+
 async fn rewrap_run(e: &[(&'static str, PgPool); 2], target: &str, c: &Crypto, dry: bool, verify_only: bool) -> Result<(bool, bool), String> {
-    let vk = |r: Result<_, VaultError>| r.map_err(|x: VaultError| x.to_string());
     let (mut unreadable, mut left_behind): (Vec<String>, Vec<String>) = (vec![], vec![]);
     let mut todo = 0;
     for l in LOCATIONS.iter() {

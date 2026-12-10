@@ -1,0 +1,657 @@
+"""Python vs Rust automation-service, part a1: the user-facing routes and the runner behind them.
+
+  projects / job-templates (incl. import-playbook validation and /run) / schedules CRUD,
+  job-runs list / get / cancel / rerun / approve / reject, /health, /metrics, /internal/plugins,
+  and - through /run - the runner end to end with the real bash_script (run_local) and chain
+  executors: status transitions, exit codes, output cap, retries, timeouts, audit rows,
+  completion notifications, group alerts, Redis log / notification messages.
+
+Runs INSIDE the Python stub container, started by rust/parity/run_automation_a1.sh. The same
+scenario runs against each side (own database, own stub; one side after the other). For every
+request the transcript keeps:
+  * status, content-type, allow header and the body text (ids / timestamps normalised);
+  * every row the request (and the runs it started, once they settled) inserted, changed or
+    deleted in za_projects, za_job_templates, za_schedules, za_job_runs, za_notifications,
+    za_notification_preferences - JSON columns as stored text;
+  * what was sent upstream (check-production, roles, audit, dispatch-alert; integration-state is
+    left out: it is cached for 30 s on both sides, so which request pays for it is timing);
+  * the Redis messages on job:*:log and notifications:*.
+Cases named "KNOWN:" are listed but not counted. Last line: "FAILS: n".
+
+env: PY_URL RS_URL STUB_PY STUB_RS DB_PY DB_RS REDIS_URL, *_PRIV keys (GATEWAY ZABBIX INVENTORY ROGUE),
+SERVICE_JWT_SECRET, DB_*; A1_ONLY=substring keeps only matching cases in the comparison.
+"""
+import asyncio
+import json
+import os
+import re
+import time
+
+import asyncpg
+import httpx
+import jwt
+import redis as redis_sync
+
+from libs.servicetoken.gateway import gateway_identity_header
+from libs.servicetoken.reader import read_audience
+from libs.servicetoken.signed import mint_signed
+
+SECRET = os.environ["SERVICE_JWT_SECRET"]
+SVC = "automation-service"
+ONLY = os.environ.get("A1_ONLY", "")
+SIDES = {
+    "py": dict(url=os.environ["PY_URL"], stub=os.environ["STUB_PY"], db=os.environ["DB_PY"]),
+    "rs": dict(url=os.environ["RS_URL"], stub=os.environ["STUB_RS"], db=os.environ["DB_RS"]),
+}
+TABLES = ["za_projects", "za_job_templates", "za_schedules", "za_job_runs", "za_notifications"]
+V = "/api/v1"
+
+
+def tok(aud=SVC, secret=None, exp=60):
+    now = int(time.time())
+    return jwt.encode({"iss": "api-gateway", "aud": aud, "iat": now, "exp": now + exp}, secret or SECRET, algorithm="HS256")
+
+
+def H(user=None, role="admin", real=None, name=None, svc=True, caller=None, **extra):
+    """Headers: service token, a gateway-signed identity (role = X-User-Role, real = X-User-Real-Role)."""
+    h = {}
+    if svc is True:
+        h["X-Service-Token"] = tok()
+    elif svc:
+        h["X-Service-Token"] = svc
+    if user is not None:
+        idh = {"X-User-Id": user, "X-User-Role": role, "X-User-Real-Role": real if real is not None else role}
+        if name:
+            idh["X-User-Name"] = name
+        h.update(gateway_identity_header(SVC, idh, os.environ["GATEWAY_PRIV"]))
+    if caller:
+        iss, env = caller
+        h["X-Caller-Token"] = mint_signed(iss, read_audience(SVC), os.environ[f"{env}_PRIV"], ttl_seconds=60)
+    h.update(extra)
+    return h
+
+
+ADMIN = lambda: H("admin-1", "admin", name="Ada")          # noqa: E731
+ADMIN2 = lambda: H("admin-2", "admin", name="Bob")         # noqa: E731
+SUPER = lambda: H("admin-9", "superadmin")                 # noqa: E731
+AUTO = lambda: H("user-auto", "automation")                # noqa: E731
+OPER = lambda: H("user-1", "operator")                     # noqa: E731
+VOUCHED = lambda: H("user-2", "admin", real="support")     # noqa: E731  gateway-vouched write, not a real admin
+
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TS = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(\+00:00|Z|\+00)")
+SEEDED_TS = "2026-01-02T03:04:05.123456+00:00"
+TMPFILE = re.compile(r"/tmp/tmp[A-Za-z0-9_]+\.sh|/tmp/\.tmp[A-Za-z0-9_]+(\.sh)?")
+LIVE = ("pending", "running")
+
+
+class Norm:
+    def __init__(self):
+        self.ids = {}
+
+    def __call__(self, v):
+        if not isinstance(v, str):
+            return v
+        v = UUID.sub(lambda m: self.ids.setdefault(m.group(0), f"<ID{len(self.ids)+1}>"), v)
+        v = TS.sub(lambda m: m.group(0) if m.group(0) == SEEDED_TS else "<TS>", v)
+        return TMPFILE.sub("<TMP>", v)
+
+
+class Phase:
+    def __init__(self, side):
+        self.side, self.cfg = side, SIDES[side]
+        self.url, self.stub = self.cfg["url"], self.cfg["stub"]
+        self.norm = Norm()
+        self.out = {}
+        self.client = httpx.Client(timeout=60)
+        self.loop = asyncio.new_event_loop()
+        self.conn = self.loop.run_until_complete(asyncpg.connect(
+            host=os.environ["DB_HOST"], port=int(os.environ.get("DB_PORT", "5432")), user=os.environ["DB_USER"],
+            password=os.environ["DB_PASSWORD"], database=self.cfg["db"]))
+        self.x("SET TIME ZONE 'UTC'")
+        self.r = redis_sync.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+        self.ps = self.r.pubsub(ignore_subscribe_messages=True)
+        self.ps.psubscribe("job:*", "notifications:*")
+        self.ps.get_message(timeout=1)
+        self.last = None
+
+    def q(self, sql, *a):
+        return self.loop.run_until_complete(self.conn.fetch(sql, *a))
+
+    def x(self, sql, *a):
+        return self.loop.run_until_complete(self.conn.execute(sql, *a))
+
+    def snap(self):
+        s = {}
+        for t in TABLES:
+            for r in self.q(f"SELECT id, row_to_json(t)::text AS j FROM {t} t"):
+                s[(t, r["id"])] = r["j"]
+        for r in self.q("SELECT user_id, row_to_json(t)::text AS j FROM za_notification_preferences t"):
+            s[("za_notification_preferences", r["user_id"])] = r["j"]
+        return s
+
+    def settle(self, secs=40):
+        """Wait until no run is pending/running and the finish hooks (audit, notification) had time."""
+        end = time.time() + secs
+        seen_live = False
+        while time.time() < end:
+            n = self.q("SELECT count(*) AS c FROM za_job_runs WHERE status = ANY($1::text[]) AND id NOT LIKE 'seed-%'", list(LIVE))[0]["c"]
+            if n == 0:
+                break
+            seen_live = True
+            time.sleep(0.2)
+        time.sleep(0.9 if seen_live else 0.15)
+        return seen_live
+
+    def drain(self):
+        msgs = []
+        while True:
+            m = self.ps.get_message(timeout=0.15)
+            if m is None:
+                break
+            msgs.append({"channel": self.norm(m["channel"]), "data": self.norm(m["data"])})
+        return msgs
+
+    def key(self, name):
+        n, i = name, 2
+        while name in self.out:
+            name, i = f"{n}#{i}", i + 1
+        return name
+
+    def R(self, name, method, path, headers=None, body=None, content=None, ctype=None, wait=True):
+        """One request; returns the parsed JSON answer (or None)."""
+        self.client.delete(self.stub + "/_log")
+        self.drain()
+        before = self.snap()
+        hdrs = dict(headers or {})
+        hdrs.setdefault("Connection", "close")
+        if body is not None:
+            content = json.dumps(body).encode()
+            hdrs.setdefault("content-type", ctype or "application/json")
+        elif ctype:
+            hdrs["content-type"] = ctype
+        try:
+            r = self.client.request(method, self.url + path, headers=hdrs, content=content)
+            status, text, ct, allow = r.status_code, r.text, r.headers.get("content-type"), r.headers.get("allow")
+        except httpx.HTTPError as e:
+            status, text, ct, allow = f"EXC {type(e).__name__}", "", None, None
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            parsed = None
+        entry = {"status": status, "ctype": ct, "body": self.norm(text)}
+        if allow:
+            entry["allow"] = allow
+        if wait:
+            self.settle()
+        after = self.snap()
+        rows = {}
+        order = lambda k: (k[0], text.find(k[1]) if k[1] in text else 10**9, after.get(k) or before.get(k))  # noqa: E731
+        for k in sorted(set(before) | set(after), key=order):
+            a, b = before.get(k), after.get(k)
+            if a == b:
+                continue
+            label = f"{k[0]}:{self.norm(k[1])}"
+            if a is None:
+                rows[label] = {"new": json.loads(self.norm(b))}
+            elif b is None:
+                rows[label] = "deleted"
+            else:
+                ja, jb = json.loads(self.norm(a)), json.loads(self.norm(b))
+                raw_a, raw_b = json.loads(a), json.loads(b)
+                rows[label] = {"changed": {c: jb[c] for c in jb if raw_a.get(c) != raw_b.get(c)}}
+        if rows:
+            entry["rows"] = rows
+        ups = []
+        for e in self.client.get(self.stub + "/_log").json():
+            if e["path"].endswith("/integration-state"):
+                continue
+            ups.append({k: self.norm(v) for k, v in e.items()})
+        if ups:
+            entry["upstream"] = ups
+        msgs = self.drain()
+        if msgs:
+            entry["redis"] = msgs
+        self.out[self.key(name)] = entry
+        self.last = parsed
+        return parsed
+
+    # ------------------------------------------------------------------ seed
+
+    def seed(self):
+        x = self.x
+        x("INSERT INTO za_projects (id, name, description, source_type, git_url, git_branch, created_at, updated_at) "
+          "VALUES ('prj-a1','a1','', 'local','','main','2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00')")
+
+        def tpl(tid, name, action, enabled=True, requires_approval=False, default_params=None, allowed=None,
+                script="", hosts=None, cred=None, created_by="ed-1", editors=None, timeout=None, retry=0, delay=1,
+                approver=None, chain=None, survey=None, created="2026-01-01T00:00:00+00:00", quick=False, subject=None):
+            x("INSERT INTO za_job_templates (id, project_id, name, description, action_type, playbook_path, script_content, "
+              "target_scope, target_host_ids, survey_schema, default_params, allowed_param_keys, quick_action, enabled, "
+              "created_by, editor_ids, timeout_seconds, retry_count, retry_delay_seconds, max_parallel, requires_approval, "
+              "approver_role, chain_steps, created_at, updated_at, credential_id, subject_credential_id) "
+              "VALUES ($1,'prj-a1',$2,'', $3, '', $4, 'hosts', $5::json, $6::json, $7::json, $8::json, $9, $10, $11, $12::json, "
+              "$13, $14, $15, 1, $16, $17, $18::json, $19::timestamptz, $20::timestamptz, $21, $22)",
+              tid, name, action, script, json.dumps(hosts or []), json.dumps(survey or {}), json.dumps(default_params or {}),
+              json.dumps(allowed or []), quick, enabled, created_by, None if editors is None else json.dumps(editors),
+              timeout, retry, delay, requires_approval, approver, json.dumps(chain or []), created, SEEDED_TS, cred, subject)
+
+        L = {"run_local": True}
+        tpl("t-ok", "Local ok", "bash_script", default_params=L, script="echo one\necho two >&2\necho three", quick=True,
+            created="2026-01-01T00:00:01+00:00")
+        tpl("t-fail", "Local fail", "bash_script", default_params=L, script="echo before\nexit 3", created="2026-01-01T00:00:02+00:00")
+        tpl("t-many", "Many lines", "bash_script", default_params=L, script="for i in $(seq 1 12); do echo line $i; done",
+            created="2026-01-01T00:00:03+00:00")
+        tpl("t-retry", "Retry", "bash_script", default_params=L, script="echo try\nexit 2", retry=2, delay=1,
+            created="2026-01-01T00:00:04+00:00")
+        tpl("t-slow", "Slow", "bash_script", default_params=L, script="echo start\nsleep 30\necho never", timeout=2,
+            created="2026-01-01T00:00:05+00:00")
+        tpl("t-slow-cap", "Slow cap", "bash_script", default_params=L, script="echo start\nsleep 30", timeout=99,
+            created="2026-01-01T00:00:06+00:00")
+        tpl("t-args", "Args", "bash_script", default_params={**L, "who": "dflt"}, allowed=["who", "extra"],
+            script='echo "args: $# [$1] [$2]"',
+            survey={"fields": [{"name": "who", "prompt": "Who?", "validation": "[a-z ']+"},
+                               {"name": "env", "type": "dropdown", "options": ["dev", "prod"], "default": "dev"},
+                               {"nameless": 1}, "junk"]}, created="2026-01-01T00:00:07+00:00")
+        tpl("t-appr", "Needs approval", "bash_script", default_params=L, script="echo approved-run", requires_approval=True,
+            created="2026-01-01T00:00:08+00:00")
+        tpl("t-appr-super", "Needs superadmin", "bash_script", default_params=L, script="echo s", requires_approval=True,
+            approver="superadmin", created="2026-01-01T00:00:09+00:00")
+        tpl("t-prod", "Prod host", "bash_script", default_params=L, script="echo prod", hosts=["prod-1"],
+            created="2026-01-01T00:00:10+00:00")
+        tpl("t-off", "Disabled", "bash_script", default_params=L, script="echo off", enabled=False,
+            created="2026-01-01T00:00:11+00:00")
+        tpl("t-nohost", "No hosts remote", "bash_script", script="echo remote", created="2026-01-01T00:00:12+00:00")
+        tpl("t-empty", "Empty script", "bash_script", default_params=L, script="", created="2026-01-01T00:00:13+00:00")
+        tpl("t-unknown", "Unknown action", "no_such_executor", created="2026-01-01T00:00:14+00:00")
+        tpl("t-acct", "Acct", "disable_account", subject="subj-1", created="2026-01-01T00:00:15+00:00")
+        st = lambda t, c=False: {"template_id": t, "continue_on_failure": c}  # noqa: E731
+        tpl("t-chain", "Chain ok", "chain", chain=[st("t-ok"), st("t-many")], created="2026-01-01T00:00:16+00:00")
+        tpl("t-chain-stop", "Chain stop", "chain", chain=[st("t-fail"), st("t-ok")], created="2026-01-01T00:00:17+00:00")
+        tpl("t-chain-cont", "Chain continue", "chain",
+            chain=[st("t-fail", True), st("t-missing", True), st("t-off", True), st("t-chain", True), st("t-unknown", True), st("t-ok")],
+            created="2026-01-01T00:00:18+00:00")
+        tpl("t-chain-appr", "Chain with approval step", "chain", chain=[st("t-ok"), st("t-appr")],
+            created="2026-01-01T00:00:19+00:00")
+        tpl("t-chain-prod", "Chain with prod step", "chain", chain=[st("t-prod")], created="2026-01-01T00:00:20+00:00")
+        tpl("t-chain-empty", "Chain empty", "chain", created="2026-01-01T00:00:21+00:00")
+        tpl("t-edit", "Editable", "bash_script", default_params={"a": 1}, script="echo e", editors=["ed-1"],
+            created="2026-01-01T00:00:22+00:00")
+        tpl("t-del", "Deletable", "bash_script", script="echo d", created="2026-01-01T00:00:23+00:00")
+
+        def run(rid, tid, status, params, triggered="user:user-1", lines=None, exit_code=None,
+                started="2026-01-03T00:00:00+00:00", ended=None, parent=None):
+            x("INSERT INTO za_job_runs (id, job_template_id, triggered_by, status, params, output_lines, host_results, "
+              "exit_code, started_at, ended_at, parent_run_id) VALUES ($1,$2,$3,$4,$5::json,$6::json,'{}'::json,$7,"
+              "$8::timestamptz,$9::timestamptz,$10)",
+              rid, tid, triggered, status, json.dumps(params), json.dumps(lines or []), exit_code, started, ended, parent)
+
+        run("seed-done", "t-ok", "success", {"run_local": True, "_run_id": "seed-done", "_approved_by": "x",
+                                             "_approval_waived": {"approval": "not_required"}},
+            lines=["one"], exit_code=0, ended="2026-01-03T00:00:02+00:00", started="2026-01-03T00:00:01+00:00")
+        run("seed-failed", "t-fail", "failed", {"run_local": True, "_accountable_user_ids": ["cfg-1"]}, triggered="schedule:s1",
+            lines=["before"], exit_code=3, started="2026-01-03T00:00:02+00:00")
+        run("seed-child", "t-ok", "success", {}, parent="seed-done", started="2026-01-03T00:00:03+00:00")
+        run("seed-rejected", "t-ok", "rejected", {}, started="2026-01-03T00:00:04+00:00")
+        run("seed-cancelled", "t-ok", "cancelled", {}, started="2026-01-03T00:00:05+00:00")
+        run("seed-off", "t-off", "failed", {}, started="2026-01-03T00:00:06+00:00")
+        run("seed-hook", "t-ok", "failed", {"_hook_template": SEEDED_TS}, started="2026-01-03T00:00:07+00:00")
+        run("seed-pa-nover", "t-appr", "pending_approval", {"run_local": True}, started="2026-01-03T00:00:08+00:00")
+        run("seed-pa-hook", "t-appr", "pending_approval", {"run_local": True, "_hook_template": "2020-01-01T00:00:00+00:00"},
+            started="2026-01-03T00:00:09+00:00")
+        run("seed-timeout", "t-ok", "timeout", {"run_local": True}, started="2026-01-03T00:00:10+00:00")
+        pkg = self.q("SELECT id FROM za_job_templates WHERE action_type='package_ops' ORDER BY created_at LIMIT 1")
+        self.pkg_tpl = pkg[0]["id"] if pkg else "none"
+        if pkg:
+            run("seed-pkg", self.pkg_tpl, "failed", {}, started="2026-01-03T00:00:11+00:00")
+        x("INSERT INTO za_schedules (id, job_template_id, name, cron_expression, params_override, enabled, created_at, timezone, "
+          "created_by, editor_ids) VALUES ('sch-seed','t-ok','Seeded','*/5 * * * *','{}'::json,true,'2026-01-01T00:00:00+00:00','UTC',"
+          "'ed-1','[\"ed-1\"]'::json)")
+
+
+def scenario(p: Phase):
+    R = p.R
+
+    # ------------------------------------------------------------ plain routes
+    R("health", "GET", "/health")
+    R("health post", "POST", "/health")
+    R("plugins", "GET", f"{V}/internal/plugins", H())
+    R("plugins no token", "GET", f"{V}/internal/plugins")
+    R("plugins bad token", "GET", f"{V}/internal/plugins", H(svc="a.b.c"))
+    R("plugins wrong audience", "GET", f"{V}/internal/plugins", H(svc=tok(aud="inventory-service")))
+    R("unknown route", "GET", f"{V}/nope", H())
+
+    # ------------------------------------------------------------ projects
+    P = f"{V}/projects"
+    R("proj list no user", "GET", P, H())
+    R("proj list no token", "GET", P, H("admin-1", svc=False))
+    R("proj list", "GET", P, OPER())
+    R("proj create operator", "POST", P, OPER(), {"name": "x"})
+    R("proj create no role header", "POST", P, H(), {"name": "x"})
+    R("proj create empty body", "POST", P, ADMIN(), {})
+    R("proj create no body", "POST", P, ADMIN())
+    R("proj create bad json", "POST", P, ADMIN(), content=b"{nope", ctype="application/json")
+    R("proj create wrong types", "POST", P, ADMIN(), {"name": 5, "description": [], "git_url": None})
+    R("proj create not object", "POST", P, ADMIN(), [1])
+    pr = R("proj create", "POST", P, ADMIN(), {"name": "Proj A", "description": "d", "source_type": "git",
+                                                "git_url": "https://example/x.git", "git_branch": "dev", "extra": 1}) or {}
+    pid = pr.get("id", "missing")
+    R("proj create automation role", "POST", P, AUTO(), {"name": "Proj B é"})
+    R("proj get", "GET", f"{P}/{pid}", OPER())
+    R("proj get 404", "GET", f"{P}/nope", OPER())
+    R("proj get no user", "GET", f"{P}/{pid}", H())
+    R("proj put operator", "PUT", f"{P}/{pid}", OPER(), {"name": "n"})
+    R("proj put 404", "PUT", f"{P}/nope", ADMIN(), {"name": "n"})
+    R("proj put", "PUT", f"{P}/{pid}", ADMIN(), {"name": "Renamed", "description": None, "git_url": "ignored"})
+    R("proj put empty", "PUT", f"{P}/{pid}", ADMIN(), {})
+    R("proj put wrong type", "PUT", f"{P}/{pid}", ADMIN(), {"name": 1})
+    R("proj patch 405", "PATCH", f"{P}/{pid}", ADMIN(), {})
+    R("proj delete operator", "DELETE", f"{P}/{pid}", OPER())
+    R("proj delete 404", "DELETE", f"{P}/nope", ADMIN())
+    R("proj delete", "DELETE", f"{P}/{pid}", SUPER())
+    R("proj list after", "GET", P, OPER())
+
+    # ------------------------------------------------------------ job templates: read / write
+    T = f"{V}/job-templates"
+    R("tpl list", "GET", T, OPER())
+    R("tpl list quick", "GET", f"{T}?quick_action=true", OPER())
+    R("tpl list not quick", "GET", f"{T}?quick_action=0", OPER())
+    R("tpl list bad quick", "GET", f"{T}?quick_action=maybe", OPER())
+    R("tpl list no user no caller", "GET", T, H())
+    R("tpl list zabbix caller", "GET", f"{T}?quick_action=true", H(caller=("zabbix-integration-service", "ZABBIX")))
+    R("tpl list inventory caller", "GET", f"{T}/t-ok", H(caller=("inventory-service", "INVENTORY")))
+    R("tpl list rogue caller", "GET", T, H(caller=("zabbix-integration-service", "ROGUE")))
+    R("tpl list posture caller not allowed", "GET", T, H(caller=("posture-service", "ROGUE")))
+    R("tpl list junk caller", "GET", T, H(**{"X-Caller-Token": "junk"}))
+    R("tpl get", "GET", f"{T}/t-args", OPER())
+    R("tpl get disabled", "GET", f"{T}/t-off", OPER())
+    R("tpl get 404", "GET", f"{T}/nope", OPER())
+    R("tpl create operator", "POST", T, OPER(), {"project_id": "prj-a1", "name": "n", "action_type": "bash_script"})
+    R("tpl create no user id", "POST", T, H(), {"project_id": "prj-a1", "name": "n", "action_type": "bash_script"})
+    R("tpl create empty", "POST", T, ADMIN(), {})
+    R("tpl create wrong types", "POST", T, ADMIN(), {
+        "project_id": 1, "name": None, "action_type": "bash_script", "target_host_ids": "h", "survey_schema": [],
+        "timeout_seconds": "x", "retry_count": 1.5, "quick_action": "maybe", "chain_steps": [1], "allowed_param_keys": [1]})
+    R("tpl create coerced types", "POST", T, ADMIN(), {
+        "project_id": "prj-a1", "name": "Coerced", "action_type": "bash_script", "timeout_seconds": "15", "retry_count": 2.0,
+        "quick_action": "yes", "enabled": 0, "max_parallel": True})
+    R("tpl create builtin action", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "n", "action_type": "package_ops"})
+    R("tpl create reserved params", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "n", "action_type": "bash_script",
+                                                         "default_params": {"_b": 1, "_a": 2, "ok": 3}})
+    R("tpl create bad project", "POST", T, ADMIN(), {"project_id": "nope", "name": "n", "action_type": "bash_script"})
+    tc = R("tpl create full", "POST", T, ADMIN(), {
+        "project_id": "prj-a1", "name": "Full é", "description": "desc", "action_type": "ansible_playbook",
+        "playbook_path": "site.yml", "script_content": "- hosts: all\n", "target_scope": "group", "target_host_ids": ["h1", "h2"],
+        "target_host_group_id": "g1", "credential_id": "c1", "subject_credential_id": "s1",
+        "survey_schema": {"fields": [{"name": "a"}]}, "default_params": {"z": 1, "a": [1, {"b": None}], "f": 1.50},
+        "allowed_param_keys": ["z", "a"], "quick_action": True, "enabled": True, "timeout_seconds": 120, "retry_count": 1,
+        "retry_delay_seconds": 5, "max_parallel": 4, "forks": 10, "requires_approval": True, "approver_role": "superadmin",
+        "chain_steps": [{"template_id": "t-ok"}], "unknown_field": 1}) or {}
+    tid = tc.get("id", "missing")
+    R("tpl create minimal automation", "POST", T, AUTO(), {"project_id": "prj-a1", "name": "Min", "action_type": "chain"})
+    R("tpl put operator", "PUT", f"{T}/t-edit", OPER(), {"name": "x"})
+    R("tpl put 404", "PUT", f"{T}/nope", ADMIN(), {"name": "x"})
+    R("tpl put reserved", "PUT", f"{T}/t-edit", ADMIN(), {"default_params": {"_x": 1}})
+    R("tpl put to builtin action", "PUT", f"{T}/t-edit", ADMIN(), {"action_type": "host_reboot"})
+    R("tpl put", "PUT", f"{T}/t-edit", ADMIN2(), {"name": "Edited", "script_content": "echo edited", "default_params": {"b": 2},
+                                                   "timeout_seconds": 30, "enabled": False, "approver_role": None,
+                                                   "target_host_ids": ["h9"], "chain_steps": []})
+    R("tpl put same editor again", "PUT", f"{T}/t-edit", ADMIN2(), {"enabled": True})
+    R("tpl put original editor", "PUT", f"{T}/t-edit", H("ed-1", "admin"), {"description": "again"})
+    R("tpl put empty", "PUT", f"{T}/t-edit", ADMIN(), {})
+    R("tpl put wrong type", "PUT", f"{T}/t-edit", ADMIN(), {"retry_count": "many"})
+    R("tpl put builtin keeps action", "PUT", f"{T}/{p.pkg_tpl}", ADMIN(), {"action_type": "bash_script", "description": "still builtin"})
+    R("tpl put builtin reserved", "PUT", f"{T}/{p.pkg_tpl}", ADMIN(), {"default_params": {"_x": 1}})
+    R("tpl get created", "GET", f"{T}/{tid}", OPER())
+    R("tpl delete operator", "DELETE", f"{T}/t-del", OPER())
+    R("tpl delete 404", "DELETE", f"{T}/nope", ADMIN())
+    R("tpl delete", "DELETE", f"{T}/t-del", ADMIN())
+    R("tpl delete created", "DELETE", f"{T}/{tid}", ADMIN())
+
+    # ------------------------------------------------------------ import-playbook (validation; one live miss)
+    I = f"{T}/import-playbook"
+    R("import operator", "POST", I, OPER(), {"url": "https://github.com/a/b/blob/main/x.yml"})
+    R("import no body", "POST", I, ADMIN(), {})
+    R("import http", "POST", I, ADMIN(), {"url": "http://github.com/a/b/blob/main/x.yml"})
+    R("import other host", "POST", I, ADMIN(), {"url": "https://evil.example/a/b/blob/main/x.yml"})
+    R("import userinfo trick", "POST", I, ADMIN(), {"url": "https://github.com@evil.example/a/b/blob/main/x.yml"})
+    R("import host case", "POST", I, ADMIN(), {"url": "https://GitHub.com/a/b"})
+    R("import not blob", "POST", I, ADMIN(), {"url": "https://github.com/a/b/tree/main/x.yml"})
+    R("import short path", "POST", I, ADMIN(), {"url": "https://github.com/a/b/blob/main"})
+    R("import junk", "POST", I, ADMIN(), {"url": "not a url"})
+    R("import number", "POST", I, ADMIN(), {"url": 5})
+    R("import live 404", "POST", I, ADMIN(),
+      {"url": "https://raw.githubusercontent.com/seyalrun-parity-no-such-owner/none/main/none.yml"})
+
+    # ------------------------------------------------------------ schedules
+    S = f"{V}/schedules"
+    R("sch list", "GET", S, OPER())
+    R("sch list no user", "GET", S, H())
+    R("sch get", "GET", f"{S}/sch-seed", OPER())
+    R("sch get 404", "GET", f"{S}/nope", OPER())
+    R("sch create operator", "POST", S, OPER(), {"job_template_id": "t-ok", "name": "n", "cron_expression": "* * * * *"})
+    R("sch create no user id", "POST", S, H(), {"job_template_id": "t-ok", "name": "n", "cron_expression": "* * * * *"})
+    R("sch create empty", "POST", S, ADMIN(), {})
+    R("sch create wrong types", "POST", S, ADMIN(), {"job_template_id": 1, "name": [], "cron_expression": None,
+                                                    "params_override": [], "enabled": "maybe", "timezone": 1})
+    R("sch create bad cron", "POST", S, ADMIN(), {"job_template_id": "t-ok", "name": "n", "cron_expression": "61 * * * *"})
+    R("sch create cron words", "POST", S, ADMIN(), {"job_template_id": "t-ok", "name": "n", "cron_expression": "every day"})
+    R("sch create reserved", "POST", S, ADMIN(), {"job_template_id": "t-ok", "name": "n", "cron_expression": "* * * * *",
+                                                 "params_override": {"_b": 1, "_a": 1}})
+    R("sch create bad template", "POST", S, ADMIN(), {"job_template_id": "nope", "name": "n", "cron_expression": "* * * * *"})
+    sc = R("sch create", "POST", S, ADMIN(), {"job_template_id": "t-ok", "name": "Nightly", "cron_expression": "0 3 * * 1-5",
+                                              "timezone": "Asia/Kolkata", "params_override": {"k": "v"}, "enabled": False}) or {}
+    sid = sc.get("id", "missing")
+    R("sch create defaults", "POST", S, AUTO(), {"job_template_id": "t-fail", "name": "Hourly", "cron_expression": "@hourly"})
+    R("sch create six fields", "POST", S, ADMIN(), {"job_template_id": "t-ok", "name": "Sec", "cron_expression": "0 0 1 1 * 30"})
+    R("sch put operator", "PUT", f"{S}/{sid}", OPER(), {"name": "x"})
+    R("sch put 404", "PUT", f"{S}/nope", ADMIN(), {"name": "x"})
+    R("sch put bad cron", "PUT", f"{S}/{sid}", ADMIN(), {"cron_expression": "bad"})
+    R("sch put reserved", "PUT", f"{S}/{sid}", ADMIN(), {"params_override": {"_x": 1}})
+    R("sch put", "PUT", f"{S}/{sid}", ADMIN2(), {"name": "Renamed", "cron_expression": "*/10 * * * *", "enabled": True,
+                                                 "params_override": {"n": 1}, "timezone": "UTC"})
+    R("sch put name only", "PUT", f"{S}/{sid}", ADMIN(), {"name": "Again"})
+    R("sch put empty cron", "PUT", f"{S}/{sid}", ADMIN(), {"cron_expression": ""})
+    R("sch delete operator", "DELETE", f"{S}/{sid}", OPER())
+    R("sch delete 404", "DELETE", f"{S}/nope", ADMIN())
+    R("sch delete", "DELETE", f"{S}/{sid}", ADMIN())
+    R("sch list after", "GET", S, OPER())
+
+    # ------------------------------------------------------------ job runs: read
+    J = f"{V}/job-runs"
+    R("runs list", "GET", J, OPER())
+    R("runs list no user", "GET", J, H())
+    R("runs list by template", "GET", f"{J}?job_template_id=t-ok", OPER())
+    R("runs list by status", "GET", f"{J}?status=failed", OPER())
+    R("runs list by parent", "GET", f"{J}?parent_run_id=seed-done", OPER())
+    R("runs list combined none", "GET", f"{J}?status=success&job_template_id=t-fail", OPER())
+    R("runs list empty filters", "GET", f"{J}?status=&job_template_id=", OPER())
+    R("run get", "GET", f"{J}/seed-done", OPER())
+    R("run get child", "GET", f"{J}/seed-child", OPER())
+    R("run get 404", "GET", f"{J}/nope", OPER())
+    R("run get no user", "GET", f"{J}/seed-done", H())
+
+    # ------------------------------------------------------------ run a template: validation
+    run = lambda t: f"{T}/{t}/run"  # noqa: E731
+    R("run no user id", "POST", run("t-ok"), H(), {})
+    R("run no body", "POST", run("t-ok"), OPER())
+    R("run wrong types", "POST", run("t-ok"), OPER(), {"params": [], "target_host_ids": "h", "credential_mode": 1,
+                                                       "host_credentials": {"h": 1}, "dry_run": "maybe"})
+    R("run 404", "POST", run("nope"), OPER(), {})
+    R("run disabled", "POST", run("t-off"), OPER(), {})
+    R("run builtin", "POST", run(p.pkg_tpl), OPER(), {})
+    R("run param not allowed", "POST", run("t-args"), OPER(), {"params": {"who": "bob", "evil": 1}})
+    R("run reserved param", "POST", run("t-args"), OPER(), {"params": {"_credential_id": "x"}})
+    R("run code param", "POST", run("t-args"), OPER(), {"params": {"script_content": "echo pwned"}})
+    R("run survey pattern", "POST", run("t-args"), OPER(), {"params": {"who": "BOB"}})
+    R("run survey blank", "POST", run("t-args"), OPER(), {"params": {"who": "  "}})
+    R("run survey dropdown", "POST", run("t-args"), OPER(), {"params": {"who": "bob", "env": "qa"}})
+    R("run unknown executor", "POST", run("t-unknown"), OPER(), {})
+
+    # ------------------------------------------------------------ runner end to end
+    R("run ok", "POST", run("t-ok"), OPER(), {})
+    R("run ok as machine-less admin with options", "POST", run("t-ok"), ADMIN(),
+      {"target_host_ids": [], "target_host_group_id": "grp-1", "credential_mode": "all", "credential_id": "c-9",
+       "host_credentials": {"h": "c"}, "dry_run": False})
+    R("run dry run", "POST", run("t-ok"), OPER(), {"dry_run": True, "credential_mode": "per_host", "host_credentials": {"h1": "c1"}})
+    R("run fail", "POST", run("t-fail"), OPER(), {})
+    R("run output cap", "POST", run("t-many"), OPER(), {})
+    R("run retry", "POST", run("t-retry"), OPER(), {})
+    R("run template timeout", "POST", run("t-slow"), OPER(), {})
+    R("run platform timeout caps template", "POST", run("t-slow-cap"), OPER(), {})
+    R("run survey args", "POST", run("t-args"), OPER(), {"params": {"who": "it's bob", "extra": "x"}})
+    R("run survey defaults", "POST", run("t-args"), OPER(), {})
+    R("run empty script", "POST", run("t-empty"), OPER(), {})
+    R("run remote without hosts", "POST", run("t-nohost"), OPER(), {})
+    R("run account template takes subject", "POST", run("t-acct"), OPER(), {"target_host_ids": []})
+    R("run empty mode string", "POST", run("t-ok"), OPER(), {"credential_mode": ""})
+
+    # busy guard + cancel while running
+    slow = R("run slow (left running)", "POST", run("t-slow-cap"), OPER(), {}, wait=False) or {}
+    R("run busy", "POST", run("t-slow-cap"), OPER(), {}, wait=False)
+    time.sleep(1.0)
+    R("cancel running", "DELETE", f"{J}/{slow.get('run_id', 'missing')}", OPER())
+    R("cancel again", "DELETE", f"{J}/{slow.get('run_id', 'missing')}", OPER())
+    time.sleep(5)  # the cancelled run's executor ends on the platform timeout and writes its own end
+    R("cancelled run afterwards", "GET", f"{J}/{slow.get('run_id', 'missing')}", OPER())
+    R("cancel 404", "DELETE", f"{J}/nope", OPER())
+    R("cancel finished", "DELETE", f"{J}/seed-done", OPER())
+    R("cancel rejected", "DELETE", f"{J}/seed-rejected", OPER())
+    R("cancel timeout status", "DELETE", f"{J}/seed-timeout", OPER())
+    R("cancel no token", "DELETE", f"{J}/seed-done")
+
+    # ------------------------------------------------------------ chains
+    R("chain ok", "POST", run("t-chain"), OPER(), {})
+    R("chain stops", "POST", run("t-chain-stop"), OPER(), {})
+    R("chain continues", "POST", run("t-chain-cont"), OPER(), {})
+    R("chain approval step blocked", "POST", run("t-chain-appr"), OPER(), {})
+    R("chain approval step admin", "POST", run("t-chain-appr"), ADMIN(), {})
+    R("chain prod step blocked", "POST", run("t-chain-prod"), OPER(), {})
+    R("chain prod step admin", "POST", run("t-chain-prod"), ADMIN(), {})
+    R("chain empty", "POST", run("t-chain-empty"), OPER(), {})
+    R("runs list children of last chain", "GET", f"{J}?status=success&job_template_id=t-many", OPER())
+
+    # ------------------------------------------------------------ approval gate
+    pa = R("run needs approval", "POST", run("t-appr"), OPER(), {}) or {}
+    rid = pa.get("run_id", "missing")
+    R("run needs approval busy", "POST", run("t-appr"), OPER(), {})
+    A = lambda r: f"{J}/{r}/approve"  # noqa: E731
+    X = lambda r: f"{J}/{r}/reject"   # noqa: E731
+    R("approve no token", "POST", A(rid))
+    R("approve no user", "POST", A(rid), H())
+    R("approve 404", "POST", A("nope"), ADMIN())
+    R("approve not pending", "POST", A("seed-done"), ADMIN())
+    R("approve operator", "POST", A(rid), H("user-9", "operator"))
+    R("approve vouched write is not admin", "POST", A(rid), VOUCHED())
+    R("approve own run", "POST", A(rid), H("user-1", "admin"))
+    R("approve before versions", "POST", A("seed-pa-nover"), ADMIN())
+    R("approve stale hook", "POST", A("seed-pa-hook"), ADMIN())
+    R("approve audit down", "POST", A(rid), H("noaudit-1", "admin"))
+    R("approve", "POST", A(rid), H("admin-1", "admin", name="Ada"))
+    R("approve twice", "POST", A(rid), ADMIN())
+    R("approved run", "GET", f"{J}/{rid}", OPER())
+
+    pa2 = R("run needs approval again", "POST", run("t-appr"), OPER(), {}) or {}
+    rid2 = pa2.get("run_id", "missing")
+    R("template edited while waiting", "PUT", f"{T}/t-appr", ADMIN2(), {"script_content": "echo changed"})
+    R("approve after edit", "POST", A(rid2), ADMIN())
+    R("reject no user", "POST", X(rid2), H())
+    R("reject 404", "POST", X("nope"), ADMIN())
+    R("reject not pending", "POST", X("seed-done"), ADMIN())
+    R("reject other operator", "POST", X(rid2), H("user-9", "operator"), {"reason": "no"})
+    R("reject wrong type", "POST", X(rid2), ADMIN(), {"reason": 5})
+    R("reject own with reason", "POST", X(rid2), H("user-1", "operator", name="Uma"), {"reason": "changed my mind"})
+    R("reject twice", "POST", X(rid2), ADMIN(), {})
+    pa3 = R("run needs approval third", "POST", run("t-appr"), OPER(), {}) or {}
+    R("reject admin no body", "POST", X(pa3.get("run_id", "missing")), ADMIN())
+    R("rerun rejected", "POST", f"{J}/{pa3.get('run_id', 'missing')}/rerun", OPER())
+
+    ps = R("run needs superadmin", "POST", run("t-appr-super"), OPER(), {}) or {}
+    R("approve superadmin-only as admin", "POST", A(ps.get("run_id", "missing")), ADMIN())
+    R("reject superadmin-only as admin", "POST", X(ps.get("run_id", "missing")), ADMIN(), {})
+    R("approve superadmin-only", "POST", A(ps.get("run_id", "missing")), SUPER())
+    R("run approval waived for admin", "POST", run("t-appr"), ADMIN(), {})
+    R("run approval not waived for vouched", "POST", run("t-appr-super"), VOUCHED(), {})
+    R("run prod host operator", "POST", run("t-prod"), OPER(), {})
+    R("run prod host busy for admin", "POST", run("t-prod"), ADMIN(), {})
+    R("run prod override hosts", "POST", run("t-ok"), OPER(), {"target_host_ids": ["prod-7", "h-1"]})
+    R("run inventory down fails closed", "POST", run("t-ok"), OPER(), {"target_host_ids": ["invdown-1"]})
+    R("run inventory junk", "POST", run("t-ok"), OPER(), {"target_host_ids": ["invjunk-1"]})
+
+    # ------------------------------------------------------------ rerun
+    RR = lambda r: f"{J}/{r}/rerun"  # noqa: E731
+    R("rerun no user", "POST", RR("seed-done"), H())
+    R("rerun 404", "POST", RR("nope"), OPER())
+    R("rerun disabled template", "POST", RR("seed-off"), OPER())
+    R("rerun builtin", "POST", RR("seed-pkg"), OPER())
+    R("rerun hook", "POST", RR("seed-hook"), OPER())
+    R("rerun not finished", "POST", RR("seed-pa-nover"), OPER())
+    R("rerun", "POST", RR("seed-done"), OPER())
+    R("rerun scheduled failure", "POST", RR("seed-failed"), H("user-3", "operator"))
+    R("rerun cancelled", "POST", RR("seed-cancelled"), OPER())
+    R("rerun timeout status", "POST", RR("seed-timeout"), OPER())
+    R("rerun of gated template", "POST", RR(rid), OPER())
+    R("rerun of gated template admin", "POST", RR(rid), ADMIN())
+
+    # ------------------------------------------------------------ what is left
+    R("runs list end", "GET", f"{J}?status=pending_approval", OPER())
+    R("notifications of user-1", "GET", f"{V}/notifications", OPER())
+    R("metrics", "GET", "/metrics")
+
+
+def metrics_shape(text):
+    """/metrics: the metric names and label sets (counts and timings differ by run)."""
+    names = set()
+    for line in (text or "").splitlines():
+        if line.startswith("#"):
+            names.add(" ".join(line.split()[:4]))
+        elif line.strip():
+            names.add(re.sub(r"\s+[-+0-9.eE]+(inf|nan)?$", "", line.strip()))
+    return sorted(names)
+
+
+def main():
+    results = {}
+    for side in ("py", "rs"):
+        p = Phase(side)
+        p.seed()
+        scenario(p)
+        p.settle()
+        results[side] = p.out
+    fails = known = 0
+    names = [n for n in results["py"] if not ONLY or ONLY in n]
+    for n in names:
+        a, b = results["py"].get(n), results["rs"].get(n)
+        if n == "metrics" and a and b:
+            a = {**a, "body": metrics_shape(a["body"])}
+            b = {**b, "body": metrics_shape(b["body"])}
+        if a == b:
+            print(f"ok {n}")
+            continue
+        if n.startswith("KNOWN:"):
+            known += 1
+            print(f"--- {n} (not counted)\n  py: {json.dumps(a)[:900]}\n  rs: {json.dumps(b)[:900]}")
+            continue
+        fails += 1
+        print(f"--- DIFF {n}")
+        for k in sorted(set(a or {}) | set(b or {})):
+            va, vb = (a or {}).get(k), (b or {}).get(k)
+            if va == vb:
+                continue
+            if isinstance(va, dict) and isinstance(vb, dict):
+                for kk in sorted(set(va) | set(vb)):
+                    if va.get(kk) != vb.get(kk):
+                        print(f"  {k}.{kk}\n    py: {json.dumps(va.get(kk))[:1500]}\n    rs: {json.dumps(vb.get(kk))[:1500]}")
+            elif isinstance(va, list) and isinstance(vb, list):
+                print(f"  {k} (py {len(va)} entries, rs {len(vb)})")
+                for i in range(max(len(va), len(vb))):
+                    ea, eb = (va[i] if i < len(va) else None), (vb[i] if i < len(vb) else None)
+                    if ea != eb:
+                        print(f"    [{i}] py: {json.dumps(ea)[:900]}\n    [{i}] rs: {json.dumps(eb)[:900]}")
+            else:
+                print(f"  {k}\n    py: {json.dumps(va)[:1500]}\n    rs: {json.dumps(vb)[:1500]}")
+    print(f"cases: {len(names)}, known differences: {known}")
+    print(f"FAILS: {fails}")
+
+
+main()

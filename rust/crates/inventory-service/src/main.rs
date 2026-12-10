@@ -65,6 +65,10 @@ impl Ctx {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum R {
+    OpenApi,
+    Docs,
+    DocsRedirect,
+    Redoc,
     HostsList,
     HostCreate,
     HostGet,
@@ -134,6 +138,10 @@ enum R {
 
 /// In the order FastAPI registers them (it decides which `Allow` a 405 carries).
 const ROUTES: &[(&str, &str, R)] = &[
+    ("GET", "/openapi.json", R::OpenApi),
+    ("GET", "/docs", R::Docs),
+    ("GET", "/docs/oauth2-redirect", R::DocsRedirect),
+    ("GET", "/redoc", R::Redoc),
     ("GET", "/api/v1/hosts", R::HostsList),
     ("POST", "/api/v1/hosts", R::HostCreate),
     ("GET", "/api/v1/hosts/{p}", R::HostGet),
@@ -287,6 +295,15 @@ async fn plugins(c: &Ctx) -> Res<Response> {
     Ok(r)
 }
 
+/// FastAPI's default documentation routes, captured byte for byte from the Python service (GET
+/// /openapi.json, /docs, /docs/oauth2-redirect, /redoc; refresh after a model change): the schema describes the Python models, which
+/// this port answers to unchanged.
+fn static_doc(body: &'static str, ctype: &'static str) -> Response {
+    let mut r = Response::new(Body::from(body));
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
+    r
+}
+
 async fn handle(c: Ctx, r: R, caps: Vec<String>, body: Body) -> Res<Response> {
     let raw = if needs_body(r) {
         match axum::body::to_bytes(body, MAX_BODY).await {
@@ -299,6 +316,10 @@ async fn handle(c: Ctx, r: R, caps: Vec<String>, body: Body) -> Res<Response> {
     let p0 = caps.first().cloned().unwrap_or_default();
     let p1 = caps.get(1).cloned().unwrap_or_default();
     match r {
+        R::OpenApi => Ok(static_doc(include_str!("docs/openapi.json"), "application/json")),
+        R::Docs => Ok(static_doc(include_str!("docs/docs.html"), "text/html; charset=utf-8")),
+        R::DocsRedirect => Ok(static_doc(include_str!("docs/oauth2-redirect.html"), "text/html; charset=utf-8")),
+        R::Redoc => Ok(static_doc(include_str!("docs/redoc.html"), "text/html; charset=utf-8")),
         R::HostsList => hosts::list_hosts(&c).await,
         R::HostCreate => hosts::create_host(&c, &raw).await,
         R::HostGet => hosts::get_host(&c, &p0).await,
@@ -375,6 +396,7 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string());
+    let (peer, scheme) = proxy_headers(peer, &parts.headers);
     match route(parts.method.as_str(), &path) {
         Routed::Hit(r, caps) => {
             let ctx = Ctx { s, headers: parts.headers, query, peer };
@@ -400,7 +422,7 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
                 if ROUTES.iter().any(|(_, pat, _)| path_match(pat, stripped).is_some()) {
                     let host = parts.headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost");
                     let loc = format!(
-                        "http://{host}{}{}",
+                        "{scheme}://{host}{}{}",
                         raw_path.trim_end_matches('/'),
                         parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default()
                     );
@@ -415,6 +437,55 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
             detail_response(404, "Not Found")
         }
     }
+}
+
+/// uvicorn's ProxyHeadersMiddleware with its default trust list (FORWARDED_ALLOW_IPS unset =
+/// "127.0.0.1"): a peer at 127.0.0.1 may name the client (X-Forwarded-For, the first untrusted
+/// host from the right, else the leftmost) and the scheme (X-Forwarded-Proto). Repeated headers:
+/// the last one wins, as `dict(scope["headers"])` keeps it.
+fn proxy_headers(peer: Option<String>, headers: &HeaderMap) -> (Option<String>, &'static str) {
+    let trusted_list = std::env::var("FORWARDED_ALLOW_IPS").unwrap_or_else(|_| "127.0.0.1".into());
+    let trusted_list: Vec<String> = trusted_list.split(',').map(|x| x.trim().to_string()).collect();
+    let always = trusted_list.iter().any(|t| t == "*");
+    let trusted = |h: &str| -> bool {
+        if always {
+            return true;
+        }
+        if h.is_empty() {
+            return false;
+        }
+        match h.parse::<std::net::IpAddr>() {
+            Ok(ip) => trusted_list.iter().any(|t| t.parse::<std::net::IpAddr>().map(|x| x == ip).unwrap_or(false)),
+            Err(_) => trusted_list.iter().any(|t| t == h),
+        }
+    };
+    let latin1 = |v: &HeaderValue| v.as_bytes().iter().map(|&b| b as char).collect::<String>();
+    let mut scheme = "http";
+    let Some(p) = peer.clone() else { return (peer, scheme) };
+    if !trusted(&p) {
+        return (peer, scheme);
+    }
+    if let Some(v) = headers.get_all("x-forwarded-proto").iter().last() {
+        scheme = match latin1(v).trim() {
+            "http" => "http",
+            "https" => "https",
+            "ws" => "ws",
+            "wss" => "wss",
+            _ => scheme,
+        };
+    }
+    if let Some(v) = headers.get_all("x-forwarded-for").iter().last() {
+        let hosts: Vec<String> = latin1(v).split(',').map(|x| x.trim().to_string()).collect();
+        let host = if always {
+            hosts[0].clone()
+        } else {
+            hosts.iter().rev().find(|h| !trusted(h)).cloned().unwrap_or_else(|| hosts[0].clone())
+        };
+        if !host.is_empty() {
+            return (Some(host), scheme);
+        }
+    }
+    (peer, scheme)
 }
 
 // ---------------------------------------------------------------- layers
@@ -516,6 +587,7 @@ pub fn load_cfg() -> Cfg {
         automation_service_url: env("AUTOMATION_SERVICE_URL", "http://automation-service:8105"),
         zabbix_api_url: env("ZABBIX_API_URL", ""),
         zabbix_api_token: env("ZABBIX_API_TOKEN", ""),
+        log_dir: env("LOG_SHIP_DIR", "/var/log/seyalrun"),
         log_ship_interval_seconds: env_parse("LOG_SHIP_INTERVAL_SECONDS", 15.0, "a number"),
         local_token_file: env("VAULT_LOCAL_TOKEN_FILE", "/tmp/seyalrun-vault-local.token"),
     }

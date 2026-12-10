@@ -1,13 +1,4 @@
-                // Python: everything from secret.get(...) to the public key is inside try/except.
-                let pk: Result<String, String> = match &secret {
-                    Value::Object(m) => match m.get("private_key") {
-                        None => Ok(String::new()),
-                        Some(Value::String(k)) => Ok(k.clone()),
-                        Some(other) => Err(format!("'{}' object has no attribute 'encode'", py_type(other))),
-                    },
-                    other => Err(format!("'{}' object has no attribute 'get'", py_type(other))),
-                };
-                let public = match tokio::task::spawn_blocking(move || pk.and_then(|k| openssh_public_line(&k))).await {//! Account management: app/_account_ops.py and the executors account_push, rotate_secret,
+//! Account management: app/_account_ops.py and the executors account_push, rotate_secret,
 //! disable_account and remove_account (app/plugins/executors/*.py).
 
 use crate::approval::seg;
@@ -504,7 +495,8 @@ impl Executor for RotateSecretExecutor {
         };
         let sid = py_str(&subject_cred_id);
         let tok = s.token("inventory-service");
-        // The subject and admin logins are fetched without masking registration (as in Python).
+        // Hardening over Python (rotate_secret.py fetches these without `_masking`): the subject and
+        // admin secrets are registered, so a host that echoes one cannot put it in the run output.
         let r = inv_get(s, &format!("/api/v1/internal/credentials/{}/secret", seg(&sid)), None, &tok, true).await?;
         if r.status().as_u16() != 200 {
             return Ok(RunResult::new(
@@ -514,6 +506,9 @@ impl Executor for RotateSecretExecutor {
             ));
         }
         let subject = json(r).await?;
+        if let Some(sec) = subject.get("secret") {
+            publish.register_secret_dict(sec);
+        }
         let mut targets: Vec<(Value, Option<Value>)> = Vec::new();
         for hid in &req.target_host_ids {
             let resp = inv_get(s, &format!("/api/v1/internal/hosts/{}", seg(hid)), None, &tok, false).await?;
@@ -532,7 +527,11 @@ impl Executor for RotateSecretExecutor {
                 )
                 .await?;
                 if ar.status().as_u16() == 200 {
-                    admin = Some(json(ar).await?);
+                    let a = json(ar).await?;
+                    if let Some(sec) = a.get("secret") {
+                        publish.register_secret_dict(sec);
+                    }
+                    admin = Some(a);
                 }
             }
             targets.push((json(resp).await?, admin));

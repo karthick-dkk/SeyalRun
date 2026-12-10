@@ -34,6 +34,11 @@ libc = "0.2"
 tempfile = "3"
 serde_yaml = "0.9"
 russh = "0.54"
+aes = "0.8"
+cbc = "0.1"
+md5 = "0.7"
+sha1 = "0.10"
+flate2 = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 

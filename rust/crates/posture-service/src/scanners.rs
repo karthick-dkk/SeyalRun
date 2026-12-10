@@ -1101,7 +1101,8 @@ pub mod generic {
         let Value::Object(m) = c else {
             return Ok(());
         };
-        let r = or_(&[dg(m, "bom-ref"), dg(m, "purl"), &s("")]);
+        let empty = s("");
+        let r = or_(&[dg(m, "bom-ref"), dg(m, "purl"), &empty]);
         let r = if truthy(r) { py_str(r) } else { String::new() };
         if !r.is_empty() {
             out.insert(r, (clip(dg(m, "name"), 255), clip(dg(m, "version"), 255)));
@@ -1280,8 +1281,9 @@ pub mod generic {
             }
         }
         let (pname, pver) = purl(&if truthy(&uri) { py_str(&uri) } else { String::new() });
+        let pname_v = s(&pname);
         let package = clip(
-            if truthy(&pkg_v) { &pkg_v } else { &s(&pname) },
+            if truthy(&pkg_v) { &pkg_v } else { &pname_v },
             255,
         );
         let installed = {
@@ -1477,7 +1479,7 @@ pub mod generic {
         let mut sarif: Vec<ScanRecord> = Vec::new();
         let mut bom_format = String::new();
         let (mut saw_runs, mut saw_vulns) = (false, false);
-        let body = || -> LR<()> {
+        let mut body = || -> LR<()> {
             let fp = open_text(path).map_err(|e| LzErr::Fail(io_fail(&e)))?;
             let mut lz = Lazy::new(fp);
             let mut m = Members::default();
@@ -3932,14 +3934,11 @@ pub mod xml {
             let mut attr = |j: &mut usize, want: &[u8], need_ws: bool| -> Result<Option<(usize, String)>, usize> {
                 let before = *j;
                 skip(j);
+                if *j >= body.len() || !body[*j..].starts_with(want) {
+                    return Ok(None);
+                }
                 if need_ws && *j == before {
                     return Err(abs + *j);
-                }
-                if *j >= body.len() {
-                    return Ok(None);
-                }
-                if !body[*j..].starts_with(want) {
-                    return Ok(None);
                 }
                 *j += want.len();
                 skip(j);

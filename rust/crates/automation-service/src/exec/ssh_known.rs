@@ -344,7 +344,8 @@ mod tests {
         assert_eq!(keys(&kh, "plain", "", 2222), 1); // retried without the port
         assert_eq!(keys(&kh, "plain", "", 22), 1);
         assert_eq!(keys(&kh, "web-1", "", 2222), 1);
-        assert_eq!(keys(&kh, "web-bad1", "", 2222), 0);
+        // asyncssh 2.24 answers 1 here: "!web-bad*" is matched against "[web-bad1]:2222".
+        assert_eq!(keys(&kh, "web-bad1", "", 2222), 1);
         assert_eq!(keys(&kh, "x", "10.1.2.3", 22), 1); // CIDR on the peer address
         assert_eq!(keys(&kh, "x", "11.1.2.3", 22), 0);
         assert_eq!(kh.lookup("rv", "", 22).revoked.len(), 1);

@@ -25,6 +25,26 @@ mod pyval;
 mod routes;
 mod scanning;
 mod state;
+mod feedbundle;
+mod findings_core;
+mod jsonstream;
+mod pluginbase;
+mod policy_pure;
+mod refs;
+mod risk;
+mod rollout_core;
+mod scanners;
+mod scanutil;
+mod serverpolicy;
+mod vercmp;
+mod changes;
+mod changes_core;
+mod changes_engine;
+mod feeds;
+mod findings;
+mod policies;
+mod policy_engine;
+mod rollout_engine;
 
 use axum::{
     body::Body,
@@ -170,6 +190,18 @@ async fn handle(c: &Ctx, m: &str, t: &str, cap: Vec<String>, raw: &[u8]) -> Res<
     if let Some(r) = patching::handle(c, m, t, &cap, raw).await {
         return r;
     }
+    if let Some(r) = feeds::handle(c, m, t, &cap, raw).await {
+        return r;
+    }
+    if let Some(r) = findings::handle(c, m, t, &cap, raw).await {
+        return r;
+    }
+    if let Some(r) = policies::handle(c, m, t, &cap, raw).await {
+        return r;
+    }
+    if let Some(r) = changes::handle(c, m, t, &cap, raw).await {
+        return r;
+    }
     match (m, t) {
         ("GET", "/health") => health(c).await,
         ("GET", "/metrics") => metrics(c).await,
@@ -195,7 +227,16 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
                 Ok(b) => b,
                 Err(_) => return Fail::Http(413, "Request body too large".into()).into_response(),
             };
-            match handle(&ctx, m, t, cap, &raw).await {
+            // A body nested deeper than our parser goes (pyval MAX_DEPTH) but within what CPython's
+            // json accepts parses fine in Python; its validation error then echoes the input and
+            // jsonable_encoder hits RecursionError: an unhandled 500, after the dependencies ran.
+            let deep = deep_json_body(&parts.headers, &raw);
+            let res = if deep { handle(&ctx, m, t, cap, b"[]").await } else { handle(&ctx, m, t, cap, &raw).await };
+            let res = match res {
+                Err(Fail::Validation(_)) if deep => Err(Fail::Unhandled),
+                r => r,
+            };
+            match res {
                 Ok(r) => r,
                 Err(f) => {
                     if matches!(f, Fail::Unhandled) {
@@ -218,6 +259,51 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
         audit_after(&ctx, &method, &path, resp.status().as_u16()).await;
     }
     resp
+}
+
+/// Max nesting of [ / { outside strings (iterative; the body may be too deep to parse).
+fn json_depth(raw: &[u8]) -> usize {
+    let (mut d, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
+    for &b in raw {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'[' | b'{' => {
+                d += 1;
+                max = max.max(d);
+            }
+            b']' | b'}' => d = d.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+/// CPython 3.12's json decoder raises RecursionError past ~9997 levels (measured in the image).
+const PY_JSON_MAX_DEPTH: usize = 9990;
+
+fn deep_json_body(h: &HeaderMap, raw: &[u8]) -> bool {
+    if raw.len() < 1800 {
+        return false;
+    }
+    let json_ct = match fapi::header_str(h, "content-type") {
+        None => true,
+        Some(c) => fapi::is_json_content_type(&c),
+    };
+    if !json_ct {
+        return false;
+    }
+    let d = json_depth(raw);
+    d > 901 && d <= PY_JSON_MAX_DEPTH
 }
 
 fn redirect_or_404(parts: &axum::http::request::Parts, raw_path: &str, path: &str) -> Response {
@@ -543,6 +629,13 @@ async fn run() {
         .ssl_mode(ssl);
     let db = PgPoolOptions::new().max_connections(10).connect_lazy_with(opts);
     let state: S = std::sync::Arc::new(AppState::new(db, cfg));
+    // lifespan (app/main.py): data dir + feed reconciliation, then the background loops
+    feeds::startup(&state).await;
+    tokio::spawn(collector::poll_loop(state.clone()));
+    scanning::spawn(&state);
+    rollout_engine::spawn(&state);
+    policy_engine::spawn(&state);
+    changes_engine::spawn(&state);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     axum::serve(listener, app(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {

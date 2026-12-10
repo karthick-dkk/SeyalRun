@@ -4,6 +4,7 @@
 # stack-postgres-1 on stack_seyalrun_net) and, in the docker volume $VOL (default sr-automation-c2-cache), a debug
 # build of the service binary and of the crate's unit-test binary under $TARGET (default /cache/target-c2):
 #   cargo build -p automation-service && cargo test -p automation-service --no-run
+# TESTBIN overrides the unit-test binary's path (newer cargo puts it under debug/build/.../out).
 # Starts (all named sr-automation-c2-*, removed at the end): a private Redis, one scriptable upstream stub per side
 # (automation_c2_stub.py), the Python service and the Rust one, each on its own throw-away database
 # (sr_automation_c2_py / _rs, created here and migrated with the repo's alembic). The loops run on two more
@@ -74,7 +75,7 @@ docker exec $DIFF_ENV $C-py python /parity/automation_c2_diff.py http | tee -a "
 docker exec $DIFF_ENV $C-py python /parity/automation_c2_diff.py ws | tee -a "$OUT" >&2
 
 echo "== loops" >&2
-TESTBIN=$(docker run --rm -v "$VOL":/cache seyalrun-rust-dev sh -c "ls -t $TARGET/debug/deps/automation_service-* | grep -v '\.d$' | head -1")
+TESTBIN=${TESTBIN:-$(docker run --rm -v "$VOL":/cache seyalrun-rust-dev sh -c "ls -t $TARGET/debug/deps/automation_service-* | grep -v '\.d$' | head -1")}
 for sc in hk-good hk-bad hk-odd hk-days hk-down sch sch-prodcheck-fails sch-badcron; do
   case $sc in hk-*) KIND=housekeeping; WAIT=0 ;; *) KIND=scheduler; WAIT=4 ;; esac
   ES="-e ES_URL=http://STUB:8000/"; [ $sc = hk-down ] && ES=""

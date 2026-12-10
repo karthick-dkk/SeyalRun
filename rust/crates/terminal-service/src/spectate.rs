@@ -260,8 +260,13 @@ async fn handle(
             .await;
         }
     }
+    // Unregistering drops the only sender: the forwarder drains what is queued (the release notice
+    // is teed to this socket too, as in Python) and ends.
     cleanup(&s);
-    forwarder.abort();
+    let mut forwarder = forwarder;
+    if tokio::time::timeout(std::time::Duration::from_secs(2), &mut forwarder).await.is_err() {
+        forwarder.abort();
+    }
     tracing::info!(session_id = sid.as_str(), spectator_user_id = user_id.as_str(), "spectator left");
     if !abrupt {
         let _ = sink.lock().await.close().await;

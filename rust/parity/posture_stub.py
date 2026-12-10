@@ -7,6 +7,8 @@ Python and the Rust service SENT as well as what they answered. One stub per sid
                  routes keys are "METHOD path" with fnmatch wildcards; later keys win; null body = empty
   POST /__reset  clears the log and the overrides
   GET  /__log    [{"method","path","query","svc":{claims},"caller":{claims},"body"}...]
+Extensions: rust/parity/posture_stub_<name>.py may define default_<name>(method, path, q, body) returning
+(status, body) or None; they are consulted, in file order, before the built-in defaults below.
 
 Tokens are decoded WITHOUT verification; iat/exp/jti are dropped so two runs compare equal.
 """
@@ -47,7 +49,24 @@ def claims(tok):
         return "unparsable" if tok else None
 
 
+EXT = []  # default_<name>(method, path, q, body) from posture_stub_<name>.py: (status, body) or None
+
+
+def _load_ext():
+    import glob
+    import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    for f in sorted(glob.glob(os.path.join(here, "posture_stub_*.py"))):
+        g = {"HOSTS": HOSTS, "GROUPS": GROUPS, "CTL": CTL, "LOG": LOG, "LOCK": LOCK}
+        exec(compile(open(f).read(), f, "exec"), g)
+        EXT.extend(v for k, v in g.items() if k.startswith("default_") and callable(v))
+
+
 def default(method, path, q, body):
+    for fn in EXT:
+        r = fn(method, path, q, body)
+        if r is not None:
+            return r
     if method == "GET" and path == "/api/v1/hosts":
         return 200, HOSTS
     if method == "GET" and path.startswith("/api/v1/internal/hosts/"):
@@ -153,4 +172,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    _load_ext()
     ThreadingHTTPServer(("0.0.0.0", 8000), H).serve_forever()

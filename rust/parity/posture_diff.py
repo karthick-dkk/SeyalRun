@@ -5,9 +5,9 @@ rust/parity/run_posture_parity.sh. Each side has its own database (seeded identi
 canned-upstream stub (rust/parity/posture_stub.py). Every case is sent to both sides; compared are the status,
 the Content-Type, the JSON body (key order included, ids/timestamps normalised), the requests each side
 SENT to its stub upstream (audit rows included) and, per phase, the rows it left in its database.
-A route with no case prints "UNPORTED <route>" (Rust answers 501) and is not a failure. Last line: "FAILS: n".
+A case Rust answers with 501 UNPORTED is a failure, and so (full run) is a Python route with no case. Last line: "FAILS: n".
 
-env: PY_URL RS_URL STUB_PY STUB_RS DB_PY DB_RS DB_HOST DB_PASSWORD GATEWAY_TEST_PRIV SERVICE_JWT_SECRET MODE
+env: PY_URL RS_URL STUB_PY STUB_RS DB_PY DB_RS DB_HOST DB_PASSWORD GATEWAY_TEST_PRIV SERVICE_JWT_SECRET MODE [PHASES ROUTES]
 """
 import asyncio
 import json
@@ -51,7 +51,9 @@ def ident(role="admin", uid="u-admin", name=None, real=None, kiosk=None, aud=SVC
 
 
 def _hdr(aud, h, key):
-    r = gateway_identity_header(aud, h, key)
+    if not key:
+        raise SystemExit("GATEWAY_TEST_PRIV is empty: no user identity could be signed")
+    r = gateway_identity_header(aud, dict(h), key)
     return dict([r]) if isinstance(r, tuple) else dict(r)
 
 
@@ -70,6 +72,44 @@ LIMITED = A("user", "u-limited", real="user")          # sees h-0001, h-0002 onl
 NOBODY = A("user", "u-nobody", real="user")            # sees no host
 KIOSK = A("admin", "u-kiosk", kiosk="h-0001")
 VOUCHED = A("admin", "u-custom", real="custom")        # a custom role vouched up to admin on a write
+
+
+def _fresh_jwt(t, key, alg):
+    """Re-mint a token we minted (verifies with our key) with the same claims and lifetime, now.
+    Headers are built once (ADMIN = ...) but tokens live 60 s; without this every case after the
+    first minute would compare two 401s. Tokens minted invalid (wrong key, already expired, forged)
+    are left alone."""
+    try:
+        if alg == "HS256":
+            d = jwt.decode(t, key, algorithms=["HS256"], options={"verify_exp": False, "verify_aud": False})
+        else:
+            from cryptography.hazmat.primitives import serialization as _ser
+            pub = _ser.load_der_private_key(__import__("base64").b64decode(key), None).public_key()
+            d = jwt.decode(t, pub, algorithms=["EdDSA"], options={"verify_exp": False, "verify_aud": False})
+    except Exception:
+        return t
+    life = int(d.get("exp", 0)) - int(d.get("iat", 0))
+    if life <= 0:
+        return t
+    now = int(time.time())
+    d.update(iat=now, exp=now + life)
+    if alg == "HS256":
+        return jwt.encode(d, key, algorithm="HS256")
+    from libs.servicetoken.signed import _private
+    return jwt.encode(d, _private(key), algorithm="EdDSA")
+
+
+def fresh(headers):
+    if not headers:
+        return headers
+    out = {}
+    for k, v in headers.items():
+        if k.lower() == "x-service-token" and isinstance(v, str):
+            v = _fresh_jwt(v, SECRET, "HS256")
+        elif k.lower() == "x-gateway-identity" and isinstance(v, str):
+            v = _fresh_jwt(v, PRIV, "EdDSA")
+        out[k] = v
+    return out
 
 
 class Norm:
@@ -123,7 +163,7 @@ class Side:
         self.c.post(self.stub + "/__reset")
 
     def send(self, method, path, headers=None, json_body=None, content=None, params=None, files=None, data=None):
-        r = self.c.request(method, self.url + path, headers=headers or {}, json=json_body, content=content,
+        r = self.c.request(method, self.url + path, headers=fresh(headers) or {}, json=json_body, content=content,
                            params=params, files=files, data=data)
         try:
             body = r.json()
@@ -145,9 +185,13 @@ class Side:
 NOISE = ("/api/v1/internal/integration-state",)
 
 
+NOISE_GET_PREFIX = ("/api/v1/internal/job-runs/",)   # the facts poll loop (every POSTURE_POLL_INTERVAL_SECONDS)
+
+
 def noise(log):
     """Drop calls the background loops / the 30 s integration-state cache make at times no request controls."""
-    return [e for e in log if e["path"] not in NOISE]
+    return [e for e in log if e["path"] not in NOISE
+            and not (e["method"] == "GET" and e["path"].startswith(NOISE_GET_PREFIX))]
 
 
 def ordered(o):
@@ -174,13 +218,14 @@ def case(name, method, path, headers=None, json_body=None, content=None, params=
         r, body = s.send(method, path, headers, json_body, content, params, files, data)
         if mask:
             body = mask(body)
-        res[k] = dict(status=r.status_code, ct=r.headers.get("content-type"), allow=r.headers.get("allow"), loc=re.sub(r"//sr-pos-(py|rs)[a-z-]*:", "//H:", r.headers.get("location") or "") or None,
+        res[k] = dict(status=r.status_code, ct=r.headers.get("content-type"), allow=r.headers.get("allow"), loc=re.sub(r"//sr-pos-(p-)?(py|rs)[a-z-]*:", "//H:", r.headers.get("location") or "") or None,
                       body=s.norm(body), calls=s.norm(noise(s.log())) if calls else None)
         if res[k]["allow"] and sort_allow:
             res[k]["allow"] = ", ".join(sorted(x.strip() for x in res[k]["allow"].split(",")))
     p, q = res["py"], res["rs"]
     if q["status"] == 501 and isinstance(q["body"], dict) and str(q["body"].get("detail", "")).startswith("UNPORTED"):
         print(f"UNPORTED {name}")
+        report(False, name, "Rust answered UNPORTED")
         return p
     why = []
     for f in ("status", "ct", "allow", "loc"):
@@ -259,6 +304,18 @@ async def seed():
             await conn.close()
 
 
+def exec_sql(sql, *args):
+    """Run the same SQL on both sides' databases (fixtures a phase needs)."""
+    async def go():
+        for k, s in S.items():
+            conn = await s.db()
+            try:
+                await conn.execute(sql, *args)
+            finally:
+                await conn.close()
+    asyncio.run(go())
+
+
 def wipe_and_seed():
     async def go():
         for k, s in S.items():
@@ -311,6 +368,14 @@ def phase_basic():
     case("307 trailing slash with query", "GET", P + "/hosts/h-0001/?limit=1", headers=ADMIN)
     case("404 double slash", "GET", P + "//hosts", headers=ADMIN)
     case("HEAD on a GET route", "HEAD", P + "/hosts", headers=ADMIN)
+    # FastAPI's generated docs: Python serves them, the Rust port does not (not part of the API contract;
+    # the gateway does not route them). Recorded, not compared.
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        st = {k: s.c.get(s.url + path).status_code for k, s in S.items()}
+        if st["py"] == st["rs"]:
+            report(True, f"GET {path}")
+        else:
+            known(f"GET {path}", f"py={st['py']} rs={st['rs']}: FastAPI's generated OpenAPI/docs are not ported")
 
 
 def phase_hosts():
@@ -375,29 +440,8 @@ def phase_hosts():
     case("collect all as support is 403", "POST", P + "/collect", headers=SUPPORT)
     case("collect all as kiosk admin", "POST", P + "/collect", headers=KIOSK)
     case("collect all: inventory down", "POST", P + "/collect", headers=ADMIN, ctl={"routes": {"GET /api/v1/hosts": {"status": 500, "body": {}}}})
+    time.sleep(3)  # let both facts poll loops settle the hosts the collects queued
     compare_db("hosts", [("posture_hosts", "host_id")])
-
-
-def main():
-    print(f"== posture parity, mode {MODE}", file=sys.stderr)
-    if MODE == "nokey":
-        case("nokey: user route without key is 503", "GET", P + "/hosts", headers={**T(), "X-Gateway-Identity": "x.y.z"})
-        case("nokey: no identity at all is 401", "GET", P + "/hosts", headers=T())
-        case("nokey: health", "GET", "/health", calls=False)
-        return
-    wipe_and_seed()
-    phase_basic()
-    phase_hosts()
-    phase_repos()
-    print(f"\nTOTAL: {CHECKS} checks")
-    print(f"FAILS: {FAILS}")
-
-
-if __name__ == "__main__":
-    main()
-    if MODE == "nokey":
-        print(f"\nTOTAL: {CHECKS} checks")
-        print(f"FAILS: {FAILS}")
 
 
 GOODKEY = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQENBF5xyz+/=\n=abcd\n-----END PGP PUBLIC KEY BLOCK-----\n"
@@ -488,12 +532,14 @@ def update_case(name, seg, key, body, headers, method="PUT", ctl=None, col="slug
         if ctl:
             s.ctl(**ctl)
         path = f"{P}/{seg}/{ids[k].get(key, 'missing')}"
+        COVERED.add((method, path))
         extra = ""
         r, b = s.send(method, path + extra, headers, body if method != "DELETE" else None)
         res[k] = dict(status=r.status_code, ct=r.headers.get("content-type"), body=s.norm(b), calls=s.norm(noise(s.log())))
     p, q = res["py"], res["rs"]
     if q["status"] == 501 and isinstance(q["body"], dict) and str(q["body"].get("detail", "")).startswith("UNPORTED"):
         print(f"UNPORTED {name}")
+        report(False, name, "Rust answered UNPORTED")
         return p
     why = [f"{f}: py={p[f]!r} rs={q[f]!r}" for f in ("status", "ct") if p[f] != q[f]]
     for f in ("body", "calls"):
@@ -501,3 +547,67 @@ def update_case(name, seg, key, body, headers, method="PUT", ctl=None, col="slug
             why.append(f"{f}:\n     py={ordered(p[f])[:1500]}\n     rs={ordered(q[f])[:1500]}")
     report(not why, name, "; ".join(why))
     return p
+
+
+# ── phases in other files ────────────────────────────────────────────────────
+# rust/parity/posture_phase_<name>.py is exec'd into this module's globals (it uses case(), S, P, ...)
+# and registers its phases with phase(); PHASES (space separated) picks which run, default all.
+PHASE_LIST = [("basic", phase_basic), ("hosts", phase_hosts), ("repos", phase_repos)]
+
+
+def phase(name, fn):
+    PHASE_LIST.append((name, fn))
+
+
+def load_phases(want):
+    import glob
+    here = os.path.dirname(os.path.abspath(__file__))
+    for f in sorted(glob.glob(os.path.join(here, "posture_phase_*.py"))):
+        name = os.path.basename(f)[len("posture_phase_"):-3]
+        if want and name not in want:
+            continue
+        exec(compile(open(f).read(), f, "exec"), globals())
+
+
+def template_rx(t):
+    return re.compile("^" + re.sub(r"\\{[^}]+\\}", "[^/]+", re.escape(t)) + "$")
+
+
+def coverage():
+    """Every Python route template (ROUTES env: "METHOD path" lines, the app's order) needs a compared case."""
+    routes = [l.split(" ", 1) for l in os.environ.get("ROUTES", "").splitlines() if l.strip()]
+    rx = [(m, t, template_rx(t)) for m, t in routes]
+    hit = set()
+    for m, path in COVERED:
+        path = path.split("?")[0]
+        for rm, t, r in rx:
+            if r.match(path):
+                if rm == m:
+                    hit.add((m, t))
+                    break
+    for m, t, _ in rx:
+        report((m, t) in hit, f"coverage {m} {t}", "no compared case for this route")
+
+
+def main():
+    print(f"== posture parity, mode {MODE}", file=sys.stderr)
+    if MODE == "nokey":
+        case("nokey: user route without key is 503", "GET", P + "/hosts", headers={**T(), "X-Gateway-Identity": "x.y.z"})
+        case("nokey: no identity at all is 401", "GET", P + "/hosts", headers=T())
+        case("nokey: health", "GET", "/health", calls=False)
+    else:
+        want = set(os.environ.get("PHASES", "").split())
+        load_phases(want)
+        wipe_and_seed()
+        for name, fn in PHASE_LIST:
+            if not want or name in want:
+                print(f"-- phase {name}", file=sys.stderr)
+                fn()
+        if not want:
+            coverage()
+    print(f"\nTOTAL: {CHECKS} checks")
+    print(f"FAILS: {FAILS}")
+
+
+if __name__ == "__main__":
+    main()

@@ -2,7 +2,7 @@
 
 use crate::pyval;
 use crate::state::err_name;
-use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use rusty_s3::{Bucket, Credentials, UrlStyle};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -114,11 +114,62 @@ impl S3Cfg {
         Ok((b, Credentials::new(self.access_key_id.clone(), self.secret_access_key.clone())))
     }
 
+    /// boto3 signs S3 calls in the Authorization header (SigV4, payload hash and, for PutObject,
+    /// Content-MD5), not with a presigned query string.
+    fn signed(&self, http: &reqwest::Client, method: reqwest::Method, key: &str, body: &[u8], md5: bool)
+        -> Result<(reqwest::RequestBuilder, String), String> {
+        use base64::Engine;
+        use hmac::{Hmac, Mac};
+        use md5::Digest as _;
+        use sha2::Sha256;
+        let (b, _) = self.bucket_creds()?;
+        let url = b.object_url(key).map_err(|e| e.to_string())?;
+        let shown = url.as_str().to_string();
+        let host = match (url.host_str(), url.port()) {
+            (Some(h), Some(p)) => format!("{h}:{p}"),
+            (Some(h), None) => h.to_string(),
+            _ => return Err(format!("Invalid endpoint: {}", self.endpoint_url)),
+        };
+        let now = chrono::Utc::now();
+        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+        let day = now.format("%Y%m%d").to_string();
+        let region = b.region().to_string();
+        let payload = hex::encode(Sha256::digest(body));
+        let mut hdrs: Vec<(&str, String)> = vec![];
+        if md5 {
+            hdrs.push(("content-md5", base64::engine::general_purpose::STANDARD.encode(md5::Md5::digest(body))));
+        }
+        hdrs.push(("host", host));
+        hdrs.push(("x-amz-content-sha256", payload.clone()));
+        hdrs.push(("x-amz-date", amz_date.clone()));
+        let signed_names = hdrs.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(";");
+        let canon_hdrs: String = hdrs.iter().map(|(k, v)| format!("{k}:{}\n", v.trim())).collect();
+        let canonical = format!("{}\n{}\n{}\n{canon_hdrs}\n{signed_names}\n{payload}", method.as_str(), url.path(), url.query().unwrap_or(""));
+        let scope = format!("{day}/{region}/s3/aws4_request");
+        let to_sign = format!("AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}", hex::encode(Sha256::digest(canonical.as_bytes())));
+        let mac = |k: &[u8], m: &str| {
+            let mut h = <Hmac<Sha256> as Mac>::new_from_slice(k).expect("hmac key");
+            h.update(m.as_bytes());
+            h.finalize().into_bytes().to_vec()
+        };
+        let mut k = mac(format!("AWS4{}", self.secret_access_key).as_bytes(), &day);
+        for part in [region.as_str(), "s3", "aws4_request"] {
+            k = mac(&k, part);
+        }
+        let sig = hex::encode(mac(&k, &to_sign));
+        let auth = format!("AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_names}, Signature={sig}", self.access_key_id);
+        let mut rb = http.request(method, url).header("Authorization", auth);
+        for (k, v) in hdrs {
+            if k != "host" {
+                rb = rb.header(k, v);
+            }
+        }
+        Ok((rb, shown))
+    }
+
     pub async fn put(&self, http: &reqwest::Client, key: &str, body: Vec<u8>) -> Result<(), String> {
-        let (b, c) = self.bucket_creds()?;
-        let url = b.put_object(Some(&c), key).sign(Duration::from_secs(300));
-        let shown = url.as_str().split('?').next().unwrap_or("").to_string();
-        let r = http.put(url).body(body).send().await.map_err(|e| {
+        let (rb, shown) = self.signed(http, reqwest::Method::PUT, key, &body, true)?;
+        let r = rb.body(body).send().await.map_err(|e| {
             if e.is_connect() || e.is_timeout() {
                 format!("Could not connect to the endpoint URL: \"{shown}\"")
             } else {
@@ -129,9 +180,8 @@ impl S3Cfg {
     }
 
     async fn delete(&self, http: &reqwest::Client, key: &str) -> Result<(), String> {
-        let (b, c) = self.bucket_creds()?;
-        let url = b.delete_object(Some(&c), key).sign(Duration::from_secs(300));
-        let r = http.delete(url).send().await.map_err(|e| e.without_url().to_string())?;
+        let (rb, _) = self.signed(http, reqwest::Method::DELETE, key, b"", false)?;
+        let r = rb.send().await.map_err(|e| e.without_url().to_string())?;
         check_s3(r, "DeleteObject").await
     }
 }

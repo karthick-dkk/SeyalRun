@@ -2,7 +2,7 @@
 deprovision, mfa reset, delete, Zabbix sync, auth matrix, cross-side hash checks."""
 import json, os, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from identity_lib import pg, stub, rds
+from identity_lib import pg, stub, rds, TAGRE
 
 PW = "Pw-seed-12345!"
 ZLOG = []
@@ -106,7 +106,15 @@ def run(h):
                 kw = dict(json=body) if body is not None else {}
                 kw.update(who(side, role))
                 if role is None and "x" == "y": pass
-                o = go(h, side, n, m, p.replace("{tag}", side.tag), **kw)
+                if m == "POST" and p == "/api/v1/roles":
+                    pg("delete from za_roles where name='x'", write=True)   # one database for both sides
+                r = side.req(m, p.replace("{tag}", side.tag), **kw)
+                j = r.json()
+                if isinstance(j, list):   # global lists: the other side's fixtures are not this side's business
+                    other = TAGRE["rs" if side.tag == "py" else "py"]
+                    j = [x for x in j if not other.search(json.dumps(x))]
+                o = h.obs(side, r, n, body=False)
+                o["body"] = n.o(j) if j is not None else n.s(r.text)
                 if p.endswith("/") or "/users/" == p[-7:]:
                     o["h"].pop("location", None)
                 return [o]
@@ -149,7 +157,7 @@ def run(h):
         o.append(go(h, side, n, "PUT", f"/api/v1/roles/{role_id('admin')}", json={"description": "x"}, **A))
         o.append(go(h, side, n, "DELETE", f"/api/v1/roles/{role_id('admin')}", **A))
         lst = side.req("GET", "/api/v1/roles", **who(side, "user")).json()
-        o.append(sorted([x["name"].replace(t, "@") for x in lst if "pt-" in x["name"] and t in x["name"]]))
+        o.append(sorted([TAGRE[t].sub("@", x["name"]) for x in lst if "pt-" in x["name"] and t in x["name"]]))
         o.append(sorted(x["name"] for x in lst if "pt-" not in x["name"]))
         o.append(sorted(set(k for x in lst for k in x)))
         # a user holding the role: deleting nulls role_id
@@ -158,7 +166,7 @@ def run(h):
         o.append(pg("select role_id from za_users where id=$1", u)[0]["role_id"])
         o.append(go(h, side, n, "DELETE", f"/api/v1/roles/{rid}", **A))
         o.append(pg("select count(*) c from za_roles where name like $1", f"pt-%-{t}")[0]["c"])
-        o.append(sorted(r["name"].replace(t, "@") for r in pg("select name from za_roles where name like $1", f"pt-%-{t}")))
+        o.append(sorted(TAGRE[t].sub("@", r["name"]) for r in pg("select name from za_roles where name like $1", f"pt-%-{t}")))
         return o
     h.scenario("roles CRUD + guards + db", roles)
 
@@ -182,7 +190,7 @@ def run(h):
         o.append(go(h, side, n, "POST", "/api/v1/users", json=[1], **A))
         o.append(go(h, side, n, "POST", "/api/v1/users", content=b"nope", headers={"content-type": "text/plain"}, **A))
         rows = pg("select username,display_name,email,role_id is not null r,must_change_password,is_active,is_service_account,account_type,allowed_ips::text a,totp_secret from za_users where username like $1 order by username", f"pt-%-{t}")
-        o.append([{k: (str(v).replace(t, "@") if isinstance(v, str) else v) for k, v in r.items()} for r in rows if r["username"].startswith(("pt-new", "pt-s", "pt-svc"))])
+        o.append([{k: (TAGRE[t].sub("@", str(v)) if isinstance(v, str) else v) for k, v in r.items()} for r in rows if r["username"].startswith(("pt-new", "pt-s", "pt-svc"))])
         o.append(sorted(r["role_id"] and r["name"] for r in pg("select ur.role_id, r.name from za_user_roles ur join za_roles r on r.id=ur.role_id where ur.user_id=$1", uid)))
         # update
         o.append(go(h, side, n, "PUT", f"/api/v1/users/{uid}", json={"display_name": "D2", "email": "e@x.io", "allowed_ips": ["10.0.0.0/8"], "ip_restriction_enabled": True, "single_session_enabled": True}, **A))
@@ -256,7 +264,7 @@ def run(h):
         o.append(go(h, side, n, "POST", f"/api/v1/users/{u}/deprovision", extra_id={"X-User-Scopes": "deprovision"}, user=side.ids["adm"], role="user", name="n"))
         o.append(pg("select is_active from za_users where id=$1", u)[0]["is_active"])
         o.append([{k: (n.s(v) if isinstance(v, str) else v) for k, v in e.items()} for e in stub()])
-        o.append(pg("select user_id,username,action,resource_type,resource_id,details::text d,result from za_audit_logs where resource_id=$1 and action='user.deprovision' order by seq", u))
+        o.append([dict(x, user_id=x["user_id"] == side.ids["adm"], resource_id=x["resource_id"] == u) for x in pg("select user_id,username,action,resource_type,resource_id,details::text d,result from za_audit_logs where resource_id=$1 and action='user.deprovision' order by seq", u)])
         # last superadmin
         others = [x for x in active_superadmins() if x != side.ids["sup"]]
         for x in others: pg("update za_users set is_active=false where id=$1", x, write=True)
@@ -271,7 +279,7 @@ def run(h):
         o.append(pg("select mfa_method,totp_secret,totp_enabled,totp_secret_dek from za_users where id=$1", u))
         o.append(go(h, side, n, "POST", f"/api/v1/users/{Z}/mfa/reset", **S))
         o.append(pg("select action,resource_type,details::text d,result from za_audit_logs where resource_id=$1 and action='user.mfa_reset'", u))
-        return [json.loads(json.dumps(x, default=str).replace(t, "@")) for x in o]
+        return [json.loads(TAGRE[t].sub("@", json.dumps(x, default=str))) for x in o]
     h.scenario("deprovision + mfa reset", dep)
 
     # ---------------------------------------------------------------- lockouts
@@ -287,7 +295,7 @@ def run(h):
         mine = [x for x in r.json() if x["username"] == nm]
         for x in mine:
             h.check(f"lockout remaining ~900 ({side.name})", 890 <= x["remaining_seconds"] <= 900, str(x))
-            x["remaining_seconds"] = "~900"; x["ips"] = sorted(x["ips"])
+            x["remaining_seconds"] = "~900"; x["ips"] = sorted(i.replace("10.7.2.", "10.7.1.") for i in x["ips"])
         o.append(n.o(mine))
         o.append(go(h, side, n, "GET", "/api/v1/users/lockouts", **who(side, "user")))
         # real user locked, then admin unlock lets the right password in
@@ -297,13 +305,13 @@ def run(h):
             side.req("POST", "/api/v1/auth/login", json={"username": f"pt-lk-{t}", "password": "bad"}, ip=ip)
         o.append([side.req("POST", "/api/v1/auth/login", json={"username": f"pt-lk-{t}", "password": PW}, ip=ip).status])
         o.append(go(h, side, n, "POST", f"/api/v1/users/lockouts/{nm}/unlock", **who(side, "user")))
-        o.append(go(h, side, n, "POST", f"/api/v1/users/lockouts/{nm.upper()}/unlock", **A))
+        o.append(json.loads(json.dumps(go(h, side, n, "POST", f"/api/v1/users/lockouts/{nm.upper()}/unlock", **A)).replace(nm.upper(), "PT-LK-@")))
         o.append(go(h, side, n, "POST", f"/api/v1/users/lockouts/{nm}/unlock", **A))
         o.append([side.req("POST", "/api/v1/auth/login", json={"username": nm, "password": PW}, ip=ip).status])
         o.append(pg("select count(*) c from za_login_attempts where key like $1", f"%{t}%")[0]["c"])
         o.append(pg("select action,resource_type,resource_id,details::text d from za_audit_logs where action='user.login_unlock' and resource_id like $1 order by seq", f"%{t}"))
         o.append(go(h, side, n, "POST", "/api/v1/users/lockouts/a%25b_c/unlock", **A))
-        return json.loads(json.dumps(o, default=str).replace(t, "@"))
+        return json.loads(TAGRE[t].sub("@", json.dumps(o, default=str)))
     h.scenario("lockouts + admin unlock", lock)
 
     # ---------------------------------------------------------------- groups
@@ -386,7 +394,7 @@ def run(h):
         o.append(go(h, side, n, "DELETE", f"/api/v1/users/groups/{g2}", **S))
         o.append(pg("select count(*) c from za_user_group_members where group_id in ($1,$2)", g1, g2)[0]["c"])
         o.append(pg("select action,resource_type,details::text d,result from za_audit_logs where action like 'group.%' and resource_id in ($1,$2) order by seq", g1, g2))
-        return json.loads(json.dumps(o, default=str).replace(t, "@"))
+        return json.loads(TAGRE[t].sub("@", json.dumps(o, default=str)))
     h.scenario("groups CRUD/policies/ip/notify/members/roles + db", groups)
 
     # ---------------------------------------------------------------- sync-from-zabbix
@@ -412,7 +420,7 @@ def run(h):
         o.append([r.status, r.json()["user"]["must_change_password"] if r.status == 200 else None])
         ZTAG["err"] = True
         o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))
-        return json.loads(json.dumps(o, default=str).replace(t, "@"))
+        return json.loads(TAGRE[t].sub("@", json.dumps(o, default=str)))
     h.scenario("sync-from-zabbix", sync)
     pg("delete from za_settings where key='integration'", write=True)
     for r in old:

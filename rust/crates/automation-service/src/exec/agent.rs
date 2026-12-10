@@ -510,6 +510,7 @@ impl Spawn<'_> {
         // memory prepared before the fork.
         unsafe {
             cmd.pre_exec(move || {
+                let prep = &prep; // the whole struct (it is Send + Sync), not its pointer fields
                 if prep.setsid && libc::setsid() == -1 {
                     return Err(io::Error::last_os_error());
                 }

@@ -607,7 +607,7 @@ mod tests {
             if id == "." || id == ".." {
                 // WHATWG collapses %2E%2E too: inv_get never sends such a path.
                 let u = reqwest::Url::parse(&format!("http://inv/api/v1/internal/hosts/{}", seg(id))).unwrap();
-                assert_ne!(u.path_segments().unwrap().count(), 5, "{id:?} -> {u}");
+                assert_ne!(u.path_segments().unwrap().next_back(), Some(seg(id).as_str()), "{id:?} -> {u}");
                 assert!(is_dot_segment(&seg(id)));
                 continue;
             }

@@ -42,7 +42,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 use tokio::sync::{mpsc, watch};
 
@@ -282,8 +282,14 @@ async fn entry(
             if ws {
                 return refuse_ws();
             }
+            // The middleware writes its own body with json.dumps defaults (", " and ": "), not the
+            // compact form the routes use.
             let status = StatusCode::from_u16(r.status).unwrap_or(StatusCode::FORBIDDEN);
-            return fapi::json_response(status.as_u16(), &json!({ "detail": r.detail }));
+            let mut resp = Response::new(Body::from(pyval::dumps_db(&json!({ "detail": r.detail }))));
+            *resp.status_mut() = status;
+            resp.headers_mut()
+                .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+            return resp;
         }
     }
     let path = decode_path(parts.uri.path());

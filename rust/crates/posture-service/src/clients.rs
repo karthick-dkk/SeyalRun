@@ -257,20 +257,22 @@ pub async fn request_facts_runs(
         Err(e) => return upstream_error("automation-service", &e),
     };
     if st >= 300 {
+        // exc.response.json().get("detail"): JSON that is not an object is an AttributeError (500)
         let detail = match json_of(&bytes) {
             Ok(Value::Object(o)) => o.get("detail").filter(|d| pyval::truthy(d)).map(pyval::py_str).unwrap_or_default(),
-            _ => String::new(),
+            Ok(_) => return Err(Fail::Unhandled),
+            Err(()) => String::new(),
         };
         tracing::error!(target: "app.clients", "automation-service refused facts runs: {} {}", st, detail);
         let d = if detail.is_empty() { st.to_string() } else { detail };
         return http(502, format!("automation-service refused the facts run: {d}"));
     }
     match json_of(&bytes) {
-        Ok(v) => Ok(match v.get("runs") {
+        Ok(Value::Object(v)) => Ok(match v.get("runs") {
             Some(Value::Array(a)) => a.clone(),
             _ => vec![],
         }),
-        Err(()) => Err(Fail::Unhandled),
+        _ => Err(Fail::Unhandled),
     }
 }
 

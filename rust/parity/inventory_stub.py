@@ -6,6 +6,7 @@ compared. Records every request; behaviour is set through POST /__ctl.
   POST /__ctl          merge JSON settings (see CFG below)
 """
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -34,11 +35,14 @@ DEFAULTS = {
     "s3_status": 200,
     "transit_status": 200,          # Vault Transit stand-in (see /v1/transit/*)
     "transit_fail_first": 0,        # answer 503 this many times first
+    "transit_403_first": 0,         # answer 403 this many times first (an expired token)
+    "approle_status": 200,
 }
 CFG = json.loads(json.dumps(DEFAULTS))
 LOG = []
 LOCK = threading.Lock()
 TRANSIT_FAILS = [0]
+TRANSIT_403 = [0]
 
 
 def claims_of(tok):
@@ -78,6 +82,7 @@ class H(BaseHTTPRequestHandler):
                 CFG.clear()
                 CFG.update(json.loads(json.dumps(DEFAULTS)))
                 TRANSIT_FAILS[0] = 0
+                TRANSIT_403[0] = 0
             return self._send(200, {"ok": True})
         if path == "/__ctl":
             with LOCK:
@@ -97,6 +102,12 @@ class H(BaseHTTPRequestHandler):
             "auth": hdr.get("authorization", ""),
             "ctype": hdr.get("content-type", ""),
             "vault_token": hdr.get("x-vault-token", ""),
+            "ns": hdr.get("x-vault-namespace", ""),
+            # what an AWS SigV4 check needs (verified by the driver, not compared)
+            "raw_path": path, "raw_query": u.query, "body_sha256": hashlib.sha256(raw).hexdigest(),
+            "sig_headers": {k: v for k, v in hdr.items()
+                            if k in ("host", "content-md5", "content-type") or k.startswith("x-amz-")},
+            "body_md5": base64.b64encode(hashlib.md5(raw).digest()).decode(),
         }
         with LOCK:
             LOG.append(entry)
@@ -136,11 +147,16 @@ class H(BaseHTTPRequestHandler):
             return self._send(cfg["s3_status"], b"", "application/xml")
         # ---- Vault Transit: "ciphertext" is vault:v1:<base64(plaintext)> (not encryption, a stand-in)
         if path.startswith("/v1/auth/approle/login"):
+            if cfg["approle_status"] != 200:
+                return self._send(cfg["approle_status"], {"errors": ["invalid role"]})
             return self._send(200, {"auth": {"client_token": "tok-from-approle"}})
         if path.startswith("/v1/transit/"):
             if TRANSIT_FAILS[0] < cfg["transit_fail_first"]:
                 TRANSIT_FAILS[0] += 1
                 return self._send(503, {"errors": ["sealed"]})
+            if TRANSIT_403[0] < cfg["transit_403_first"]:
+                TRANSIT_403[0] += 1
+                return self._send(403, {"errors": ["permission denied"]})
             if cfg["transit_status"] != 200:
                 return self._send(cfg["transit_status"], {"errors": ["denied"]})
             body = json.loads(raw or b"{}")

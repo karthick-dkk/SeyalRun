@@ -28,6 +28,9 @@ pub enum VErr {
     Decrypt(String),
     /// `ValueError` / `InvalidTag` from below the envelope.
     Value(String),
+    /// `VaultConfigError` (a RuntimeError): vault_transit used without its settings; nothing
+    /// catches it, so it ends as a 500 (or 422 in rewrap's catch-all unwrap).
+    Config(String),
 }
 
 impl From<VaultError> for VErr {
@@ -64,6 +67,9 @@ pub struct Transit {
     cache: Mutex<HashMap<String, (Vec<u8>, Instant)>>,
     down_until: Mutex<Option<Instant>>,
     probe: Mutex<(Option<Instant>, bool)>,
+    /// `VaultConfigError` raised by `client()` on first use when the settings are incomplete
+    /// (only possible when vault_transit is not the active provider: start-up checks that one).
+    unconfigured: Option<String>,
 }
 
 impl Transit {
@@ -89,7 +95,25 @@ impl Transit {
             cache: Mutex::new(HashMap::new()),
             down_until: Mutex::new(None),
             probe: Mutex::new((None, false)),
+            unconfigured: {
+                let p = sr_vaultkeys::TransitConfig {
+                    addr: c.vault_addr.clone(),
+                    key: c.vault_transit_key.clone(),
+                    token: c.vault_token.clone(),
+                    role_id: c.vault_role_id.clone(),
+                    secret_id: c.vault_secret_id.clone(),
+                }
+                .problems();
+                (!p.is_empty()).then(|| format!("KMS_PROVIDER=vault_transit but {}", p.join("; ")))
+            },
         })
+    }
+
+    fn configured(&self) -> Result<(), VErr> {
+        match &self.unconfigured {
+            Some(m) => Err(VErr::Config(m.clone())),
+            None => Ok(()),
+        }
     }
 
     fn approle(&self) -> bool {
@@ -110,7 +134,8 @@ impl Transit {
             .json(&json!({"role_id": self.role_id, "secret_id": self.secret_id}))
             .send()
             .await
-            .map_err(|_| VErr::Unavailable("Vault is unreachable".into()))?;
+            // a transport failure here is an httpx.HTTPError in `_post`'s try: retried like any other
+            .map_err(|e| VErr::Value(format!("transport: {}", err_class(&e))))?;
         if resp.status() != 200 {
             return Err(VErr::Unavailable(format!(
                 "Vault refused the AppRole login ({})",
@@ -138,7 +163,7 @@ impl Transit {
         let mut relogged = false;
         let mut attempt = 0usize;
         loop {
-            let mut why = String::new();
+            let why;
             let tok_empty = self.token.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
             let sent = async {
                 if tok_empty && self.approle() {
@@ -207,6 +232,7 @@ impl Transit {
 
     pub async fn wrap(&self, dek: &[u8]) -> Result<String, VErr> {
         use base64::Engine;
+        self.configured()?;
         let data = self
             .post(
                 &format!("/v1/{}/encrypt/{}", self.mount, self.key),
@@ -219,6 +245,7 @@ impl Transit {
 
     pub async fn unwrap(&self, wrapped: &str) -> Result<Zeroizing<Vec<u8>>, VErr> {
         use base64::Engine;
+        self.configured()?;
         let ciphertext = payload_of(wrapped, TRANSIT_PROVIDER)?;
         let now = Instant::now();
         if let Some((dek, until)) = self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(wrapped) {

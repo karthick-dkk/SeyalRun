@@ -508,6 +508,19 @@ fn list_type(input: Value) -> VErr {
 }
 
 /// The text of the OSError `asyncio.open_connection` would raise.
+/// uvicorn runs on uvloop, whose connect errors carry libuv's plain OS error:
+/// "[Errno 111] Connection refused" (not asyncio's "Connect call failed (address)").
+async fn connect_like_asyncio(a: std::net::SocketAddr) -> Result<(), String> {
+    match tokio::net::TcpStream::connect(a).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let t = e.to_string();
+            let t = t.split(" (os error").next().unwrap_or(&t).to_string();
+            Err(format!("[Errno {}] {t}", e.raw_os_error().unwrap_or(0)))
+        }
+    }
+}
+
 pub async fn tcp_probe(ip: &str, port: i32) -> Result<(), String> {
     let addrs: Vec<std::net::SocketAddr> = match ip.parse::<std::net::IpAddr>() {
         Ok(a) => vec![std::net::SocketAddr::new(a, port as u16)],
@@ -521,15 +534,9 @@ pub async fn tcp_probe(ip: &str, port: i32) -> Result<(), String> {
     }
     let mut errs: Vec<String> = vec![];
     for a in addrs {
-        match tokio::net::TcpStream::connect(a).await {
-            Ok(_) => return Ok(()),
-            Err(e) => {
-                let shown = match a {
-                    std::net::SocketAddr::V4(v) => format!("('{}', {})", v.ip(), v.port()),
-                    std::net::SocketAddr::V6(v) => format!("('{}', {}, 0, 0)", v.ip(), v.port()),
-                };
-                errs.push(format!("[Errno {}] Connect call failed {shown}", e.raw_os_error().unwrap_or(0)));
-            }
+        match connect_like_asyncio(a).await {
+            Ok(()) => return Ok(()),
+            Err(e) => errs.push(e),
         }
     }
     if errs.len() == 1 || errs.iter().all(|e| *e == errs[0]) {

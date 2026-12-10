@@ -1,2 +1,983 @@
-use crate::Router;
-pub fn register(_r: &mut Router) {}
+//! api/users.py: users, roles, user groups (members/roles/policies/ip-restriction/notify-config),
+//! login lockouts + admin unlock, deprovision, MFA reset, Zabbix user sync.
+//! Registered in the Python file's order (Starlette: first full match wins).
+
+use crate::{
+    audit, authdeps, fapi,
+    fapi::{Fail, Fields, Res},
+    lockout, pyval, rbac, security, store, util,
+    x_users::*,
+    HResult, Req, Router, S,
+};
+use serde_json::{json, Value};
+use sqlx::Row;
+use std::time::Duration;
+
+pub fn register(r: &mut Router) {
+    let g = "/api/v1/users/groups/{group_id}";
+    r.get(&format!("{g}/roles"), get_group_roles);
+    r.put(&format!("{g}/roles"), set_group_roles);
+    r.put(&format!("{g}/policies"), set_group_policies);
+    r.get(&format!("{g}/ip-restriction"), get_group_ip_restriction);
+    r.put(&format!("{g}/ip-restriction"), put_group_ip_restriction);
+    r.get(&format!("{g}/notify-config"), get_group_notify_config);
+    r.put(&format!("{g}/notify-config"), put_group_notify_config);
+    r.get("/api/v1/roles", list_roles);
+    r.post("/api/v1/roles", create_role);
+    r.put("/api/v1/roles/{role_id}", update_role);
+    r.delete("/api/v1/roles/{role_id}", delete_role);
+    r.get("/api/v1/users", list_users);
+    r.post("/api/v1/users", create_user);
+    r.put("/api/v1/users/{user_id}", update_user);
+    r.delete("/api/v1/users/{user_id}", delete_user);
+    r.post("/api/v1/users/{user_id}/deprovision", deprovision_user);
+    r.post("/api/v1/users/{user_id}/mfa/reset", reset_user_mfa);
+    r.get("/api/v1/users/lockouts", list_login_lockouts);
+    r.post("/api/v1/users/lockouts/{username}/unlock", unlock_login_lockout);
+    r.get("/api/v1/users/groups", list_groups);
+    r.post("/api/v1/users/groups", create_group);
+    r.put("/api/v1/users/groups/{group_id}", update_group);
+    r.delete("/api/v1/users/groups/{group_id}", delete_group);
+    r.post("/api/v1/users/sync-from-zabbix", sync_users_from_zabbix);
+    r.get(&format!("{g}/members"), get_group_members);
+    r.put(&format!("{g}/members"), set_group_members);
+}
+
+/// Body models: JSON decode errors first, then the router-level service token.
+macro_rules! body_then_token {
+    ($s:expr, $r:expr, $body:ident) => {
+        let $body = fapi::read_body(&$r.headers, &$r.body)?;
+        authdeps::require_service_token(&$s, &$r)?;
+    };
+}
+
+async fn log(s: &S, a: &Actor, action: &str, rtype: &str, rid: &str, details: Option<Value>) -> Res<()> {
+    audit::log_action(
+        s,
+        &audit::Entry {
+            user_id: a.id.as_deref(),
+            username: &a.name,
+            action,
+            resource_type: rtype,
+            resource_id: rid,
+            details,
+            result: Some("success"),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn jstrs(v: &[String]) -> Value {
+    json!(v)
+}
+
+// ------------------------------------------------------------------ group roles / policies / ip / notify
+
+async fn get_group_roles(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::current_user_id(&r)?;
+    let gid = r.param(0);
+    let ids: Vec<String> = sqlx::query_scalar("SELECT role_id FROM za_group_roles WHERE group_id = $1")
+        .bind(gid)
+        .fetch_all(&s.db)
+        .await?;
+    util::ok(200, &json!({"group_id": gid, "role_ids": ids}))
+}
+
+async fn set_group_roles(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let role_ids = f.list_str("role_ids", true);
+    f.done()?;
+    let role_ids = role_ids.unwrap();
+    let gid = r.param(0).to_string();
+    let a = actor(&r);
+    let mut tx = s.db.begin().await?;
+    if !group_exists(&mut tx, &gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let sid = superadmin_role_id(&mut tx).await?;
+    guard_superadmin_bind(&role_ids, &sid, &a.role)?;
+    sqlx::query("DELETE FROM za_group_roles WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
+    for rid in dedup(&role_ids) {
+        sqlx::query("INSERT INTO za_group_roles (group_id, role_id) VALUES ($1, $2)")
+            .bind(&gid)
+            .bind(rid)
+            .execute(&mut *tx)
+            .await?;
+    }
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    log(&s, &a, "group.roles.set", "user-group", &gid, Some(json!({"role_ids": jstrs(&role_ids)}))).await?;
+    util::ok(200, &json!({"group_id": gid, "role_ids": role_ids}))
+}
+
+async fn set_group_policies(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let mfa = f.def_bool("mfa_enforced", false);
+    let wiz = f.def_bool("setup_wizard", false);
+    let notif = f.def_bool("notifications_enabled", false);
+    let single = f.def_bool("single_session_enabled", false);
+    let ipr = f.def_bool("ip_restriction_enabled", false);
+    f.done()?;
+    let (mfa, wiz, notif, single, ipr) = (mfa.unwrap(), wiz.unwrap(), notif.unwrap(), single.unwrap(), ipr.unwrap());
+    let gid = r.param(0).to_string();
+    let a = actor(&r);
+    let row = sqlx::query("SELECT policies FROM za_user_groups WHERE id = $1")
+        .bind(&gid)
+        .fetch_optional(&s.db)
+        .await?;
+    let Some(row) = row else {
+        return fapi::http(404, "group not found");
+    };
+    let cur: Option<Value> = row.try_get("policies")?;
+    let cur_mfa = cur.as_ref().and_then(|p| p.get("mfa_enforced")).is_some_and(pyval::truthy);
+    guard_group_mfa_enforce(cur_mfa, mfa, &a.role)?;
+    let pol = json!({
+        "mfa_enforced": mfa, "setup_wizard": wiz, "notifications_enabled": notif,
+        "single_session_enabled": single, "ip_restriction_enabled": ipr,
+    });
+    sqlx::query("UPDATE za_user_groups SET policies = $2::text::json WHERE id = $1")
+        .bind(&gid)
+        .bind(util::json_text(&pol))
+        .execute(&s.db)
+        .await?;
+    log(&s, &a, "group.policies.set", "user-group", &gid, Some(pol)).await?;
+    let row = sqlx::query(&format!("SELECT {GROUP_COLS} FROM za_user_groups WHERE id = $1"))
+        .bind(&gid)
+        .fetch_one(&s.db)
+        .await?;
+    util::ok(200, &group_out(&row)?)
+}
+
+async fn get_or_create_ip(c: &mut sqlx::PgConnection, gid: &str) -> Res<Value> {
+    let row = sqlx::query("SELECT cidrs FROM za_group_ip_restrictions WHERE group_id = $1")
+        .bind(gid)
+        .fetch_optional(&mut *c)
+        .await?;
+    if let Some(r) = row {
+        let v: Option<Value> = r.try_get("cidrs")?;
+        return Ok(v.unwrap_or(Value::Null));
+    }
+    sqlx::query("INSERT INTO za_group_ip_restrictions (group_id, cidrs, updated_at) VALUES ($1, '[]'::text::json, now())")
+        .bind(gid)
+        .execute(&mut *c)
+        .await?;
+    Ok(json!([]))
+}
+
+async fn get_group_ip_restriction(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_admin(&r)?;
+    let gid = r.param(0);
+    let mut c = s.db.acquire().await?;
+    if !group_exists(&mut c, gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let cidrs = get_or_create_ip(&mut c, gid).await?;
+    util::ok(200, &json!({"cidrs": cidrs}))
+}
+
+async fn put_group_ip_restriction(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let cidrs = f.list_str("cidrs", false);
+    f.done()?;
+    let cidrs = cidrs.unwrap();
+    let gid = r.param(0).to_string();
+    let a = actor(&r);
+    let mut c = s.db.acquire().await?;
+    if !group_exists(&mut c, &gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let cur = get_or_create_ip(&mut c, &gid).await?;
+    let new = jstrs(&cidrs);
+    if cur != new {
+        sqlx::query("UPDATE za_group_ip_restrictions SET cidrs = $2::text::json, updated_at = now() WHERE group_id = $1")
+            .bind(&gid)
+            .bind(util::json_text(&new))
+            .execute(&mut *c)
+            .await?;
+    }
+    drop(c);
+    log(&s, &a, "group.ip_restriction.set", "user-group", &gid, Some(json!({"cidrs": new}))).await?;
+    util::ok(200, &json!({"cidrs": new}))
+}
+
+async fn get_or_create_notify(c: &mut sqlx::PgConnection, gid: &str) -> Res<(Value, String)> {
+    let row = sqlx::query("SELECT emails, min_severity FROM za_group_notify_config WHERE group_id = $1")
+        .bind(gid)
+        .fetch_optional(&mut *c)
+        .await?;
+    if let Some(r) = row {
+        let v: Option<Value> = r.try_get("emails")?;
+        return Ok((v.unwrap_or(Value::Null), r.try_get("min_severity")?));
+    }
+    sqlx::query("INSERT INTO za_group_notify_config (group_id, emails, min_severity, updated_at) VALUES ($1, '[]'::text::json, 'medium', now())")
+        .bind(gid)
+        .execute(&mut *c)
+        .await?;
+    Ok((json!([]), "medium".into()))
+}
+
+async fn get_group_notify_config(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_admin(&r)?;
+    let gid = r.param(0);
+    let mut c = s.db.acquire().await?;
+    if !group_exists(&mut c, gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let (emails, sev) = get_or_create_notify(&mut c, gid).await?;
+    util::ok(200, &json!({"emails": emails, "min_severity": sev}))
+}
+
+async fn put_group_notify_config(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let emails = f.list_str("emails", false);
+    let sev = f.def_str("min_severity", "medium", None);
+    f.done()?;
+    let (emails, sev) = (emails.unwrap(), sev.unwrap());
+    let gid = r.param(0).to_string();
+    let a = actor(&r);
+    let mut c = s.db.acquire().await?;
+    if !group_exists(&mut c, &gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let (cur_e, cur_s) = get_or_create_notify(&mut c, &gid).await?;
+    let new_e = jstrs(&emails);
+    if cur_e != new_e || cur_s != sev {
+        sqlx::query("UPDATE za_group_notify_config SET emails = $2::text::json, min_severity = $3, updated_at = now() WHERE group_id = $1")
+            .bind(&gid)
+            .bind(util::json_text(&new_e))
+            .bind(&sev)
+            .execute(&mut *c)
+            .await?;
+    }
+    drop(c);
+    log(&s, &a, "group.notify_config.set", "user-group", &gid, Some(json!({"emails": new_e, "min_severity": sev}))).await?;
+    util::ok(200, &json!({"emails": new_e, "min_severity": sev}))
+}
+
+// ------------------------------------------------------------------ roles
+
+async fn list_roles(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::current_user_id(&r)?;
+    let rows = sqlx::query(&format!("SELECT {ROLE_COLS} FROM za_roles")).fetch_all(&s.db).await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        out.push(role_out(row)?);
+    }
+    util::ok(200, &Value::Array(out))
+}
+
+async fn create_role(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let name = f.req_str("name", None, None);
+    let desc = f.def_str("description", "", None);
+    let perms = f.def_dict("permissions");
+    f.done()?;
+    let (name, desc, perms) = (name.unwrap(), desc.unwrap(), Value::Object(perms.unwrap()));
+    let a = actor(&r);
+    guard_grants_allpower(&perms, &a.role)?;
+    let name = pyval::py_strip(&name).to_lowercase();
+    if name.is_empty() {
+        return fapi::http(400, "role name required");
+    }
+    if RESERVED_ROLE_NAMES.contains(&name.as_str()) {
+        return fapi::http(409, "that name is reserved for a built-in role");
+    }
+    let ex: Option<String> = sqlx::query_scalar("SELECT id FROM za_roles WHERE name = $1")
+        .bind(&name)
+        .fetch_optional(&s.db)
+        .await?;
+    if ex.is_some() {
+        return fapi::http(409, "role name already exists");
+    }
+    let id = util::new_id();
+    sqlx::query("INSERT INTO za_roles (id, name, description, permissions, is_builtin) VALUES ($1,$2,$3,$4::text::json,false)")
+        .bind(&id)
+        .bind(&name)
+        .bind(&desc)
+        .bind(util::json_text(&perms))
+        .execute(&s.db)
+        .await?;
+    log(&s, &a, "role.create", "role", &id, Some(json!({"name": name}))).await?;
+    let row = sqlx::query(&format!("SELECT {ROLE_COLS} FROM za_roles WHERE id = $1")).bind(&id).fetch_one(&s.db).await?;
+    util::ok(201, &role_out(&row)?)
+}
+
+async fn update_role(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let desc = f.opt_str("description");
+    let perms = f.opt_dict("permissions");
+    f.done()?;
+    let (desc, perms) = (desc.unwrap(), perms.unwrap());
+    let id = r.param(0).to_string();
+    let a = actor(&r);
+    let row = sqlx::query(&format!("SELECT {ROLE_COLS} FROM za_roles WHERE id = $1")).bind(&id).fetch_optional(&s.db).await?;
+    let Some(row) = row else {
+        return fapi::http(404, "role not found");
+    };
+    if row.try_get::<bool, _>("is_builtin")? {
+        return fapi::http(403, "built-in roles cannot be edited");
+    }
+    let name: String = row.try_get("name")?;
+    let cur_desc: String = row.try_get("description")?;
+    let cur_perms: Option<Value> = row.try_get("permissions")?;
+    let mut new_desc = cur_desc.clone();
+    if let Some(d) = desc {
+        new_desc = d;
+    }
+    let mut new_perms = cur_perms.clone();
+    if let Some(p) = perms {
+        let p = Value::Object(p);
+        guard_grants_allpower(&p, &a.role)?;
+        new_perms = Some(p);
+    }
+    if new_desc != cur_desc || new_perms != cur_perms {
+        sqlx::query("UPDATE za_roles SET description = $2, permissions = $3::text::json WHERE id = $1")
+            .bind(&id)
+            .bind(&new_desc)
+            .bind(util::json_text(&new_perms.unwrap_or(Value::Null)))
+            .execute(&s.db)
+            .await?;
+    }
+    log(&s, &a, "role.update", "role", &id, Some(json!({"name": name}))).await?;
+    let row = sqlx::query(&format!("SELECT {ROLE_COLS} FROM za_roles WHERE id = $1")).bind(&id).fetch_one(&s.db).await?;
+    util::ok(200, &role_out(&row)?)
+}
+
+async fn delete_role(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_admin(&r)?;
+    let id = r.param(0).to_string();
+    let a = actor(&r);
+    let row = sqlx::query("SELECT name, is_builtin FROM za_roles WHERE id = $1").bind(&id).fetch_optional(&s.db).await?;
+    let Some(row) = row else {
+        return fapi::http(404, "role not found");
+    };
+    if row.try_get::<bool, _>("is_builtin")? {
+        return fapi::http(403, "built-in roles cannot be deleted");
+    }
+    let name: String = row.try_get("name")?;
+    let mut tx = s.db.begin().await?;
+    // the ORM nulls role_id on the loaded users (an UPDATE, so updated_at moves) before the DELETE
+    sqlx::query("UPDATE za_users SET role_id = NULL, updated_at = now() WHERE role_id = $1").bind(&id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM za_roles WHERE id = $1").bind(&id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    log(&s, &a, "role.delete", "role", &id, Some(json!({"name": name}))).await?;
+    Ok(util::no_content())
+}
+
+// ------------------------------------------------------------------ users
+
+async fn list_users(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::current_user_id(&r)?;
+    let rows = sqlx::query(&format!("SELECT {} FROM za_users", store::USER_COLS)).fetch_all(&s.db).await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        out.push(user_out(&s, &store::UserRow::from_row(row)?).await?);
+    }
+    util::ok(200, &Value::Array(out))
+}
+
+async fn create_user(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let username = f.req_str("username", None, None);
+    let display = f.def_str("display_name", "", None);
+    let email = f.def_str("email", "", None);
+    let password = f.req_str("password", None, None);
+    let role_id = f.opt_str("role_id");
+    let role_ids = f.list_str("role_ids", false);
+    let is_sa = f.def_bool("is_service_account", false);
+    f.done()?;
+    let (username, display, email, password, role_id, role_ids, is_sa) = (
+        username.unwrap(), display.unwrap(), email.unwrap(), password.unwrap(),
+        role_id.unwrap(), role_ids.unwrap(), is_sa.unwrap(),
+    );
+    let a = actor(&r);
+    let ex: Option<String> = sqlx::query_scalar("SELECT id FROM za_users WHERE username = $1")
+        .bind(&username)
+        .fetch_optional(&s.db)
+        .await?;
+    if ex.is_some() {
+        return fapi::http(409, "username already exists");
+    }
+    let rid_nonempty = role_id.clone().filter(|x| !x.is_empty());
+    let role_ids: Vec<String> = if !role_ids.is_empty() {
+        role_ids
+    } else {
+        rid_nonempty.iter().cloned().collect()
+    };
+    let sid = {
+        let mut c = s.db.acquire().await?;
+        superadmin_role_id(&mut c).await?
+    };
+    guard_superadmin_bind(&role_ids, &sid, &a.role)?;
+    let hash = security::hash_password(&password).await;
+    let legacy_role = rid_nonempty.or_else(|| role_ids.first().cloned());
+    let id = util::new_id();
+    let mut tx = s.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO za_users (id, username, display_name, email, zabbix_userid, role_id, password_hash, must_change_password, is_active, totp_secret, totp_enabled, setup_completed, allowed_ips, ip_restriction_enabled, single_session_enabled, is_service_account, account_type, created_at, updated_at) \
+         VALUES ($1,$2,$3,$4,NULL,$5,$6,false,true,'',false,false,'[]'::text::json,false,false,$7,$8,now(),now())",
+    )
+    .bind(&id)
+    .bind(&username)
+    .bind(&display)
+    .bind(&email)
+    .bind(&legacy_role)
+    .bind(&hash)
+    .bind(is_sa)
+    .bind(if is_sa { "service" } else { "human" })
+    .execute(&mut *tx)
+    .await?;
+    if !role_ids.is_empty() {
+        set_user_roles(&mut tx, &id, &role_ids).await?;
+    }
+    tx.commit().await?;
+    log(&s, &a, "user.create", "user", &id, Some(json!({"username": username}))).await?;
+    let u = store::user_by_id(&s, &id).await?.ok_or(Fail::Unhandled)?;
+    util::ok(201, &user_out(&s, &u).await?)
+}
+
+async fn update_user(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let display = f.opt_str("display_name");
+    let email = f.opt_str("email");
+    let password = f.opt_str("password");
+    let role_id = f.opt_str("role_id");
+    let role_ids = f.opt_list_str("role_ids");
+    let is_active = f.opt_bool("is_active");
+    let allowed = f.opt_list_str("allowed_ips");
+    let ipr = f.opt_bool("ip_restriction_enabled");
+    let single = f.opt_bool("single_session_enabled");
+    let is_sa = f.opt_bool("is_service_account");
+    f.done()?;
+    let (display, email, password, role_id, role_ids, is_active, allowed, ipr, single, is_sa) = (
+        display.unwrap(), email.unwrap(), password.unwrap(), role_id.unwrap(), role_ids.unwrap(),
+        is_active.unwrap(), allowed.unwrap(), ipr.unwrap(), single.unwrap(), is_sa.unwrap(),
+    );
+    let uid = r.param(0).to_string();
+    let a = actor(&r);
+    let Some(user) = store::user_by_id(&s, &uid).await? else {
+        return fapi::http(404, "user not found");
+    };
+    let pw_truthy = password.as_ref().is_some_and(|p| !p.is_empty());
+    if pw_truthy || is_active.is_some() || role_ids.is_some() || role_id.is_some() {
+        let is_super = rbac::effective_roles(&s, &uid).await?.iter().any(|x| x == "superadmin");
+        guard_superadmin_target(is_super, &a.role)?;
+    }
+    let mut n_role_id = user.role_id.clone();
+    if let Some(rid) = &role_id {
+        n_role_id = Some(rid.clone());
+    }
+    if let Some(ids) = &role_ids {
+        let sid = {
+            let mut c = s.db.acquire().await?;
+            superadmin_role_id(&mut c).await?
+        };
+        guard_superadmin_bind(ids, &sid, &a.role)?;
+        n_role_id = ids.first().cloned();
+    }
+    let n_display = display.clone().unwrap_or_else(|| user.display_name.clone());
+    let n_email = email.clone().unwrap_or_else(|| user.email.clone());
+    let n_active = is_active.unwrap_or(user.is_active);
+    let n_hash = if pw_truthy {
+        Some(security::hash_password(password.as_ref().unwrap()).await)
+    } else {
+        None
+    };
+    let n_allowed: Option<Value> = match &allowed {
+        Some(l) => Some(jstrs(l)),
+        None => user.allowed_ips.clone(),
+    };
+    let n_ipr = ipr.unwrap_or(user.ip_restriction_enabled);
+    let n_single = single.unwrap_or(user.single_session_enabled);
+    let n_sa = is_sa.unwrap_or(user.is_service_account);
+    let n_type = match is_sa {
+        Some(true) => "service".to_string(),
+        Some(false) => "human".to_string(),
+        None => user.account_type.clone(),
+    };
+    let changed = n_role_id != user.role_id
+        || n_display != user.display_name
+        || n_email != user.email
+        || n_active != user.is_active
+        || n_hash.is_some()
+        || n_allowed != user.allowed_ips
+        || n_ipr != user.ip_restriction_enabled
+        || n_single != user.single_session_enabled
+        || n_sa != user.is_service_account
+        || n_type != user.account_type;
+    let mut tx = s.db.begin().await?;
+    if changed {
+        sqlx::query(
+            "UPDATE za_users SET display_name=$2, email=$3, role_id=$4, is_active=$5, password_hash=$6, allowed_ips=$7::text::json, \
+             ip_restriction_enabled=$8, single_session_enabled=$9, is_service_account=$10, account_type=$11, updated_at=now() WHERE id=$1",
+        )
+        .bind(&uid)
+        .bind(&n_display)
+        .bind(&n_email)
+        .bind(&n_role_id)
+        .bind(n_active)
+        .bind(n_hash.as_ref().unwrap_or(&user.password_hash))
+        .bind(n_allowed.as_ref().map(util::json_text))
+        .bind(n_ipr)
+        .bind(n_single)
+        .bind(n_sa)
+        .bind(&n_type)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(ids) = &role_ids {
+        set_user_roles(&mut tx, &uid, ids).await?;
+    }
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    log(&s, &a, "user.update", "user", &uid, None).await?;
+    let u = store::user_by_id(&s, &uid).await?.ok_or(Fail::Unhandled)?;
+    util::ok(200, &user_out(&s, &u).await?)
+}
+
+async fn delete_user(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_superadmin(&r)?;
+    let uid = r.param(0).to_string();
+    let a = actor(&r);
+    let Some(user) = store::user_by_id(&s, &uid).await? else {
+        return fapi::http(404, "user not found");
+    };
+    if user.zabbix_userid.as_deref().is_some_and(|z| !z.is_empty()) {
+        return fapi::http(409, "Zabbix-synced users cannot be deleted from SeyalRun \u{2014} remove the user in Zabbix and re-sync instead");
+    }
+    if a.id.as_deref() == Some(uid.as_str()) {
+        return fapi::http(400, "cannot delete your own account");
+    }
+    let mut tx = s.db.begin().await?;
+    sqlx::query("DELETE FROM za_user_roles WHERE user_id = $1").bind(&uid).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM za_user_group_members WHERE user_id = $1").bind(&uid).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM za_users WHERE id = $1").bind(&uid).execute(&mut *tx).await?;
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    log(&s, &a, "user.delete", "user", &uid, Some(json!({"username": user.username}))).await?;
+    Ok(util::no_content())
+}
+
+async fn deprovision_user(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    let uid = r.param(0).to_string();
+    let scopes = r.header("x-user-scopes").unwrap_or_default();
+    if !scopes.split(',').any(|x| pyval::py_strip(x) == "deprovision") {
+        return fapi::http(403, "token missing required 'deprovision' scope");
+    }
+    let Some(user) = store::user_by_id(&s, &uid).await? else {
+        return fapi::http(404, "user not found");
+    };
+    let mut tx = s.db.begin().await?;
+    if user.is_active {
+        sqlx::query("UPDATE za_users SET is_active = false, updated_at = now() WHERE id = $1").bind(&uid).execute(&mut *tx).await?;
+    }
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    // Best effort: kill live sessions; only transport errors are swallowed (as httpx.HTTPError).
+    if let Ok(tok) = sr_servicetoken::mint(
+        crate::SERVICE,
+        "terminal-service",
+        &s.cfg.service_jwt_secret,
+        sr_servicetoken::DEFAULT_TTL_SECONDS,
+        None,
+    ) {
+        let _ = s
+            .http
+            .post(crate::util::with_params(
+                format!("{}/api/v1/internal/ssh/sessions/terminate-by-user", s.cfg.terminal_service_url),
+                &[("target_user_id", uid.as_str())],
+            ))
+            .timeout(Duration::from_secs(5))
+            .header("X-Service-Token", tok)
+            .send()
+            .await;
+    }
+    let a = actor(&r);
+    let uid_actor = a.id.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| "external".into());
+    let uname = if a.name.is_empty() { "deprovisioning-webhook".to_string() } else { a.name.clone() };
+    audit::log_action(
+        &s,
+        &audit::Entry {
+            user_id: Some(&uid_actor),
+            username: &uname,
+            action: "user.deprovision",
+            resource_type: "user",
+            resource_id: &uid,
+            details: Some(json!({"username": user.username})),
+            result: Some("success"),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(util::no_content())
+}
+
+async fn reset_user_mfa(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_superadmin(&r)?;
+    let uid = r.param(0).to_string();
+    let a = actor(&r);
+    let Some(user) = store::user_by_id(&s, &uid).await? else {
+        return fapi::http(404, "user not found");
+    };
+    let changed = !user.totp_secret.is_empty() || user.totp_secret_dek.is_some() || user.totp_enabled || user.mfa_method.is_some();
+    if changed {
+        sqlx::query("UPDATE za_users SET totp_secret='', totp_secret_dek=NULL, totp_enabled=false, mfa_method=NULL, updated_at=now() WHERE id=$1")
+            .bind(&uid)
+            .execute(&s.db)
+            .await?;
+    }
+    log(&s, &a, "user.mfa_reset", "user", &uid, Some(json!({"username": user.username}))).await?;
+    util::ok(200, &json!({"mfa_method": null}))
+}
+
+// ------------------------------------------------------------------ lockouts
+
+async fn list_login_lockouts(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_admin(&r)?;
+    util::ok(200, &Value::Array(lockout::list_locked(&s).await?))
+}
+
+async fn unlock_login_lockout(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_admin(&r)?;
+    let username = r.param(0).to_string();
+    let a = actor(&r);
+    let removed = lockout::clear_username(&s, &username).await?;
+    log(
+        &s,
+        &a,
+        "user.login_unlock",
+        "user",
+        &username,
+        Some(json!({"username": username, "rows_cleared": removed})),
+    )
+    .await?;
+    util::ok(200, &json!({"username": username, "cleared": removed}))
+}
+
+// ------------------------------------------------------------------ groups
+
+async fn list_groups(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::current_user_id(&r)?;
+    let rows = sqlx::query(&format!("SELECT {GROUP_COLS} FROM za_user_groups")).fetch_all(&s.db).await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        out.push(group_out(row)?);
+    }
+    util::ok(200, &Value::Array(out))
+}
+
+async fn create_group(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let name = f.req_str("name", None, None);
+    let desc = f.def_str("description", "", None);
+    f.done()?;
+    let (name, desc) = (name.unwrap(), desc.unwrap());
+    let ex: Option<String> = sqlx::query_scalar("SELECT id FROM za_user_groups WHERE name = $1").bind(&name).fetch_optional(&s.db).await?;
+    if ex.is_some() {
+        return fapi::http(409, "group name already exists");
+    }
+    let id = util::new_id();
+    sqlx::query("INSERT INTO za_user_groups (id, name, description, policies, created_at) VALUES ($1,$2,$3,'{}'::text::json,now())")
+        .bind(&id)
+        .bind(&name)
+        .bind(&desc)
+        .execute(&s.db)
+        .await?;
+    let row = sqlx::query(&format!("SELECT {GROUP_COLS} FROM za_user_groups WHERE id = $1")).bind(&id).fetch_one(&s.db).await?;
+    util::ok(201, &group_out(&row)?)
+}
+
+async fn update_group(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let name = f.req_str("name", None, None);
+    let desc = f.def_str("description", "", None);
+    f.done()?;
+    let (name, desc) = (name.unwrap(), desc.unwrap());
+    let gid = r.param(0).to_string();
+    let ex: Option<String> = sqlx::query_scalar("SELECT id FROM za_user_groups WHERE id = $1").bind(&gid).fetch_optional(&s.db).await?;
+    if ex.is_none() {
+        return fapi::http(404, "group not found");
+    }
+    let dup: Option<String> = sqlx::query_scalar("SELECT id FROM za_user_groups WHERE name = $1 AND id != $2")
+        .bind(&name)
+        .bind(&gid)
+        .fetch_optional(&s.db)
+        .await?;
+    if dup.is_some() {
+        return fapi::http(409, "group name already exists");
+    }
+    sqlx::query("UPDATE za_user_groups SET name = $2, description = $3 WHERE id = $1").bind(&gid).bind(&name).bind(&desc).execute(&s.db).await?;
+    let row = sqlx::query(&format!("SELECT {GROUP_COLS} FROM za_user_groups WHERE id = $1")).bind(&gid).fetch_one(&s.db).await?;
+    util::ok(200, &group_out(&row)?)
+}
+
+async fn delete_group(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_superadmin(&r)?;
+    let gid = r.param(0).to_string();
+    let a = actor(&r);
+    let row = sqlx::query("SELECT name, zabbix_usrgrpid FROM za_user_groups WHERE id = $1").bind(&gid).fetch_optional(&s.db).await?;
+    let Some(row) = row else {
+        return fapi::http(404, "group not found");
+    };
+    let zid: Option<String> = row.try_get("zabbix_usrgrpid")?;
+    if zid.is_some_and(|z| !z.is_empty()) {
+        return fapi::http(409, "Zabbix-synced groups cannot be deleted from SeyalRun \u{2014} remove the group in Zabbix and re-sync instead");
+    }
+    let name: String = row.try_get("name")?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("DELETE FROM za_group_roles WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM za_user_group_members WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM za_user_groups WHERE id = $1").bind(&gid).execute(&mut *tx).await?;
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    log(&s, &a, "usergroup.delete", "user_group", &gid, Some(json!({"name": name}))).await?;
+    Ok(util::no_content())
+}
+
+// ------------------------------------------------------------------ Zabbix sync
+
+fn zstr<'a>(o: &'a Value, k: &str) -> Res<&'a str> {
+    o.get(k).and_then(Value::as_str).ok_or(Fail::Unhandled)
+}
+
+fn iter_result(v: Option<&Value>) -> Res<Vec<Value>> {
+    match v {
+        None => Ok(vec![]),
+        Some(Value::Array(a)) => Ok(a.clone()),
+        Some(Value::Object(o)) if o.is_empty() => Ok(vec![]),
+        Some(Value::String(s)) if s.is_empty() => Ok(vec![]),
+        _ => Err(Fail::Unhandled),
+    }
+}
+
+async fn zbx_call(s: &S, url: &str, token: &str, body: Value) -> Res<Value> {
+    let resp = s
+        .http
+        .post(url)
+        .timeout(Duration::from_secs(15))
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {token}"))
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|_| Fail::Unhandled)?;
+    if !resp.status().is_success() {
+        return Err(Fail::Unhandled); // raise_for_status: unhandled in Python too
+    }
+    let bytes = resp.bytes().await.map_err(|_| Fail::Unhandled)?;
+    let data = pyval::loads(&bytes).map_err(|_| Fail::Unhandled)?;
+    let Value::Object(o) = &data else {
+        return Err(Fail::Unhandled);
+    };
+    if let Some(err) = o.get("error") {
+        let Value::Object(e) = err else {
+            return Err(Fail::Unhandled);
+        };
+        let detail = pyval::py_str(e.get("data").unwrap_or(err));
+        return fapi::http(502, format!("Zabbix API error: {detail}"));
+    }
+    Ok(data)
+}
+
+async fn one_id(c: &mut sqlx::PgConnection, sql: &str, bind: &str) -> Res<Option<String>> {
+    let v: Vec<String> = sqlx::query_scalar(sql).bind(bind).fetch_all(c).await?;
+    if v.len() > 1 {
+        return Err(Fail::Unhandled); // MultipleResultsFound
+    }
+    Ok(v.into_iter().next())
+}
+
+async fn sync_users_from_zabbix(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::require_admin(&r)?;
+    let integ = store::setting_value(&s, "integration").await?;
+    let strip = |k: &str| integ.get(k).and_then(Value::as_str).map(|x| pyval::py_strip(x).to_string()).unwrap_or_default();
+    let (zurl, ztok) = (strip("zabbix_api_url"), strip("zabbix_api_token"));
+    if zurl.is_empty() || ztok.is_empty() {
+        return util::ok(
+            200,
+            &json!({"synced_users": 0, "synced_groups": 0, "skipped": 0,
+                    "note": "Zabbix API URL/token not configured (set them in Settings \u{2192} Integration)"}),
+        );
+    }
+    let api_url = format!("{}/api_jsonrpc.php", zurl.trim_end_matches('/'));
+    let gdata = zbx_call(&s, &api_url, &ztok, json!({"jsonrpc": "2.0", "method": "usergroup.get", "id": 1,
+        "params": {"output": ["usrgrpid", "name"]}})).await?;
+    let udata = zbx_call(&s, &api_url, &ztok, json!({"jsonrpc": "2.0", "method": "user.get", "id": 2,
+        "params": {"output": ["userid", "username"], "selectUsrgrps": ["usrgrpid"]}})).await?;
+    let zgroups = iter_result(gdata.get("result"))?;
+    let zusers = iter_result(udata.get("result"))?;
+
+    let mut tx = s.db.begin().await?;
+    let mut group_by_zid: std::collections::HashMap<String, String> = Default::default();
+    let mut synced_groups = 0;
+    for zg in &zgroups {
+        if !zg.is_object() {
+            return Err(Fail::Unhandled);
+        }
+        let (zid, zname) = (zstr(zg, "usrgrpid")?, zstr(zg, "name")?);
+        let gid = match one_id(&mut tx, "SELECT id FROM za_user_groups WHERE zabbix_usrgrpid = $1", zid).await? {
+            Some(id) => {
+                sqlx::query("UPDATE za_user_groups SET name = $2 WHERE id = $1 AND name IS DISTINCT FROM $2")
+                    .bind(&id).bind(zname).execute(&mut *tx).await?;
+                id
+            }
+            None => match one_id(&mut tx, "SELECT id FROM za_user_groups WHERE name = $1", zname).await? {
+                Some(id) => {
+                    sqlx::query("UPDATE za_user_groups SET zabbix_usrgrpid = $2 WHERE id = $1").bind(&id).bind(zid).execute(&mut *tx).await?;
+                    id
+                }
+                None => {
+                    let id = util::new_id();
+                    sqlx::query("INSERT INTO za_user_groups (id, name, description, zabbix_usrgrpid, policies, created_at) VALUES ($1,$2,'',$3,'{}'::text::json,now())")
+                        .bind(&id).bind(zname).bind(zid).execute(&mut *tx).await?;
+                    id
+                }
+            },
+        };
+        group_by_zid.insert(zid.to_string(), gid);
+        synced_groups += 1;
+    }
+
+    let (mut synced_users, mut skipped) = (0, 0);
+    let mut new_accounts = Vec::new();
+    for zu in &zusers {
+        if !zu.is_object() {
+            return Err(Fail::Unhandled);
+        }
+        if zu.get("username").and_then(Value::as_str) == Some("guest") {
+            skipped += 1;
+            continue;
+        }
+        let (zuid, zname) = (zstr(zu, "userid")?, zstr(zu, "username")?);
+        let uid = match one_id(&mut tx, "SELECT id FROM za_users WHERE zabbix_userid = $1", zuid).await? {
+            Some(id) => id,
+            None => match one_id(&mut tx, "SELECT id FROM za_users WHERE username = $1", zname).await? {
+                Some(id) => {
+                    sqlx::query("UPDATE za_users SET zabbix_userid = $2, updated_at = now() WHERE id = $1 AND zabbix_userid IS DISTINCT FROM $2")
+                        .bind(&id).bind(zuid).execute(&mut *tx).await?;
+                    id
+                }
+                None => {
+                    let id = util::new_id();
+                    let hash = security::hash_password("seyalrun").await;
+                    sqlx::query(
+                        "INSERT INTO za_users (id, username, display_name, email, zabbix_userid, role_id, password_hash, must_change_password, is_active, totp_secret, totp_enabled, setup_completed, allowed_ips, ip_restriction_enabled, single_session_enabled, is_service_account, account_type, created_at, updated_at) \
+                         VALUES ($1,$2,$2,'',$3,NULL,$4,true,true,'',false,false,'[]'::text::json,false,false,false,'human',now(),now())",
+                    )
+                    .bind(&id).bind(zname).bind(zuid).bind(&hash)
+                    .execute(&mut *tx).await?;
+                    new_accounts.push(json!({"username": zname, "default_password": "seyalrun"}));
+                    id
+                }
+            },
+        };
+        let usrgrps = match zu.get("usrgrps") {
+            Some(v) if pyval::truthy(v) => iter_result(Some(v))?,
+            _ => vec![],
+        };
+        for zg in &usrgrps {
+            if !zg.is_object() {
+                return Err(Fail::Unhandled);
+            }
+            let key = zg.get("usrgrpid").ok_or(Fail::Unhandled)?;
+            let Some(gid) = key.as_str().and_then(|k| group_by_zid.get(k)) else {
+                continue;
+            };
+            sqlx::query("INSERT INTO za_user_group_members (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(&uid).bind(gid).execute(&mut *tx).await?;
+        }
+        synced_users += 1;
+    }
+    tx.commit().await?;
+    util::ok(
+        200,
+        &json!({"synced_users": synced_users, "synced_groups": synced_groups, "skipped": skipped, "new_accounts": new_accounts}),
+    )
+}
+
+// ------------------------------------------------------------------ members
+
+async fn get_group_members(s: S, r: Req) -> HResult {
+    authdeps::require_service_token(&s, &r)?;
+    authdeps::current_user_id(&r)?;
+    let gid = r.param(0);
+    let mut c = s.db.acquire().await?;
+    if !group_exists(&mut c, gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let ids: Vec<String> = sqlx::query_scalar("SELECT user_id FROM za_user_group_members WHERE group_id = $1")
+        .bind(gid)
+        .fetch_all(&mut *c)
+        .await?;
+    util::ok(200, &Value::Array(ids.into_iter().map(|u| json!({"user_id": u})).collect()))
+}
+
+async fn set_group_members(s: S, r: Req) -> HResult {
+    body_then_token!(s, r, body);
+    authdeps::require_admin(&r)?;
+    let mut f = Fields::new(fapi::body_object(&body)?);
+    let ids = f.list_str("user_ids", true);
+    f.done()?;
+    let ids = ids.unwrap();
+    let gid = r.param(0).to_string();
+    let a = actor(&r);
+    let mut tx = s.db.begin().await?;
+    if !group_exists(&mut tx, &gid).await? {
+        return fapi::http(404, "group not found");
+    }
+    let sid = superadmin_role_id(&mut tx).await?;
+    let grants_super = match &sid {
+        Some(sid) => {
+            let x: Option<String> = sqlx::query_scalar("SELECT group_id FROM za_group_roles WHERE group_id = $1 AND role_id = $2")
+                .bind(&gid).bind(sid).fetch_optional(&mut *tx).await?;
+            x.is_some()
+        }
+        None => false,
+    };
+    if grants_super && a.role != "superadmin" {
+        return fapi::http(403, "only a superadmin may change members of a superadmin-granting group");
+    }
+    sqlx::query("DELETE FROM za_user_group_members WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
+    for uid in dedup(&ids) {
+        sqlx::query("INSERT INTO za_user_group_members (user_id, group_id) VALUES ($1, $2)")
+            .bind(uid).bind(&gid).execute(&mut *tx).await?;
+    }
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    util::ok(200, &json!({"group_id": gid, "user_ids": ids}))
+}

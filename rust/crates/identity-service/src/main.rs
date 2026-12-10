@@ -174,6 +174,7 @@ enum Seg {
 }
 struct Route {
     methods: Vec<&'static str>,
+    path: String,
     segs: Vec<Seg>,
     h: Handler,
 }
@@ -190,10 +191,9 @@ impl Router {
         F: Fn(S, Req) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = HResult> + Send + 'static,
     {
-        let mut ms: Vec<&'static str> = methods.to_vec();
-        if ms.contains(&"GET") && !ms.contains(&"HEAD") {
-            ms.push("HEAD");
-        }
+        // FastAPI's APIRoute does not add HEAD to a GET route (only Starlette's plain Route does):
+        // HEAD on any of these answers 405 with `Allow: GET`.
+        let ms: Vec<&'static str> = methods.to_vec();
         let segs = path
             .split('/')
             .map(|s| {
@@ -206,6 +206,7 @@ impl Router {
             .collect();
         self.routes.push(Route {
             methods: ms,
+            path: path.to_string(),
             segs,
             h: Arc::new(move |s, r| Box::pin(f(s, r))),
         });
@@ -237,6 +238,17 @@ impl Router {
         Fut: Future<Output = HResult> + Send + 'static,
     {
         self.add(&["DELETE"], path, f)
+    }
+
+    /// `METHOD path-template` per line, registration order (rust/parity/identity_routes_diff.py).
+    pub fn dump(&self) -> String {
+        let mut out = String::new();
+        for r in &self.routes {
+            for m in r.methods.iter().filter(|m| **m != "HEAD") {
+                out.push_str(&format!("{m} {}\n", r.path));
+            }
+        }
+        out
     }
 
     fn matches(route: &Route, path: &str) -> Option<Vec<String>> {
@@ -611,6 +623,10 @@ async fn run() {
             })
             .unwrap_or(false);
         std::process::exit(if ok { 0 } else { 1 });
+    }
+    if std::env::args().nth(1).as_deref() == Some("--routes") {
+        print!("{}", build_router().dump());
+        return;
     }
     {
         use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};

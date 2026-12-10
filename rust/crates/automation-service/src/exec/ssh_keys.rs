@@ -628,7 +628,7 @@ mod tests {
             if let Some(alg) = r.get("gen") {
                 // asyncssh's export layout == ssh-key's: decode + re-encode is identical.
                 let pem = r["key"].as_str().unwrap();
-                let k = PrivateKey::from_openssh(pem).unwrap();
+                let k = import_private_key(pem, None).unwrap_or_else(|e| panic!("{alg}: {}", e.msg));
                 assert_eq!(k.to_openssh(LineEnding::LF).unwrap().as_str(), pem, "{alg}");
                 assert_eq!(
                     public_line(k.public_key()).unwrap(),

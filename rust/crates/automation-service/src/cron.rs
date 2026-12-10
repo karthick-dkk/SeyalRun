@@ -85,7 +85,7 @@ const PY_SPACES: [u32; 29] = [
     0x205f, 0x3000,
 ];
 
-fn digit_value(c: char) -> Option<u32> {
+pub(crate) fn digit_value(c: char) -> Option<u32> {
     let u = c as u32;
     let i = PY_DIGIT_ZEROS.partition_point(|&z| z <= u);
     if i == 0 {

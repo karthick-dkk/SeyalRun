@@ -174,6 +174,15 @@ fn db_err(e: sqlx::Error) -> Fail {
     Fail::Unhandled
 }
 
+/// `str(exc)` of asyncssh's SFTPError: the status message the server sent ("No such file",
+/// "Failure", "Permission denied"), without the status name in front.
+fn sftp_err(e: russh_sftp::client::error::Error) -> String {
+    match e {
+        russh_sftp::client::error::Error::Status(st) => st.error_message,
+        e => e.to_string(),
+    }
+}
+
 fn trunc200(s: &str) -> String {
     s.chars().take(200).collect()
 }
@@ -405,7 +414,7 @@ pub async fn list_dir(s: &S, req: &Req) -> Res<Response> {
         let rd = sftp
             .read_dir(cwd.clone())
             .await
-            .map_err(|e| ResolveErr::Other(e.to_string()))?;
+            .map_err(|e| ResolveErr::Other(sftp_err(e)))?;
         let mut names: Vec<String> = rd.map(|e| e.file_name()).collect();
         names.sort();
         let mut entries = vec![];
@@ -598,7 +607,17 @@ async fn spool(req: &Req, body: Body) -> Res<Spooled> {
     let Some(ct) = req.h("content-type") else {
         return Err(Fail::Validation(missing_form(true, true)));
     };
-    if !ct.to_ascii_lowercase().starts_with("multipart/form-data") {
+    let ctl = ct.to_ascii_lowercase();
+    if ctl.starts_with("application/x-www-form-urlencoded") {
+        // A plain form can carry `path` but never a file part: Starlette parses it, FastAPI then
+        // reports the file (and the path, if absent) as missing.
+        let raw = axum::body::to_bytes(body, 1024 * 1024)
+            .await
+            .map_err(|_| parse_failed())?;
+        let has_path = form_urlencoded::parse(&raw).any(|(k, _)| k == "path");
+        return Err(Fail::Validation(missing_form(!has_path, true)));
+    }
+    if !ctl.starts_with("multipart/form-data") {
         return Err(Fail::Validation(missing_form(true, true)));
     }
     let request = axum::http::Request::builder()
@@ -749,7 +768,7 @@ pub async fn upload(s: &S, req: &Req, body: Body) -> Res<Response> {
                 OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
             )
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(sftp_err)?;
         let mut src = tokio::fs::File::open(&sp.path)
             .await
             .map_err(|e| e.to_string())?;
@@ -822,7 +841,7 @@ pub async fn mkdir(s: &S, req: &Req, raw: axum::body::Bytes) -> Res<Response> {
         Err(ResolveErr::Other(_)) => return Err(Fail::Unhandled),
     };
     if let Err(e) = sftp.create_dir(target.clone()).await {
-        let e = e.to_string();
+        let e = sftp_err(e);
         fail_row(&c, s, "mkdir", json!({"path": target, "error": trunc200(&e)})).await;
         return http(400, format!("mkdir failed: {e}"));
     }
@@ -858,7 +877,7 @@ pub async fn rename(s: &S, req: &Req, raw: axum::body::Bytes) -> Res<Response> {
         }
     };
     if let Err(e) = sftp.rename(src.clone(), dst.clone()).await {
-        let e = e.to_string();
+        let e = sftp_err(e);
         fail_row(
             &c,
             s,
@@ -917,7 +936,7 @@ pub async fn remove(s: &S, req: &Req) -> Res<Response> {
         sftp.remove_file(target.clone()).await
     };
     if let Err(e) = r {
-        let e = e.to_string();
+        let e = sftp_err(e);
         fail_row(&c, s, "delete", json!({"path": target, "error": trunc200(&e)})).await;
         return http(400, format!("delete failed: {e}"));
     }

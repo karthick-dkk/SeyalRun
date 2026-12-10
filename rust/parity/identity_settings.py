@@ -269,6 +269,7 @@ def run(h):
     def zm(side, n):
         P = lambda b: h.obs(side, side.req("PUT", "/api/v1/settings/zabbix-module", json=b, user=U(side), role="superadmin"), n)
         G = lambda: h.obs(side, side.req("GET", "/api/v1/settings/zabbix-module", user=U(side), role="superadmin"), n)
+        pg("delete from za_settings where key='zabbix_module'", write=True)   # each side starts from the defaults
         return [G(), P({}), G(), get_row("zabbix_module"), P({"enabled": 1, "trusted_ips": [" 10.0.0.1 ", "", "  ", "::1"], "elevated_rate_limit": 5}),
                 get_row("zabbix_module"), last_audit(n), P({"trusted_ips": "x"}), P({"trusted_ips": [1]}), P({"trusted_ips": None}),
                 P({"enabled": "maybe"}), P({"enabled": "yes", "elevated_rate_limit": 10**9}), get_row("zabbix_module")]
@@ -359,7 +360,7 @@ def run(h):
         reset_mail(); out = []
         T = lambda: (lambda r: [r.status, {**(r.json() or {}), "latency_ms": "<ms>"}])(side.req("POST", "/api/v1/settings/mail/test", json={"to": "a@b"}, user=U(side), role="superadmin"))
         out.append(T())
-        pg("update za_mail_settings set enabled=true, provider='weird\\'x'", write=True); out.append(T())
+        pg("update za_mail_settings set enabled=true, provider=$1", "weird'x", write=True); out.append(T())
         pg("update za_mail_settings set provider='graph', graph_tenant_id='t', graph_client_id='c', graph_client_secret='junk-not-ciphertext'", write=True)
         out.append("graph-with-bad-secret")  # network call to microsoft: not exercised
         reset_mail()
@@ -373,18 +374,21 @@ def run(h):
     h.check("modules list non-empty", bool(keys), str(keys))
     PW = "pt-Passw0rd!"
     def modflow(side, n):
+        def mrow(n):   # stored state: who/when normalised
+            return json.loads(re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[0-9.+:Z-]*", "<ts>", json.dumps(n.o(get_row("modules")))))
         K = lambda key, b, **kw: h.obs(side, side.req("PUT", f"/api/v1/integrations/modules/{key}", json=b, user=kw.get("user", U(side)), role="superadmin", name="Root-" + side.tag, ip=kw.get("ip")), n)
+        set_settings_row("modules", {})   # each side starts from the same state
         out = [h.obs(side, side.req("GET", "/api/v1/integrations/modules", user=U(side), role="superadmin"), n)]
         k0 = keys[-1]
         out += [K("nope", {"enabled": True}), K(k0, {"enabled": False, "reason": "x"}), K(k0, {"enabled": False, "reason": "   ab  "}),
                 K(k0, {}), K(k0, {"enabled": False, "reason": "r" * 501}), K(k0, {"enabled": False, "reason": "valid reason", "password": "p" * 1025}),
                 K(k0, {"enabled": "maybe"}), K(k0, {"enabled": False, "reason": "valid reason"}, user="no-such-user"),
-                K(k0, {"enabled": False, "reason": "valid reason", "password": "wrong"}, ip="9.9.9.9"), last_audit(n), get_row("modules")]
-        out += [K(k0, {"enabled": False, "reason": " switch off now ", "password": PW}, ip="1.2.3.4"), last_audit(n), get_row("modules"),
+                K(k0, {"enabled": False, "reason": "valid reason", "password": "wrong"}, ip="9.9.9.9"), last_audit(n), mrow(n)]
+        out += [K(k0, {"enabled": False, "reason": " switch off now ", "password": PW}, ip="1.2.3.4"), last_audit(n), mrow(n),
                 h.obs(side, side.req("GET", "/api/v1/internal/modules"), n),
                 h.obs(side, side.req("GET", "/api/v1/internal/integration-state"), n),
                 K(k0, {"enabled": False, "reason": "again again", "password": PW}), last_audit(n),
-                K(k0, {"enabled": True, "reason": "back on", "password": PW}), last_audit(n), get_row("modules"),
+                K(k0, {"enabled": True, "reason": "back on", "password": PW}), last_audit(n), mrow(n),
                 h.obs(side, side.req("GET", "/api/v1/internal/modules"), n)]
         # an SSO-style account (no password) needs none
         pg("update za_users set password_hash='' where id=$1", U(side), write=True)
@@ -421,5 +425,5 @@ def run(h):
 
     # tolerance: redirect / method handling on these paths
     for m, p in (("DELETE", "/api/v1/settings/platform"), ("POST", "/api/v1/settings/mcp"), ("GET", "/api/v1/settings/platform/"), ("GET", "/api/v1/integrations/modules/")):
-        h.same(f"dispatch {m} {p}", m, p, user="x", role="superadmin")
+        h.scenario(f"dispatch {m} {p}", lambda side, n, m=m, p=p: [re.sub(r":8[12]01/", ":PORT/", json.dumps(h.obs(side, side.req(m, p, user="x", role="superadmin"), n), sort_keys=True))])
     h.same("modules key with encoded slash", "PUT", "/api/v1/integrations/modules/a%2Fb", json={"enabled": True}, user="x", role="superadmin")

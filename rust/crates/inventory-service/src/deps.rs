@@ -42,8 +42,24 @@ pub fn credential_caller(c: &Ctx, allowed: &[&str]) -> Res<Map<String, Value>> {
     };
     match sr_servicetoken::signed::verify_signed(&tok, &[CREDENTIAL_AUDIENCE], &keys, allowed) {
         Ok(claims) => Ok(claims),
-        Err(e) => http(403, format!("caller not accepted: {e}")),
+        Err(e) => http(403, py_issuer_repr(&format!("caller not accepted: {e}"))),
     }
+}
+
+/// sr-servicetoken renders the refused issuer as JSON (`"x" may not call this route`); Python's
+/// verify_signed uses repr (`'x' may not call this route`). Rewritten here until the shared crate
+/// is fixed.
+pub fn py_issuer_repr(msg: &str) -> String {
+    const PRE: &str = "caller not accepted: ";
+    const POST: &str = " may not call this route";
+    if let Some(mid) = msg.strip_prefix(PRE).and_then(|m| m.strip_suffix(POST)) {
+        if mid != "None" {
+            if let Ok(v) = serde_json::from_str::<Value>(mid) {
+                return format!("{PRE}{}{POST}", crate::pyval::py_repr(&v));
+            }
+        }
+    }
+    msg.to_string()
 }
 
 /// `user_or_caller("inventory-service", allowed, ..., extra)`: the gateway-signed user id, else a
@@ -53,7 +69,7 @@ pub fn user_or_caller(c: &Ctx, allowed: &[&str], extra: &[&str]) -> Res<String> 
     let uid = header_str(&c.headers, "x-user-id");
     let tok = header_str(&c.headers, "x-caller-token");
     sr_servicetoken::reader::user_or_caller(SERVICE, allowed, &keys, extra, uid.as_deref(), tok.as_deref())
-        .map_err(|r| crate::fapi::Fail::Http(r.status, r.detail))
+        .map_err(|r| crate::fapi::Fail::Http(r.status, py_issuer_repr(&r.detail)))
 }
 
 pub const HOST_READERS: &[&str] = &[

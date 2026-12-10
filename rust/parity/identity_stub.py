@@ -25,6 +25,44 @@ class H(BaseHTTPRequestHandler):
             "x-service-token", "x-caller-token", "x-vault-field-token", "authorization", "content-type")}
         LOG.append({"method": self.command, "path": path, "body": body, "has_service_token": "x-service-token" in keep,
                     "has_caller_token": "x-caller-token" in keep, "authorization": keep.get("authorization", "")})
+        # Host-tree / tag expansion (inventory). The members are encoded in the id itself so a test
+        # needs no stub state: group "g~<host>~<host>" holds those hosts, selector "k=<host>~<host>"
+        # matches them; an id containing "fail" makes the whole call fail (500).
+        if path.startswith("/api/v1/internal/host-group-members") or path.startswith("/api/v1/internal/host-tag-members"):
+            from urllib.parse import urlsplit, parse_qs
+            q = parse_qs(urlsplit(path).query)
+            if "fail" in path:
+                return self._send(500, {"detail": "stub failure"})
+            if "host-group-members" in path:
+                hosts = []
+                for g in (q.get("group_ids") or [""])[0].split(","):
+                    hosts += [x for x in g.split("~")[1:] if x]
+                return self._send(200, {"host_ids": sorted(set(hosts))})
+            only = (q.get("host_id") or [None])[0]
+            out = {}
+            for sel in q.get("selectors") or []:
+                hs = [x for x in sel.split("=", 1)[-1].split("~") if x]
+                out[sel] = [x for x in hs if only is None or x == only]
+            return self._send(200, {"selectors": out})
+        # inventory: accounts of one host (access requests) / existence of a host group (host-tree viewers).
+        # ids starting "nohost"/"nogroup" are unknown (404), "badinv" answers 500, "noname" has no host name.
+        if path.startswith("/api/v1/internal/hosts/") and path.endswith("/accounts"):
+            hid = path.split("/")[5]
+            if hid.startswith("nohost"):
+                return self._send(404, {"detail": "host not found"})
+            if hid.startswith("badinv"):
+                return self._send(500, {"detail": "boom"})
+            return self._send(200, {"host": {} if hid.startswith("noname") else {"name": "stub-" + hid},
+                                    "accounts": [{"id": "acc-1", "name": "Root", "username": "root"},
+                                                 {"id": "acc-2", "username": "deploy"},
+                                                 {"id": "acc-3", "name": "", "username": ""}]})
+        if path.startswith("/api/v1/host-groups/"):
+            gid = path.split("/")[4]
+            if gid.startswith("nogroup"):
+                return self._send(404, {"detail": "not found"})
+            if gid.startswith("badinv"):
+                return self._send(500, {"detail": "boom"})
+            return self._send(200, {"id": gid, "name": "stub group"})
         if path.startswith("/api/v1/hosts"):
             return self._send(200, HOSTS)
         if path == "/api/v1/users/profile/":

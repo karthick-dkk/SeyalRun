@@ -374,12 +374,19 @@ pub async fn approve_run(c: &Ctx, id: &str) -> Res<Response> {
     }
     let mut np: Map<String, Value> = params.iter().filter(|(k, _)| k.as_str() != WAIVER_PARAM).map(|(k, v)| (k.clone(), v.clone())).collect();
     np.insert(APPROVED_BY_PARAM.into(), json!(user_id));
-    sqlx::query("UPDATE za_job_runs SET status='pending', params=$2::text::json WHERE id=$1")
-        .bind(id)
-        .bind(dumps_db(&Value::Object(np.clone())))
-        .execute(&c.s.db)
-        .await
-        .map_err(db_err)?;
+    // Hardening over Python (which reads, then writes unconditionally): the transition is atomic,
+    // so of two concurrent approvals only one dispatches; the other gets the "not pending" answer.
+    let done = sqlx::query(
+        "UPDATE za_job_runs SET status='pending', params=$2::text::json WHERE id=$1 AND status='pending_approval'",
+    )
+    .bind(id)
+    .bind(dumps_db(&Value::Object(np.clone())))
+    .execute(&c.s.db)
+    .await
+    .map_err(db_err)?;
+    if done.rows_affected() == 0 {
+        return http(400, "run is not pending approval");
+    }
     let Some(executor) = c.s.registry().get(&tmpl.action_type) else {
         return http(400, format!("no executor for action_type={}", tmpl.action_type));
     };
@@ -422,13 +429,19 @@ pub async fn reject_run(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     if !reason.is_empty() {
         params.insert("_rejection_reason".into(), json!(reason));
     }
-    sqlx::query("UPDATE za_job_runs SET status='rejected', ended_at=$2, params=$3::text::json WHERE id=$1")
-        .bind(id)
-        .bind(now())
-        .bind(dumps_db(&Value::Object(params)))
-        .execute(&c.s.db)
-        .await
-        .map_err(db_err)?;
+    // Atomic for the same reason as approve: a run approved meanwhile is not flipped to rejected.
+    let done = sqlx::query(
+        "UPDATE za_job_runs SET status='rejected', ended_at=$2, params=$3::text::json WHERE id=$1 AND status='pending_approval'",
+    )
+    .bind(id)
+    .bind(now())
+    .bind(dumps_db(&Value::Object(params)))
+    .execute(&c.s.db)
+    .await
+    .map_err(db_err)?;
+    if done.rows_affected() == 0 {
+        return http(400, "run is not pending approval");
+    }
     let _ = log_action(
         &c.s,
         AuditEntry {

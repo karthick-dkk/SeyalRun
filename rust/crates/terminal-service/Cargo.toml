@@ -7,6 +7,7 @@ description = "Rust port of core/services/terminal-service (SSH/WebSocket termin
 [dependencies]
 sr-servicetoken = { path = "../sr-servicetoken" }
 sr-elevation = { path = "../sr-elevation" }
+sr-pyjson = { path = "../sr-pyjson" }
 axum = { version = "0.7", features = ["ws", "multipart"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net", "io-util", "fs"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "macros"] }

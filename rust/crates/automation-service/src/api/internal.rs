@@ -1198,10 +1198,10 @@ mod tests {
     #[test]
     fn extra_vars_size_limit_counts_json_dumps() {
         let one = json!({"name": "p", "arch": "", "old": null, "new": "1"});
-        // json.dumps of one item: {"name": "p", "arch": "", "old": null, "new": "1"} = 51 chars
-        assert_eq!(dumps_db(&one).len(), 51);
-        // {"seyalrun_changes": [ ... ]}: 23 + n*51 + (n-1)*2 + 2
-        let size = |n: usize| 23 + n * 51 + (n - 1) * 2 + 2;
+        // json.dumps of one item: {"name": "p", "arch": "", "old": null, "new": "1"} = 50 chars
+        assert_eq!(dumps_db(&one).len(), 50);
+        // {"seyalrun_changes": [ ... ]}: 22 + n*50 + (n-1)*2 + 2
+        let size = |n: usize| 22 + n * 50 + (n - 1) * 2 + 2;
         let mut n = 1;
         while size(n + 1) <= MAX_EXTRA_VARS_BYTES {
             n += 1;

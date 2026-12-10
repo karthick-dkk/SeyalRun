@@ -265,6 +265,7 @@ pub enum LoadErr {
 
 struct P {
     s: Vec<char>,
+    max_depth: usize,
 }
 
 type R<T> = Result<T, JsonErr>;
@@ -296,7 +297,7 @@ impl P {
     }
 
     fn value(&self, i: usize, depth: usize) -> R<(Value, usize)> {
-        if depth > MAX_DEPTH {
+        if depth > self.max_depth {
             return err(RECURSION, i);
         }
         match self.at(i) {
@@ -559,21 +560,55 @@ fn decode_body(b: &[u8]) -> Result<String, LoadErr> {
     String::from_utf8(b.to_vec()).map_err(|_| LoadErr::Decode)
 }
 
+/// CPython's C scanner nests this deep before it raises RecursionError (measured on the
+/// service image, Python 3.12: 9982 open brackets still report their syntax error).
+const PY_SCAN_DEPTH: usize = 9982;
+
+/// A document nested deeper than MAX_DEPTH. Python still reports a syntax error in it as a
+/// 422 `json_invalid` (down to PY_SCAN_DEPTH), so the document is parsed once more, to that
+/// depth, on a thread whose stack is sized for it; the value is dropped there too. A document
+/// that is valid is still refused (400): what Python does with one depends on the route
+/// (RecursionError while validating or serialising, an unhandled 500).
+fn deep_verdict(mut p: P) -> LoadErr {
+    p.max_depth = PY_SCAN_DEPTH;
+    let run = move || {
+        let start = p.skip(0);
+        match p.value(start, 0) {
+            Err(e) if e.msg != RECURSION => LoadErr::Json(e),
+            Err(_) => LoadErr::Decode,
+            Ok((_, end)) => {
+                let end2 = p.skip(end);
+                if end2 != p.s.len() {
+                    LoadErr::Json(JsonErr { msg: "Extra data", pos: end2 })
+                } else {
+                    LoadErr::Decode
+                }
+            }
+        }
+    };
+    // Stack pages are committed only as they are touched.
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024 * 1024)
+        .spawn(run)
+        .ok()
+        .and_then(|t| t.join().ok())
+        .unwrap_or(LoadErr::Decode)
+}
+
 /// `json.loads(body)` for request bytes: CPython's encoding detection, messages and
 /// positions. NaN/Infinity (accepted by Python) are rejected here.
 pub fn loads(body: &[u8]) -> Result<Value, LoadErr> {
     let text = decode_body(body)?;
     let p = P {
         s: text.chars().collect(),
+        max_depth: MAX_DEPTH,
     };
     let start = p.skip(0);
-    let (v, end) = p.value(start, 0).map_err(|e| {
-        if e.msg == RECURSION {
-            LoadErr::Decode
-        } else {
-            LoadErr::Json(e)
-        }
-    })?;
+    let (v, end) = match p.value(start, 0) {
+        Ok(x) => x,
+        Err(e) if e.msg == RECURSION => return Err(deep_verdict(p)),
+        Err(e) => return Err(LoadErr::Json(e)),
+    };
     let end2 = p.skip(end);
     if end2 != p.s.len() {
         return Err(LoadErr::Json(JsonErr {
@@ -680,6 +715,11 @@ mod tests {
                     format!("{}{}", "[".repeat(MAX_DEPTH + 5), "]".repeat(MAX_DEPTH + 5));
                 assert_eq!(loads(too_deep.as_bytes()), Err(LoadErr::Decode));
                 assert_eq!(loads("[".repeat(100000).as_bytes()), Err(LoadErr::Decode));
+                assert_eq!(loads("[".repeat(PY_SCAN_DEPTH + 1).as_bytes()), Err(LoadErr::Decode));
+                assert_eq!(
+                    loads("[".repeat(PY_SCAN_DEPTH).as_bytes()),
+                    Err(LoadErr::Json(JsonErr { msg: "Expecting value", pos: PY_SCAN_DEPTH }))
+                );
             })
             .unwrap();
         t.join().unwrap();

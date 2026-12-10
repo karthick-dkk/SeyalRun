@@ -1,9 +1,4 @@
-//! Port of app/_ssh_let r = rq
-            .send()
-            .await
-            .map_err(|e| SessionError::Http(http_err_name(&e), http_err_text(&e)))?;
-        if r.status().as_u16() != 200 {
-            return Err(HostSessionError("credential lookup failed"xec.py (one-shot command over SSH) and app/_host_session.py (one root
+//! Port of app/_ssh_exec.py (one-shot command over SSH) and app/_host_session.py (one root
 //! session to one inventory host, output streamed) on russh, with asyncssh's behaviour where
 //! the service shows it: login order (keyboard-interactive then password), known_hosts
 //! semantics, exit status mapping, and the exception texts Python prints for failures.
@@ -459,6 +454,28 @@ struct Handler {
     shared: Arc<Mutex<Shared>>,
 }
 
+/// The wire code of a disconnect reason (the enum is neither `Copy` nor `Clone` in russh 0.54).
+fn disc_code(d: &russh::Disconnect) -> u32 {
+    use russh::Disconnect as D;
+    match d {
+        D::HostNotAllowedToConnect => 1,
+        D::ProtocolError => 2,
+        D::KeyExchangeFailed => 3,
+        D::MACError => 5,
+        D::CompressionError => 6,
+        D::ServiceNotAvailable => 7,
+        D::ProtocolVersionNotSupported => 8,
+        D::HostKeyNotVerifiable => 9,
+        D::ConnectionLost => 10,
+        D::ByApplication => 11,
+        D::TooManyConnections => 12,
+        D::AuthCancelledByUser => 13,
+        D::NoMoreAuthMethodsAvailable => 14,
+        D::IllegalUserName => 15,
+        _ => 4,
+    }
+}
+
 fn disc_error(code: u32, reason: &str) -> Option<SshError> {
     let t = match code {
         2 => "ProtocolError",
@@ -515,7 +532,7 @@ impl client::Handler for Handler {
 
     async fn disconnected(&mut self, reason: client::DisconnectReason<Self::Error>) -> Result<(), Self::Error> {
         let err = match &reason {
-            client::DisconnectReason::ReceivedDisconnect(i) => disc_error(i.reason_code as u32, &i.message),
+            client::DisconnectReason::ReceivedDisconnect(i) => disc_error(disc_code(&i.reason_code), &i.message),
             client::DisconnectReason::Error(e) => Some(map_russh(e)),
         };
         if let Ok(mut g) = self.shared.lock() {

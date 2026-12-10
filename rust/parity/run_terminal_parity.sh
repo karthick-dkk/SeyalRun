@@ -5,10 +5,16 @@
 #   KEEP=1 ...                                    leave the sr-terminal-* containers running afterwards
 #   SKIP_BUILD=1 ...                              reuse the debug binary already in volume sr-terminal-target
 #   SKIP_RS=1 ...                                 only start/probe the Python side (record mode)
+#   ONLY='sftp,host key' ...                      only the checks whose name starts with one of these
+#   NO_LOCK=1 ...                                 do not take /tmp/sr-parity.lock (the caller holds it)
+#
+# Steps: route diff (terminal_routes_diff.py: Python route table vs the Rust one, static + live), the
+# differential run (terminal_diff.py), then a scan of both sides' logs for the fixture secrets.
+# The run takes /tmp/sr-parity.lock (parity runs share the local stack) once the build is done.
 #
 # What it starts (all on network stack_seyalrun_net, every name sr-terminal-*):
-#   sshd1, sshd2      throw-away OpenSSH servers (alpine): password user alice, key users bob/carol (ed25519, rsa,
-#                     passphrase), SFTP, TCP forwarding (sshd2 is the ProxyJump hop), a symlink /tmp/escape -> /etc
+#   sshd1..sshd4      throw-away OpenSSH servers (alpine): password user alice, key users bob/carol (ed25519, rsa,
+#                     passphrase), SFTP, TCP forwarding (sshd2/sshd4 are ProxyJump hops), a symlink /tmp/escape -> /etc
 #   stub-py, stub-rs  recording stand-ins for identity/inventory/recording (terminal_stub.py), one per side
 #   py-a / rs-a       "open" instances: no SSH_KNOWN_HOSTS_PATH, short idle timeout and policy refresh
 #   py-b / rs-b       "strict" instances: SSH_KNOWN_HOSTS_PATH set (host-key verification on)
@@ -23,10 +29,15 @@ REPO=$PWD
 NET=stack_seyalrun_net
 PFX=sr-terminal
 T=$(mktemp -d)
-NAMES="$PFX-sshd1 $PFX-sshd2 $PFX-sshd3 $PFX-stub-py $PFX-stub-rs $PFX-py-a $PFX-rs-a $PFX-py-b $PFX-rs-b"
-cleanup() { [ -n "${KEEP:-}" ] || { docker rm -f $NAMES >/dev/null 2>&1; docker volume rm -f $PFX-fx $PFX-kh >/dev/null 2>&1; } || true; rm -rf "$T"; }
+NAMES="$PFX-sshd1 $PFX-sshd2 $PFX-sshd3 $PFX-sshd4 $PFX-stub-py $PFX-stub-rs $PFX-py-a $PFX-rs-a $PFX-py-b $PFX-rs-b"
+LOCK=/tmp/sr-parity.lock
+HAVE_LOCK=
+cleanup() {
+  [ -n "${KEEP:-}" ] || { docker rm -f $NAMES >/dev/null 2>&1; docker volume rm -f $PFX-fx $PFX-kh >/dev/null 2>&1; } || true
+  rm -rf "$T"
+  [ -z "$HAVE_LOCK" ] || rmdir "$LOCK" 2>/dev/null || true
+}
 trap cleanup EXIT
-docker rm -f $NAMES >/dev/null 2>&1 || true
 
 PYIMG=stack-terminal-service
 DEV=seyalrun-rust-dev
@@ -41,8 +52,18 @@ if [ -z "${SKIP_RS:-}" ] && [ -z "${SKIP_BUILD:-}" ]; then
     cp Cargo.toml /w/rust/Cargo.toml
     for c in sr-servicetoken sr-pyjson sr-elevation terminal-service; do rm -rf /w/rust/crates/$c; cp -r crates/$c /w/rust/crates/$c; done
     sed -i "s#members = .*#members = [\"crates/*\"]#" /w/rust/Cargo.toml
-    cd /w/rust && cargo build -p terminal-service 2>&1 | tail -5'
+    # debug sections are dropped at link time: the Docker VM is small and shared, and linking the
+    # full debug binary (200 MB) gets ld killed when other builds run next to this one
+    cd /w/rust && set -o pipefail && cargo rustc -p terminal-service --bin terminal-service -- \
+      -C link-arg=-Wl,--strip-debug -C link-arg=-Wl,--no-keep-memory 2>&1 | tail -5'
 fi
+
+# ---------------------------------------------------------------- the stack is shared: one parity run at a time
+if [ -z "${NO_LOCK:-}" ]; then
+  until mkdir "$LOCK" 2>/dev/null; do sleep 5; done
+  HAVE_LOCK=1
+fi
+docker rm -f $NAMES >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- throw-away sshd image + two servers
 docker build -q -t $PFX-sshd - >/dev/null <<'EOF'
@@ -53,11 +74,11 @@ RUN apk add --no-cache openssh openssh-sftp-server openssh-keygen \
  && mkdir -p /home/bob/.ssh /home/carol/.ssh && chown bob /home/bob/.ssh && chown carol /home/carol/.ssh
 CMD ["sh","-c","ssh-keygen -A >/dev/null && exec /usr/sbin/sshd -D -e"]
 EOF
-for n in sshd1 sshd2 sshd3; do
+for n in sshd1 sshd2 sshd3 sshd4; do
   docker run -d --name $PFX-$n --network $NET $PFX-sshd >/dev/null
 done
 
-for n in sshd1 sshd2 sshd3; do
+for n in sshd1 sshd2 sshd3 sshd4; do
   for i in $(seq 30); do docker exec $PFX-$n test -f /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null && break; sleep 1; done
 done
 # ---------------------------------------------------------------- login fixtures on the servers
@@ -68,15 +89,16 @@ docker volume create $FXV >/dev/null; docker volume create $KHV >/dev/null
 docker run --rm -v $FXV:/fx $PFX-sshd sh -c '
   ssh-keygen -q -t ed25519 -N "" -f /fx/bob_ed25519 && ssh-keygen -q -t rsa -b 2048 -N "" -f /fx/bob_rsa \
   && ssh-keygen -q -t rsa -b 2048 -m PEM -N "" -f /fx/bob_rsa_pem && ssh-keygen -q -t ed25519 -N hunter2 -f /fx/carol_ed25519 \
-  && ssh-keygen -q -t ed25519 -N "" -f /fx/mallory_ed25519 && chmod a+r /fx/*'
+  && ssh-keygen -q -t ed25519 -N "" -f /fx/mallory_ed25519 \
+  && ssh-keygen -q -t rsa -b 2048 -m PEM -N hunter2 -f /fx/carol_rsa_pem && chmod a+r /fx/*'
 fxcat() { docker run --rm -v $FXV:/fx $PFX-sshd sh -c "cat $*"; }
-BOBKEYS=$(fxcat /fx/bob_ed25519.pub /fx/bob_rsa.pub /fx/bob_rsa_pem.pub); CAROLKEY=$(fxcat /fx/carol_ed25519.pub)
-for n in sshd1 sshd2 sshd3; do
+BOBKEYS=$(fxcat /fx/bob_ed25519.pub /fx/bob_rsa.pub /fx/bob_rsa_pem.pub); CAROLKEY=$(fxcat /fx/carol_ed25519.pub /fx/carol_rsa_pem.pub)
+for n in sshd1 sshd2 sshd3 sshd4; do
   docker exec -e K="$BOBKEYS" $PFX-$n sh -c 'echo "$K" > /home/bob/.ssh/authorized_keys && chown bob /home/bob/.ssh/authorized_keys && chmod 600 /home/bob/.ssh/authorized_keys'
   docker exec -e K="$CAROLKEY" $PFX-$n sh -c 'echo "$K" > /home/carol/.ssh/authorized_keys && chown carol /home/carol/.ssh/authorized_keys && chmod 600 /home/carol/.ssh/authorized_keys'
   docker exec $PFX-$n sh -c 'echo hello-from-target > /tmp/hello.txt; chmod 644 /tmp/hello.txt; mkdir -p /tmp/dir1 && chmod 777 /tmp/dir1; echo inner > /tmp/dir1/inner.txt; chmod 644 /tmp/dir1/inner.txt; ln -sfn /etc /tmp/escape; ln -sfn /tmp/dir1 /tmp/inlink; chmod 1777 /tmp'
 done
-for n in sshd1 sshd2 sshd3; do docker inspect $PFX-$n --format '{{(index .NetworkSettings.Networks "'$NET'").IPAddress}}'; done > "$T/ips.txt"
+for n in sshd1 sshd2 sshd3 sshd4; do docker inspect $PFX-$n --format '{{(index .NetworkSettings.Networks "'$NET'").IPAddress}}'; done > "$T/ips.txt"
 docker run --rm -v $FXV:/fx -e IPS="$(cat "$T/ips.txt")" $PFX-sshd sh -c 'echo "$IPS" > /fx/ips.txt'
 
 # ---------------------------------------------------------------- keys, secrets, databases
@@ -111,10 +133,13 @@ done
 # ---------------------------------------------------------------- known_hosts for the strict instances
 HK1=$(docker exec $PFX-sshd1 cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
 HK2=$(docker exec $PFX-sshd2 cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
-# sshd1 plain, sshd2 hashed, sshd3 listed with sshd1's key (so it presents a CHANGED key), [sshd1]:2222 only on another port
-docker run --rm -v $KHV:/kh -e P1="$PFX-sshd1 $HK1" -e P2="$PFX-sshd2 $HK2" -e P3="$PFX-sshd3 $HK1" -e P4="[$PFX-sshd1]:2222 $HK1" $PFX-sshd sh -c '
+HK4RSA=$(docker exec $PFX-sshd4 cut -d' ' -f1,2 /etc/ssh/ssh_host_rsa_key.pub)
+# sshd1 plain, sshd2 hashed, sshd3 listed with sshd1's key (so it presents a CHANGED key), [sshd1]:2222 only on another port,
+# sshd4 listed with its RSA key only (the client has to ask for the key type it can verify); nothing is listed by IP
+docker run --rm -v $KHV:/kh -e P1="$PFX-sshd1 $HK1" -e P2="$PFX-sshd2 $HK2" -e P3="$PFX-sshd3 $HK1" -e P4="[$PFX-sshd1]:2222 $HK1" \
+  -e P5="$PFX-sshd4 $HK4RSA" $PFX-sshd sh -c '
   echo "$P2" > /tmp/h && ssh-keygen -H -f /tmp/h >/dev/null 2>&1
-  { echo "$P1"; echo "$P3"; echo "$P4"; cat /tmp/h; } > /kh/known_hosts; chmod 644 /kh/known_hosts'
+  { echo "# parity fixture"; echo "$P1"; echo "$P3"; echo "$P4"; echo "$P5"; cat /tmp/h; } > /kh/known_hosts; chmod 644 /kh/known_hosts'
 
 # ---------------------------------------------------------------- the four services under test
 common=(--network $NET --env-file "$T/base.env" -e GATEWAY_SIGNING_PUB="$PUB" -e DB_SSLMODE=disable -e LOG_LEVEL=INFO
@@ -142,8 +167,33 @@ for i in $(seq 40); do
   [ $ok = 1 ] && break; sleep 1
 done
 
+# ---------------------------------------------------------------- route diff (Python route table vs the port)
+RC=0
+if [ -z "${SKIP_RS:-}" ] && [ -z "${ONLY:-}" ]; then
+  docker run --rm --network $NET -v "$REPO/rust/parity":/h:ro -v "$REPO/rust/crates/terminal-service/src":/rs-src:ro \
+    -e RS_URL=http://$PFX-rs-a:8103 -e RS_SRC=/rs-src -e GATEWAY_TEST_PRIV="$PRIV" -e SERVICE_JWT_SECRET="$SECRET" -e DB_PASSWORD="$DBPW" \
+    $PYIMG python /h/terminal_routes_diff.py | tee "$T/routes.txt" | tail -4 || true
+  tail -1 "$T/routes.txt" | grep -q "FAILS: 0" || RC=1
+fi
+
 # ---------------------------------------------------------------- the differential run
-docker run --rm --network $NET -v "$REPO/rust/parity":/h:ro -e PFX=$PFX -e SKIP_RS="${SKIP_RS:-}" \
+docker run --rm --network $NET -v "$REPO/rust/parity":/h:ro -e PFX=$PFX -e SKIP_RS="${SKIP_RS:-}" -e ONLY="${ONLY:-}" \
   -v $FXV:/fx:ro -e GATEWAY_TEST_PRIV="$PRIV" -e SERVICE_JWT_SECRET="$SECRET" -e DB_PASSWORD="$DBPW" -e KEEP_RUN="${KEEP:-}" \
-  $PYIMG python -I /h/terminal_diff.py | tee "$T/out.txt"
-tail -1 "$T/out.txt" | grep -q "FAILS: 0"
+  $PYIMG python -I /h/terminal_diff.py | tee "$T/out.txt" | { [ -n "${QUIET:-}" ] && grep -vE "^ok " || cat; } || true
+
+# ---------------------------------------------------------------- no credential may reach a log
+# Fixture secrets: the two passwords, the key passphrase, any private key block, the service secret, the gateway key.
+LEAKS=0
+for n in py-a py-b rs-a rs-b; do
+  docker inspect $PFX-$n >/dev/null 2>&1 || continue
+  { docker logs $PFX-$n 2>&1; docker exec $PFX-$n cat /tmp/t.jsonl 2>/dev/null; } > "$T/log-$n.txt" || true
+  hits=$(grep -cE "alicepw|not-the-password|hunter2|PRIVATE KEY" "$T/log-$n.txt" || true)
+  hits2=$(grep -cF -e "$SECRET" -e "$PRIV" "$T/log-$n.txt" || true)
+  echo "secret scan $PFX-$n: $((hits + hits2)) line(s) with a fixture secret ($(wc -l < "$T/log-$n.txt" | tr -d ' ') log lines)"
+  case $n in rs-*) LEAKS=$((LEAKS + hits + hits2));; esac
+done
+[ "$LEAKS" = 0 ] || { echo "FAIL: the Rust service logged a fixture secret"; RC=1; }
+[ -z "${KEEP_LOGS:-}" ] || { mkdir -p "$KEEP_LOGS" && cp "$T"/log-*.txt "$T"/*.txt "$KEEP_LOGS"/ 2>/dev/null || true; }
+tail -1 "$T/out.txt"
+tail -1 "$T/out.txt" | grep -q "FAILS: 0" || RC=1
+exit $RC

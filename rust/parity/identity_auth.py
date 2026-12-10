@@ -12,6 +12,20 @@ def b64json(seg):
 def run(h):
     set_mail_settings()
     A = "/api/v1/auth"
+    # sso-init answers 127.0.0.1 only: run_identity_parity.sh called it from inside each service's own
+    # container and hands the raw answers over ("<body>\n<status>"); the code is then spent here.
+    def sso_loop(side, n):
+        body, _, st = os.environ["SSO_INIT_" + side.tag.upper()].strip().rpartition("\n")
+        j = json.loads(body)
+        HITS.setdefault(side.name, []).append(("POST", A + "/sso-init", int(st)))
+        out = [int(st), sorted(j), bool(re.fullmatch(r"[A-Za-z0-9_-]{32}", j["sso_code"]))]
+        r = side.req("POST", A + "/sso-exchange", json={"sso_code": j["sso_code"]}, ip="10.9.8.3" if side.tag == "py" else "10.9.8.4")
+        out.append(h.obs(side, r, n))
+        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
+        out.append(n.o([dict(x) for x in pg("select username, display_name, account_type, is_active from za_users where username=$1", f"pt-loop-{side.tag}")]))
+        out.append(n.o([x["name"] for x in pg("select r.name from za_user_roles ur join za_roles r on r.id=ur.role_id join za_users u on u.id=ur.user_id where u.username=$1 order by 1", f"pt-loop-{side.tag}")]))
+        return out
+    h.scenario("sso-init from loopback (code issued, exchanged, account provisioned)", sso_loop)
     # ---- service-token / body gate on every body route -------------------------------------------------
     for path, body in [("/login", {"username": "x", "password": "y"}), ("/change-password", {"current_password": "a", "new_password": "b"}),
                        ("/sso-exchange", {"sso_code": "x"}), ("/jumpserver-login", {"jms_token": "x"}),
@@ -141,7 +155,7 @@ def run(h):
         side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip)
         out.append(len(pg("select 1 from za_login_attempts where key=$1", f"{u.lower()}|{ip}")))
         # key is truncated to 320 chars (by characters)
-        longname = "u" * 330 + side.tag
+        longname = "u" * 330 + "-" + side.tag
         side.req("POST", A + "/login", json={"username": longname, "password": "x"}, ip=ip) if False else None
         return out
     h.scenario("login lockout (5 fails, per user+IP, expiry, window reset, clear, case-insensitive)", lockout)
@@ -190,7 +204,7 @@ def run(h):
         r = side.req("POST", A + "/mfa/setup", **H)
         j = r.json()
         secret = j["secret"]
-        out.append([r.status, sorted(j), len(secret), re.sub(re.escape(secret), "SECRET", j["otpauth_uri"]), set(secret) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")])
+        out.append([r.status, sorted(j), len(secret), n.s(re.sub(re.escape(secret), "SECRET", j["otpauth_uri"])), set(secret) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")])
         out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={"totp_code": "000000"}, **H), n))
         out.append(h.obs(side, side.req("POST", A + "/mfa/enable", json={}, **H), n))
         # stored seed is AES-GCM text that the Python vault opens
@@ -219,7 +233,7 @@ def run(h):
         tok = r.json()["reveal_token"]
         hd, pl, _sig = tok.split(".")
         dec = jwt.decode(tok, os.environ["JWT_SECRET"], algorithms=["HS256"])
-        out.append([r.status, b64json(hd), re.sub(rb"\d{10}", b"T", b64json(pl)), dec["exp"] - dec["iat"], dec["sub"] == uid])
+        out.append([r.status, b64json(hd), re.sub(rb"\d{10}", b"T", b64json(pl)).replace(uid.encode(), b"UID"), dec["exp"] - dec["iat"], dec["sub"] == uid])
         out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": "000000", "credential_id": "c"}, **H), n))
         # disable
         out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": "000000"}, **H), n))
@@ -269,8 +283,16 @@ def run(h):
         out.append(h.obs(side, r, n))
         tok = r.json()["access_token"]
         out.append(blob_norm(session_blob(tok)[0], n))
+        x = h.obs(side, side.req("POST", A + "/mfa/resend", **H), n)
+        x["body"]["detail"] = re.sub(r"(?:29|30)s", "~30s", x["body"]["detail"])   # whole seconds left of 30
+        out.append(x)
+        # once the cooldown is over a resend issues a fresh code
+        lb0 = json.loads(rd.get(f"mfa_otp:login:{uid}")); lb0["sent_at"] -= 31
+        rd.set(f"mfa_otp:login:{uid}", json.dumps(lb0), keepttl=True)
+        stub("/_mail")
         out.append(h.obs(side, side.req("POST", A + "/mfa/resend", **H), n))
         lb = json.loads(rd.get(f"mfa_otp:login:{uid}"))
+        out.append([sorted(lb), lb["attempts"], lb["expires_at"] - lb["sent_at"], abs(rd.ttl(f"mfa_otp:login:{uid}") - 300) <= 3, _mail_norm(stub("/_mail"), lb["code"], side)])
         for i in range(5):
             side.req("POST", A + "/mfa/verify-login", json={"code": "000000"}, **H)
         out.append(h.obs(side, side.req("POST", A + "/mfa/verify-login", json={"code": lb["code"]}, **H), n))
@@ -351,8 +373,8 @@ def run(h):
         out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=b'{"zabbix_user_type":2}', headers={"X-Zabbix-Module-Signature": _hmac.new(b"parity-module-secret", b'{"zabbix_user_type":2}', hashlib.sha256).hexdigest()}), n))
         out.append(h.obs(side, side.req("POST", A + "/zbx-sso-init", content=body, token=False, headers={"X-Zabbix-Module-Signature": sig}), n))
         r = side.req("POST", A + "/zbx-sso-init", content=body, headers={"X-Zabbix-Module-Signature": sig})
-        out.append(h.obs(side, r, n))
         code = r.json()["sso_code"]
+        out.append([r.status, sorted(r.json()), bool(re.fullmatch(r"[A-Za-z0-9_-]{32}", code))])
         out.append(len(code))
         r = side.req("POST", A + "/sso-exchange", json={"sso_code": code}, ip="10.9.8.1" if side.tag == "py" else "10.9.8.2")
         out.append(h.obs(side, r, n))
@@ -414,7 +436,7 @@ def run(h):
         az("future", user_id=uid, date_start=now + dt.timedelta(days=1), date_expired=now + dt.timedelta(days=2))
         az("disabled", user_id=uid, enabled=False)
         az("rejected", user_id=uid, status="rejected")
-        az("other", user_id=str(uuid.uuid4()))
+        az("other", user_id=mkuser(side, "pt-acc-other")[0])
         r = side.req("GET", A + "/my-access", user=uid)
         j = r.json()
         # only our rows (shared DB across sides; the other side's rules do not apply to this user)
@@ -435,7 +457,12 @@ def _other_key():
 def _mail_norm(mails, code, side):
     out = []
     for m in mails:
-        d = m["data"].replace(code, "CODE").replace(side.tag, "@")
-        d = re.sub(r"(?im)^(Date|Message-ID):.*\r?\n", "", d)
-        out.append([m["from"], m["to"], d])
+        import email
+        d = re.sub(r"(?im)^(Date|Message-ID):.*\r?\n", "", m["data"])
+        head, _, body = d.partition("\r\n\r\n")
+        msg = email.message_from_string(m["data"])
+        text = (msg.get_payload(decode=True) or b"").decode("utf-8", "replace") if not msg.is_multipart() else body
+        # headers and wire layout byte for byte; the body decoded (it carries the random code)
+        out.append([m["from"], [TAGRE[side.tag].sub("@", x) for x in m["to"]], TAGRE[side.tag].sub("@", head),
+                    [len(l) for l in body.split("\r\n")], TAGRE[side.tag].sub("@", text.replace(code, "CODE"))])
     return out
