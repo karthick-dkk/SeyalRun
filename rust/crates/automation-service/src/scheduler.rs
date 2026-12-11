@@ -151,6 +151,11 @@ async fn fire(s: &S, sched: &Schedule, now: DateTime<Utc>) -> Result<(), TickErr
         Value::Array(accountable.iter().map(|a| json!(a)).collect()),
     );
     let target_host_ids = tmpl.host_ids();
+    // Recorded with the run: an approval starts it on the hosts this gate was decided on, not
+    // on whatever the template lists by then.
+    params.insert("_target_host_ids".into(), Value::Array(target_host_ids.clone()));
+    params.insert("_credential_id".into(), serde_json::json!(tmpl.credential_id));
+    params.insert("_run_id".into(), serde_json::json!(run_id));
     // Production is gated regardless of trigger mechanism.
     let mut force_approval = any_production_hosts(s, &target_host_ids).await?;
     let skipped: Vec<String> = if force_approval {

@@ -3,7 +3,7 @@
 
 use crate::approval::seg;
 use super::bash::{as_dict, cred_str, first_id, host_addr, host_port, inv_get, json, ssh_run};
-use super::ssh::shlex_quote;
+use super::ssh::{guarded_stdin, new_sentinel, shlex_quote, sudo_guard};
 use super::ssh_keys::{generate_private_key, openssh_public_line, py_type};
 use super::{ExecError, Executor, Publisher, Registry, RunRequest, RunResult, BASE_SUMMARY};
 use crate::pyval::{py_repr, py_str, truthy};
@@ -89,8 +89,13 @@ pub fn conn_command(cred: &Value) -> &'static str {
     }
 }
 
-/// `sudo_exec(cred, script)` -> (command, stdin_data).
+/// `sudo_exec(cred, script)` -> (command, stdin_data), with a fresh random sentinel.
 pub fn sudo_exec(cred: &Value, script: &str) -> (String, String) {
+    sudo_exec_with(cred, script, &new_sentinel())
+}
+
+/// `sudo_exec(cred, script, sentinel)`.
+pub fn sudo_exec_with(cred: &Value, script: &str, sentinel: &str) -> (String, String) {
     if cred.get("username") == Some(&Value::String("root".into())) || !cred.get("is_sudo").map(truthy).unwrap_or(false) {
         return ("bash -s".into(), script.into());
     }
@@ -100,9 +105,13 @@ pub fn sudo_exec(cred: &Value, script: &str) -> (String, String) {
             Some(v) if truthy(v) => String::new(), // a non-dict secret has no .get (not reachable from inventory)
             _ => String::new(),
         };
-        // `-k`: a cached sudo timestamp is ignored, so sudo always reads the password line;
-        // otherwise that line would reach bash as the first line of the script.
-        return ("sudo -k -S -p '' bash -s".into(), format!("{pw}\n{script}"));
+        // `-k`: a cached sudo timestamp is ignored. Under a NOPASSWD rule sudo still does not
+        // read the password line, so it does not start the script's bash itself: the reader
+        // discards stdin up to the sentinel line first (see ssh::sudo_guard).
+        return (
+            format!("sudo -k -S -p '' {}", sudo_guard(sentinel, "")),
+            guarded_stdin(&pw, sentinel, script),
+        );
     }
     ("sudo -n bash -s".into(), script.into())
 }
@@ -710,7 +719,7 @@ mod tests {
                 "validate" => validate_username(i).map(Value::String),
                 "chpasswd" => chpasswd_script(&i[0], &i[1]).map(Value::String),
                 "op_snippet" => op_snippet(i[0].as_str().unwrap(), &i[1]).map(Value::String),
-                "sudo_exec" => Ok(json!(sudo_exec(i, "SCRIPT\n"))),
+                "sudo_exec" => Ok(json!(sudo_exec_with(i, "SCRIPT\n", "SENTINEL"))),
                 "keys_script" => authorized_keys_script(&i[0], i[1].as_str().unwrap(), i[2].as_bool().unwrap()).map(Value::String),
                 "conn_command" => Ok(json!(conn_command(i))),
                 "is_privileged" => Ok(json!(is_privileged(i))),
@@ -732,6 +741,67 @@ mod tests {
         }
         assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
         eprintln!("builders_match_python: {n} cases identical");
+    }
+
+    /// What sudo starts, on the stdin sudo leaves behind: all of it under NOPASSWD, all but the
+    /// first line when it asked for the password.
+    fn as_sudo_would(stdin: &str, args: &[&str], sudo_reads_password: bool) -> (Option<i32>, String, String) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let stdin = if sudo_reads_password { stdin.split_once('\n').unwrap().1 } else { stdin };
+        let mut child = Command::new("bash")
+            .arg("-c")
+            .arg(super::super::ssh::SUDO_READER)
+            .arg("MARK")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("bash");
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let o = child.wait_with_output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
+    }
+
+    /// A password that is itself a command is never run, whether or not sudo consumed its line
+    /// (under NOPASSWD the old `sudo -S bash -s` ran it as the first line of the script).
+    #[test]
+    fn sudo_password_line_is_never_run() {
+        let proof = std::env::temp_dir().join(format!("sr-sudo-guard-{}", new_sentinel()));
+        let password = format!("touch {}; echo LEAKED", proof.display());
+        let script = "echo \"script ran: $1 $2\"; cat\nthe rest of stdin\n";
+        for asked in [true, false] {
+            let (code, out, err) = as_sudo_would(&guarded_stdin(&password, "MARK", script), &["a", "b c"], asked);
+            assert_eq!((code, out.as_str()), (Some(0), "script ran: a b c\nthe rest of stdin\n"), "asked={asked} {err}");
+            assert!(!proof.exists() && !format!("{out}{err}").contains("LEAKED"), "asked={asked}");
+        }
+        // no sentinel: nothing runs
+        let (code, out, err) = as_sudo_would("echo LEAKED\necho script\n", &[], false);
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(97), "", ""));
+        for pw in [super::super::ssh::SUDO_READER, "$(echo LEAKED)", "`echo LEAKED`", "'; echo LEAKED; '", "-n", "exit 0"] {
+            let (code, out, err) = as_sudo_would(&guarded_stdin(pw, "MARK", "echo ok\n"), &[], false);
+            assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "ok\n", ""), "{pw}");
+        }
+    }
+
+    #[test]
+    fn sudo_exec_never_starts_the_script_shell_on_the_shared_stdin() {
+        let cred = json!({"username": "ops", "is_sudo": true, "secret_type": "password", "secret": {"password": "pw"}});
+        let (cmd, stdin) = sudo_exec_with(&cred, "SCRIPT\n", "MARK");
+        assert_eq!(cmd, format!("sudo -k -S -p '' bash -c '{}' MARK", super::super::ssh::SUDO_READER));
+        assert_eq!(stdin, "pw\nMARK\nSCRIPT\n");
+        assert!(!super::super::ssh::SUDO_READER.contains('\''));
+        // a fresh, unguessable sentinel per call
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..50 {
+            let (cmd, stdin) = sudo_exec(&cred, "S");
+            let mark = cmd.rsplit(' ').next().unwrap().to_string();
+            assert!(mark.len() == 32 && mark.chars().all(|c| c.is_ascii_hexdigit()));
+            assert_eq!(stdin, format!("pw\n{mark}\nS"));
+            seen.insert(mark);
+        }
+        assert_eq!(seen.len(), 50);
     }
 
     #[test]

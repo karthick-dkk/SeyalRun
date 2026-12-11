@@ -11,6 +11,8 @@ from ..audit import log_action
 from ..config import get_settings
 from ..database import get_session
 from ..deps import current_user_id, require_admin, require_service_token, require_superadmin
+from ..redis_client import redis_client
+from ..sessions import revoke_user
 from ..models import ZAGroupIpRestriction, ZAGroupNotifyConfig, ZAGroupRole, ZARole, ZAUser, ZAUserGroup, ZAUserGroupMember, ZAUserRole
 from ..schemas import (
     GroupIpRestrictionUpdate,
@@ -488,6 +490,10 @@ async def update_user(
     await _guard_last_superadmin(session)
     await session.commit()
     await session.refresh(user)
+    # Deactivated: what the account already holds must stop working too — its open
+    # sessions and any elevation window (api-gateway does not re-check is_active).
+    if payload.is_active is False:
+        await revoke_user(redis_client, user.id)
 
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="user.update",
@@ -536,6 +542,7 @@ async def delete_user(
     # they were the last active member of — guard before commit, same as update_user.
     await _guard_last_superadmin(session)
     await session.commit()
+    await revoke_user(redis_client, user_id)       # a deleted account keeps no session either
 
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="user.delete",
@@ -573,6 +580,8 @@ async def deprovision_user(
     await session.flush()
     await _guard_last_superadmin(session)
     await session.commit()
+    # Its web sessions and any elevation window end with it (the SSH sessions below).
+    await revoke_user(redis_client, user_id)
 
     # Kill every active session immediately — best-effort, must never fail the
     # deprovision action itself if terminal-service is briefly unreachable (the

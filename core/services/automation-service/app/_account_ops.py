@@ -15,6 +15,7 @@ import httpx
 
 from app import _masking
 from app._ssh_exec import run_command as _ssh_run
+from app._sudo_stdin import guarded_stdin, new_sentinel, sudo_guard
 from app.credcaller import caller_headers
 
 
@@ -67,24 +68,27 @@ def conn_command(cred: dict) -> str:
     return "bash -s"
 
 
-def sudo_exec(cred: dict, script: str) -> tuple[str, str]:
+def sudo_exec(cred: dict, script: str, sentinel: str | None = None) -> tuple[str, str]:
     """Return (command, stdin_data) that runs ``script`` as root over a single SSH exec.
 
     - root login (or non-sudo cred): run the script directly with ``bash -s``.
-    - sudo + password credential: ``sudo -k -S -p '' bash -s`` — the password is supplied as
-      the first stdin line (sudo consumes it, bash reads the rest as the script), so a
-      password-protected sudo works without host-side NOPASSWD. ``-k`` ignores a cached
-      sudo timestamp: with one, sudo would not ask, and the password line would reach
-      bash as the first line of the script.
+    - sudo + password credential: ``sudo -k -S -p '' <reader>`` with the password as the
+      first stdin line, so a password-protected sudo works without host-side NOPASSWD.
+      sudo does not start the script's bash itself: when it does not ask (a NOPASSWD rule;
+      ``-k`` already rules out a cached timestamp) the password line would be the first
+      line of the script and bash would run it. The reader (app/_sudo_stdin.py) discards
+      stdin up to a one-time sentinel line and only then starts ``bash -s``.
     - sudo + key credential: ``sudo -n bash -s`` (no password available — needs NOPASSWD).
 
     The password travels only over the already-encrypted SSH channel and is never logged.
+    ``sentinel`` is for tests; a fresh random one is drawn per call.
     """
     if cred.get("username") == "root" or not cred.get("is_sudo"):
         return "bash -s", script
     if cred.get("secret_type") == "password":
         pw = (cred.get("secret") or {}).get("password", "")
-        return "sudo -k -S -p '' bash -s", f"{pw}\n{script}"
+        mark = sentinel or new_sentinel()
+        return f"sudo -k -S -p '' {sudo_guard(mark)}", guarded_stdin(pw, mark, script)
     return "sudo -n bash -s", script
 
 

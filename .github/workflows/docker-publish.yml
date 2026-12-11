@@ -52,25 +52,25 @@ jobs:
     name: Build & push ${{ matrix.service }}
     needs: [release-version, ci, security]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        service:
-          - api-gateway
-          - automation-service
-          - edge-proxy
-          - frontend
-          - identity-service
-          - inventory-service
-          - mcp-server
-          - metrics-service
-          - posture-service
-          - postgres
-          - recording-service
-          - redis
-          - terminal-service
-          - zabbix-integration-service
+        include:
+          - { service: api-gateway, context: ./rust, file: ./rust/crates/api-gateway/Dockerfile, contexts: "" }
+          - { service: automation-service, context: ./rust, file: ./rust/crates/automation-service/Dockerfile, contexts: "automation=./core/services/automation-service" }
+          - { service: edge-proxy, context: ./core, file: ./core/services/edge-proxy/Dockerfile, contexts: "" }
+          - { service: frontend, context: ./core, file: ./core/services/frontend/Dockerfile, contexts: "" }
+          - { service: identity-service, context: ./rust, file: ./rust/crates/identity-service/Dockerfile, contexts: "" }
+          - { service: inventory-service, context: ./rust, file: ./rust/crates/inventory-service/Dockerfile, contexts: "" }
+          - { service: mcp-server, context: ./rust, file: ./rust/crates/mcp-server/Dockerfile, contexts: "" }
+          - { service: metrics-service, context: ./rust, file: ./rust/crates/metrics-service/Dockerfile, contexts: "" }
+          - { service: posture-service, context: ./rust, file: ./rust/crates/posture-service/Dockerfile, contexts: "" }
+          - { service: postgres, context: ./core, file: ./core/services/postgres/Dockerfile, contexts: "" }
+          - { service: recording-service, context: ./rust, file: ./rust/Dockerfile, contexts: "" }
+          - { service: redis, context: ./core, file: ./core/services/redis/Dockerfile, contexts: "" }
+          - { service: terminal-service, context: ./rust, file: ./rust/crates/terminal-service/Dockerfile, contexts: "" }
+          - { service: zabbix-integration-service, context: ./rust, file: ./rust/crates/zabbix-integration-service/Dockerfile, contexts: "monitoring=./core/monitoring" }
     steps:
       - uses: actions/checkout@v7
 
@@ -90,8 +90,9 @@ jobs:
       - name: Build & push
         uses: docker/build-push-action@v7
         with:
-          context: ./core
-          file: ./core/services/${{ matrix.service }}/Dockerfile
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          build-contexts: ${{ matrix.contexts }}
           # Every service is multi-arch, frontend included. Its Dockerfile pins
           # the Vite/esbuild compile to $BUILDPLATFORM so it runs natively
           # instead of under QEMU arm64 (where esbuild dies with SIGILL); only

@@ -77,6 +77,7 @@ async def get_run(run_id: str, session: AsyncSession = Depends(get_session)):
 
 
 _FINISHED = ("success", "failed", "error", "timeout", "cancelled")
+NO_TARGETS_DETAIL = "this run has no recorded target hosts; reject it and request it again"
 
 
 @router.delete("/job-runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_user)])
@@ -129,6 +130,9 @@ async def rerun(
     if tmpl.action_type == "chain":     # like the script: from the template, not replayed
         params["_chain_steps"] = tmpl.chain_steps
     targets = params.get("_target_host_ids") or list(tmpl.target_host_ids or [])
+    # Recorded with the new run (a run from before targets were recorded has none): what
+    # is gated below is what an approval will start.
+    params["_target_host_ids"] = targets
     # A re-run is a new run: an approval covered the run it was given for, and a run can
     # have ended (cancelled) without ever being approved.
     production = await any_production_hosts(targets)
@@ -221,6 +225,12 @@ async def approve_run(
     if requested != await session.run_sync(lambda s: template_version(s.connection(), tmpl.id)):
         raise HTTPException(status_code=409, detail="the template changed after this run was requested; reject it and request it again")
 
+    # The approval gate was decided on the hosts recorded with the run. One without a
+    # record cannot be started on the template's current hosts instead: they need not be
+    # the ones that were gated.
+    if not isinstance((run.params or {}).get("_target_host_ids"), list):
+        raise HTTPException(status_code=409, detail=NO_TARGETS_DETAIL)
+
     if tmpl.action_type in HOST_OP_TEMPLATES:
         # It was free when the run was requested; a rollout may be working on it now.
         hosts = (run.params or {}).get("_target_host_ids") or []
@@ -263,7 +273,7 @@ async def approve_run(
     from app import runner as _runner
 
     params = dict(approved_params)
-    target_host_ids = params.get("_target_host_ids") or list(tmpl.target_host_ids or [])
+    target_host_ids = list(params["_target_host_ids"])      # the gated hosts, never the template's
     req = RunRequest(
         action_type=tmpl.action_type,
         target_host_ids=target_host_ids,

@@ -96,3 +96,24 @@ async def create_session(
 
     await client.set(_key(session_id), json.dumps(blob), ex=ttl)
     return session_id
+
+
+async def revoke_user(client: redis.Redis, user_id: str) -> int:
+    """End everything this user holds in Redis: every session (api-gateway's
+    lookup_session reads only the blob — it does not ask whether the account is still
+    active, so a deactivated user's open sessions would otherwise live on until they idle
+    out), the single-session pointer, and any elevation window. Returns the number of
+    sessions dropped. Called when an account is deactivated, deprovisioned or deleted.
+
+    Sessions are keyed by their own id, so this walks session:* (SCAN, not KEYS)."""
+    dropped = 0
+    async for key in client.scan_iter(match=f"{SESSION_PREFIX}*", count=500):
+        raw = await client.get(key)
+        try:
+            blob = json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            continue
+        if isinstance(blob, dict) and blob.get("user_id") == user_id:
+            dropped += int(await client.delete(key))
+    await client.delete(_user_key(user_id), _elevated_key(user_id))
+    return dropped

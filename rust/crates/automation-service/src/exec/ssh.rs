@@ -34,6 +34,32 @@ pub fn shlex_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
+// ---- app/_sudo_stdin.py: password and script over one stdin, without bash running the password.
+//
+// `sudo -k -S -p '' bash -s` with "<password>\n<script>" on stdin is only safe while sudo really
+// reads the first line. Under a NOPASSWD rule it never does, and the password line would reach
+// bash as the first line of the script. So sudo starts a reader instead: it takes stdin a line
+// at a time into a variable (data, never run) until the line equal to a one-time random
+// sentinel, and only then execs the bash that reads the script.
+
+/// `READER`: $0 is the sentinel, "$@" the script's own arguments.
+pub const SUDO_READER: &str = r#"while IFS= read -r l; do [ "$l" = "$0" ] && exec bash -s -- "$@"; done; exit 97"#;
+
+/// `new_sentinel()`: unguessable, so no password (or line of one) can equal it.
+pub fn new_sentinel() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// `sudo_guard(sentinel, args)`: what sudo runs in place of `bash -s -- <args>`.
+pub fn sudo_guard(sentinel: &str, args: &str) -> String {
+    format!("bash -c '{SUDO_READER}' {sentinel} {args}").trim_end().to_string()
+}
+
+/// `guarded_stdin(password, sentinel, script)`.
+pub fn guarded_stdin(password: &str, sentinel: &str, script: &str) -> String {
+    format!("{password}\n{sentinel}\n{script}")
+}
+
 /// `shlex.split(s)` (posix, whitespace_split, no comments). Err = the ValueError text.
 pub fn shlex_split(s: &str) -> Result<Vec<String>, String> {
     let ws = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');

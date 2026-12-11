@@ -2190,7 +2190,7 @@
 {"fn": "sudo_exec", "in": {"username": "root"}, "out": ["bash -s", "SCRIPT\n"]}
 {"fn": "conn_command", "in": {"username": "root"}, "out": "bash -s"}
 {"fn": "is_privileged", "in": {"username": "root"}, "out": true}
-{"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": "pw'x"}}, "out": ["sudo -k -S -p '' bash -s", "pw'x\nSCRIPT\n"]}
+{"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": "pw'x"}}, "out": ["sudo -k -S -p '' bash -c 'while IFS= read -r l; do [ \"$l\" = \"$0\" ] && exec bash -s -- \"$@\"; done; exit 97' SENTINEL", "pw'x\nSENTINEL\nSCRIPT\n"]}
 {"fn": "conn_command", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": "pw'x"}}, "out": "sudo -n bash -s"}
 {"fn": "is_privileged", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": "pw'x"}}, "out": true}
 {"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": true, "secret_type": "ssh_key", "secret": {}}, "out": ["sudo -n bash -s", "SCRIPT\n"]}
@@ -2205,10 +2205,10 @@
 {"fn": "sudo_exec", "in": {"username": "root", "is_sudo": true, "secret_type": "password"}, "out": ["bash -s", "SCRIPT\n"]}
 {"fn": "conn_command", "in": {"username": "root", "is_sudo": true, "secret_type": "password"}, "out": "bash -s"}
 {"fn": "is_privileged", "in": {"username": "root", "is_sudo": true, "secret_type": "password"}, "out": true}
-{"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": 1, "secret_type": "password", "secret": null}, "out": ["sudo -k -S -p '' bash -s", "\nSCRIPT\n"]}
+{"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": 1, "secret_type": "password", "secret": null}, "out": ["sudo -k -S -p '' bash -c 'while IFS= read -r l; do [ \"$l\" = \"$0\" ] && exec bash -s -- \"$@\"; done; exit 97' SENTINEL", "\nSENTINEL\nSCRIPT\n"]}
 {"fn": "conn_command", "in": {"username": "bob", "is_sudo": 1, "secret_type": "password", "secret": null}, "out": "sudo -n bash -s"}
 {"fn": "is_privileged", "in": {"username": "bob", "is_sudo": 1, "secret_type": "password", "secret": null}, "out": true}
-{"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": null}}, "out": ["sudo -k -S -p '' bash -s", "None\nSCRIPT\n"]}
+{"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": null}}, "out": ["sudo -k -S -p '' bash -c 'while IFS= read -r l; do [ \"$l\" = \"$0\" ] && exec bash -s -- \"$@\"; done; exit 97' SENTINEL", "None\nSENTINEL\nSCRIPT\n"]}
 {"fn": "conn_command", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": null}}, "out": "sudo -n bash -s"}
 {"fn": "is_privileged", "in": {"username": "bob", "is_sudo": true, "secret_type": "password", "secret": {"password": null}}, "out": true}
 {"fn": "sudo_exec", "in": {"username": "bob", "is_sudo": "", "is_push_account": 0}, "out": ["bash -s", "SCRIPT\n"]}

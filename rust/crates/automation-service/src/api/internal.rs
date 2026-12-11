@@ -439,6 +439,12 @@ pub async fn create_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
         ACCOUNTABLE_PARAM.into(),
         json!(accountable_ids(ids_of(&p.accountable_user_ids))),
     );
+    // The hosts the gate below is decided on are the hosts the run is for: recorded with the
+    // run, so an approval starts it on exactly these (approve_run never falls back to the
+    // template's own list, which may differ from what the caller asked for).
+    params.insert("_target_host_ids".into(), Value::Array(target_host_ids.clone()));
+    params.insert("_credential_id".into(), json!(tmpl.credential_id));
+    params.insert("_run_id".into(), json!(run_id));
 
     // Production is gated whatever triggered the run; a trigger admins configured (and fired)
     // needs no second admin.

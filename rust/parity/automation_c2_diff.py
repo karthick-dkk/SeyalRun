@@ -743,6 +743,7 @@ async def loop_state(db, t0):
     for r in runs:
         if r["id"] not in seeded:
             new_ids.add(r["id"])
+            r["params"] = r["params"].replace(r["id"], "NEW")   # _run_id is the run's own (random) id
             r["id"] = "NEW"
             # what the executor did with a spawned run is the runner's business (not c2's)
             if r["status"] not in ("pending", "pending_approval"):

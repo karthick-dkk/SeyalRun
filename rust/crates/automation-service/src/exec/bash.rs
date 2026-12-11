@@ -550,14 +550,20 @@ async fn run_on_host(s: &S, host_id: &str, script: &Value, req: &RunRequest, pub
     };
     let script_text = py_str(script);
     let mut stdin_data = script_text.clone();
+    let mut shown_cmd = remote_cmd.clone();
     if use_sudo {
-        remote_cmd = format!("sudo -S -p '' -- {remote_cmd}");
-        stdin_data = format!("{}\n{script_text}", py_str(&sudo_pw));
+        // sudo does not ask under a NOPASSWD rule, and the password line must not then become
+        // the first line of the script: sudo starts a reader that discards stdin up to a
+        // one-time sentinel line, and only that starts `bash -s` (see ssh::sudo_guard).
+        let mark = ssh::new_sentinel();
+        shown_cmd = format!("sudo -k -S -p '' -- {remote_cmd}");
+        remote_cmd = format!("sudo -k -S -p '' -- {}", ssh::sudo_guard(&mark, &args));
+        stdin_data = ssh::guarded_stdin(&py_str(&sudo_pw), &mark, &script_text);
     }
     let sudo_tag = if use_sudo { " (sudo)" } else { "" };
     if get(p, "_dry_run").map(truthy).unwrap_or(false) {
         publish
-            .line(format!("[host:{addr}] [dry-run] would run: {remote_cmd}{sudo_tag}"))
+            .line(format!("[host:{addr}] [dry-run] would run: {shown_cmd}{sudo_tag}"))
             .await;
         return Ok(true);
     }

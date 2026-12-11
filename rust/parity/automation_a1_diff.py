@@ -35,7 +35,7 @@ import redis as redis_sync
 
 from libs.servicetoken.gateway import gateway_identity_header
 from libs.servicetoken.reader import read_audience
-from libs.servicetoken.signed import mint_signed
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, mint_signed
 
 SECRET = os.environ["SERVICE_JWT_SECRET"]
 SVC = "automation-service"
@@ -298,6 +298,11 @@ class Phase:
         tpl("t-edit", "Editable", "bash_script", default_params={"a": 1}, script="echo e", editors=["ed-1"],
             created="2026-01-01T00:00:22+00:00")
         tpl("t-del", "Deletable", "bash_script", script="echo d", created="2026-01-01T00:00:23+00:00")
+        # gate/action: templates whose own hosts differ from what a run is requested for
+        tpl("t-gate", "Gated remote", "bash_script", script="echo gated", hosts=["tpl-h1"], requires_approval=True,
+            cred="cred-1", created="2026-01-01T00:00:40+00:00")
+        tpl("t-gate-prod", "Gated prod remote", "bash_script", script="echo gated", hosts=["prod-5"], cred="cred-1",
+            created="2026-01-01T00:00:41+00:00")
 
         def run(rid, tid, status, params, triggered="user:user-1", lines=None, exit_code=None,
                 started="2026-01-03T00:00:00+00:00", ended=None, parent=None):
@@ -321,6 +326,7 @@ class Phase:
                                                            "_stall_notified": True},  # no stall alert from the scheduler mid-run
             started="2026-01-03T00:00:09+00:00")
         run("seed-timeout", "t-ok", "timeout", {"run_local": True}, started="2026-01-03T00:00:10+00:00")
+        run("seed-gate-old", "t-gate-prod", "success", {}, started="2026-01-03T00:00:12+00:00")   # from before targets were recorded
         pkg = self.q("SELECT id FROM za_job_templates WHERE action_type='package_ops' ORDER BY created_at LIMIT 1")
         self.pkg_tpl = pkg[0]["id"] if pkg else "none"
         if pkg:
@@ -633,6 +639,27 @@ def scenario(p: Phase):
     R("rerun timeout status", "POST", RR("seed-timeout"), OPER())
     R("rerun of gated template", "POST", RR(rid), OPER())
     R("rerun of gated template admin", "POST", RR(rid), ADMIN())
+
+    # ------------------------------------------------------------ gate/action: approval starts the gated hosts
+    ZBX = lambda: {"X-Service-Token": tok(), "X-Caller-Token": mint_signed(  # noqa: E731
+        "zabbix-integration-service", AUTOMATION_INTERNAL_AUDIENCE, os.environ["ZABBIX_PRIV"], ttl_seconds=60)}
+    trig = {"job_template_id": "t-gate", "triggered_by": "zabbix_event:77", "target_host_ids": ["eff-1", "eff-2"],
+            "accountable_user_ids": ["user-1"]}
+    g = R("gate: trigger for other hosts than the template's", "POST", f"{V}/internal/job-runs", ZBX(), trig) or {}
+    MUST["gate: trigger for other hosts than the template's"] = (202, ["pending_approval", "_target_host_ids", "eff-1", "eff-2", "_credential_id", "_run_id"], ["tpl-h1"])
+    R("gate: approval starts the hosts that were gated", "POST", A(g.get("run_id", "missing")), ADMIN())
+    MUST["gate: approval starts the hosts that were gated"] = (202, ["/api/v1/internal/hosts/eff-1", "/api/v1/internal/hosts/eff-2", "job.approve"], ["hosts/tpl-h1"])
+    g2 = R("gate: second trigger", "POST", f"{V}/internal/job-runs", ZBX(), trig) or {}
+    p.x("UPDATE za_job_runs SET params = (params::jsonb - '_target_host_ids')::json WHERE id = $1", g2.get("run_id", "missing"))
+    R("gate: approval refused without recorded targets", "POST", A(g2.get("run_id", "missing")), ADMIN())
+    MUST["gate: approval refused without recorded targets"] = (409, ["no recorded target hosts"], ["hosts/tpl-h1", "job.approve", "changed"])
+    R("gate: run without recorded targets still waiting", "GET", f"{J}/{g2.get('run_id', 'missing')}", OPER())
+    MUST["gate: run without recorded targets still waiting"] = (200, ["pending_approval"], [])
+    R("gate: reject it", "POST", X(g2.get("run_id", "missing")), ADMIN(), {"reason": "no targets"})
+    g3 = R("gate: rerun of a run from before targets were recorded", "POST", RR("seed-gate-old"), OPER()) or {}
+    MUST["gate: rerun of a run from before targets were recorded"] = (202, ["pending_approval", "_target_host_ids", "prod-5"], [])
+    R("gate: approved rerun starts the recorded hosts", "POST", A(g3.get("run_id", "missing")), ADMIN())
+    MUST["gate: approved rerun starts the recorded hosts"] = (202, ["/api/v1/internal/hosts/prod-5", "job.approve"], [])
 
     # ------------------------------------------------------------ what is left
     R("runs list end", "GET", f"{J}?status=pending_approval", OPER())

@@ -14,6 +14,7 @@ from libs.pluginbase import ActionExecutor, RunRequest, RunResult
 
 from app import _masking
 from app._ssh_exec import run_command as _ssh_run
+from app._sudo_stdin import guarded_stdin, new_sentinel, sudo_guard
 
 
 def _caller_headers() -> dict:
@@ -189,15 +190,20 @@ class BashScriptExecutor(ActionExecutor):
         args = _quoted_args(request.params.get("script_args", ""))
         remote_cmd = f"bash -s -- {args}".strip() if args else "bash -s"
         stdin_data = script
+        shown_cmd = remote_cmd
         if use_sudo:
-            # sudo -S reads the password terminated by the first newline off stdin, then
-            # hands the REST of stdin to the child process — bash -s then reads the script
-            # body from what's left. -p '' suppresses sudo's own "[sudo] password:" prompt
-            # text so it never gets echoed into the captured output.
-            remote_cmd = f"sudo -S -p '' -- {remote_cmd}"
-            stdin_data = f"{sudo_pw}\n{script}"
+            # sudo -S reads the password terminated by the first newline off stdin; -p ''
+            # suppresses its "[sudo] password:" prompt so it never reaches the captured
+            # output, -k makes it ask even with a cached timestamp. It still does not ask
+            # under a NOPASSWD rule, and the password line must not then become the first
+            # line of the script: sudo starts a reader that discards stdin up to a one-time
+            # sentinel line, and only that starts `bash -s` (see app/_sudo_stdin.py).
+            mark = new_sentinel()
+            shown_cmd = f"sudo -k -S -p '' -- {remote_cmd}"
+            remote_cmd = f"sudo -k -S -p '' -- {sudo_guard(mark, args)}"
+            stdin_data = guarded_stdin(sudo_pw, mark, script)
         if bool(request.params.get("_dry_run")):
-            await publish_line(f"[host:{addr}] [dry-run] would run: {remote_cmd}{' (sudo)' if use_sudo else ''}")
+            await publish_line(f"[host:{addr}] [dry-run] would run: {shown_cmd}{' (sudo)' if use_sudo else ''}")
             return True, ""
 
         await publish_line(f"[host:{addr}] connecting...{' (sudo)' if use_sudo else ''}")

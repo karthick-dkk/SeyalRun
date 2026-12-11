@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use sqlx::Row;
 
 const FINISHED: [&str; 5] = ["success", "failed", "error", "timeout", "cancelled"];
+const NO_TARGETS_DETAIL: &str = "this run has no recorded target hosts; reject it and request it again";
 
 /// `_can_approve`: 'admin' (the default) means admin-or-above; 'superadmin' means superadmin only.
 pub fn can_approve(role: &str, approver_role: Option<&str>) -> bool {
@@ -260,6 +261,9 @@ pub async fn rerun(c: &Ctx, id: &str) -> Res<Response> {
         params.insert("_chain_steps".into(), tmpl.chain_steps.clone());
     }
     let targets = targets_of(&params, &tmpl);
+    // Recorded with the new run (a run from before targets were recorded has none): what is
+    // gated below is what an approval will start.
+    params.insert("_target_host_ids".into(), Value::Array(targets.clone()));
     let production = crate::approval::any_production_hosts(&c.s, &targets).await?;
     let mut gated = tmpl.requires_approval || production;
     let mut skipped: Vec<String> = vec![];
@@ -340,6 +344,12 @@ pub async fn approve_run(c: &Ctx, id: &str) -> Res<Response> {
     if requested.as_str() != Some(models::template_version(&c.s.db, &tmpl.id).await?.as_str()) {
         return http(409, "the template changed after this run was requested; reject it and request it again");
     }
+    // The approval gate was decided on the hosts recorded with the run. One without a record
+    // cannot be started on the template's current hosts instead: they need not be the ones
+    // that were gated.
+    let Some(Value::Array(targets)) = params.get("_target_host_ids").cloned() else {
+        return http(409, NO_TARGETS_DETAIL);
+    };
     if is_host_op_template(&tmpl.action_type) {
         let hosts = match params.get("_target_host_ids") {
             Some(Value::Array(a)) => a.clone(),
@@ -389,7 +399,7 @@ pub async fn approve_run(c: &Ctx, id: &str) -> Res<Response> {
     let Some(executor) = c.s.registry().get(&tmpl.action_type) else {
         return http(400, format!("no executor for action_type={}", tmpl.action_type));
     };
-    let targets = targets_of(&np, &tmpl);
+    // The gated hosts, never the template's.
     let req = build_request(&tmpl, &np, &targets, run.triggered_by.clone());
     c.s.live_add(id);
     tokio::spawn(runner::execute(c.s.clone(), id.to_string(), executor, req, opts_of(&tmpl)));

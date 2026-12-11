@@ -544,6 +544,113 @@ def run(h):
         return out
     h.scenario("disabled account: no session through SSO, JumpServer, change-password or the MFA re-mints", disabled)
 
+    # ---- a disabled account gets nothing from the routes that act for a signed-in caller either ------------
+    def disabled_caller(side, n):
+        out = []; rd = rds(); SEC = "JBSWY3DPEHPK3PXP"
+        ip = "10.9.8.1" if side.tag == "py" else "10.9.8.2"
+        uid, u = mkuser(side, "pt-dis-elev", roles=("admin",), mfa="totp", totp_secret=SEC, active=False)
+        H = dict(user=uid, role="admin", name=u, ip=ip)
+        totp_settle(10)
+        calls = [("elevate/verify", "POST", "/elevate/verify", {"code": totp_now(SEC)}),
+                 ("mfa/verify", "POST", "/mfa/verify", {"totp_code": totp_now(SEC), "credential_id": "c"}),
+                 ("mfa/disable", "POST", "/mfa/disable", {"totp_code": totp_now(SEC)}),
+                 ("elevate/request-code", "POST", "/elevate/request-code", None),
+                 ("mfa/reveal/request-code", "POST", "/mfa/reveal/request-code", None),
+                 ("mfa/disable/request-code", "POST", "/mfa/disable/request-code", None),
+                 ("mfa/resend", "POST", "/mfa/resend", None),
+                 ("mfa/setup", "POST", "/mfa/setup", None),
+                 ("mfa/setup-email", "POST", "/mfa/setup-email", None),
+                 ("mfa/status", "GET", "/mfa/status", None),
+                 ("setup/complete", "POST", "/setup/complete", None)]
+        for label, method, path, body in calls:
+            mark = audit_mark()
+            r = side.req(method, A + path, json=body, **H)
+            aud = audit_since(mark, n)
+            out.append([label, h.obs(side, r, n), [dict(a) | {"ip_address": a["ip_address"].replace(ip, "IP")} for a in aud]])
+            h.check(f"disabled caller refused with 403 and one audit row: {label} on {side.name}",
+                    r.status == 403 and r.json() == {"detail": "account is disabled"}
+                    and [(a["action"], a["result"], a["ip_address"]) for a in aud] == [("login_denied_disabled", "failure", ip)],
+                    f"{r.status} {r.text[:200]} {aud}")
+        row = pg("select mfa_method, setup_completed from za_users where id=$1", uid)[0]
+        state = [rd.exists(f"elevated:{uid}"), len(list(rd.scan_iter(f"totp_used:{uid}:*"))), rd.exists(f"totp_fail:{uid}"), row["mfa_method"], row["setup_completed"]]
+        out.append(state)
+        h.check(f"disabled caller: no elevation window, no code spent or counted, MFA and setup untouched on {side.name}",
+                state == [0, 0, 0, "totp", False], state)
+        # the same account, re-enabled, elevates with the same kind of code
+        pg("update za_users set is_active=true where id=$1", uid, write=True)
+        r = side.req("POST", A + "/elevate/verify", json={"code": totp_now(SEC)}, **H)
+        out.append([r.status, rd.exists(f"elevated:{uid}")])
+        h.check(f"the re-enabled account elevates on {side.name}", r.status == 200 and rd.exists(f"elevated:{uid}") == 1, r.text[:200])
+        rd.delete(f"elevated:{uid}"); totp_reset(uid)
+        return out
+    h.scenario("disabled account: refused on elevate/verify, mfa/verify and every other signed-in MFA route", disabled_caller)
+
+    # ---- deactivating, deprovisioning or deleting an account ends its sessions and its elevation window -----
+    def deactivation(side, n):
+        out = []; rd = rds()
+        aid, an = mkuser(side, "pt-deact-admin", roles=("superadmin",))
+        ADM = dict(user=aid, role="superadmin", name=an)
+        oid, _ = mkuser(side, "pt-deact-other", roles=("admin",))
+        def arm(uid):
+            toks = [f"pt-deact-{side.tag}-{uuid.uuid4().hex}" for _ in range(3)]
+            for t in toks:
+                rd.set("session:" + t, json.dumps({"user_id": uid, "username": "x", "role": "admin", "roles": ["admin"], "created_at": int(time.time()), "last_seen_at": int(time.time())}), ex=600)
+            rd.set(f"user_session:{uid}", toks[0], ex=600)
+            rd.set(f"elevated:{uid}", json.dumps({"until": int(time.time()) + 600, "reason": "mfa_reverify"}), ex=600)
+            return toks
+        other = arm(oid)
+        ways = [("PUT is_active=false", lambda uid: side.req("PUT", f"/api/v1/users/{uid}", json={"is_active": False}, **ADM), 200),
+                ("deprovision", lambda uid: side.req("POST", f"/api/v1/users/{uid}/deprovision", extra_id={"X-User-Scopes": "deprovision"}, **ADM), 204),
+                ("delete", lambda uid: side.req("DELETE", f"/api/v1/users/{uid}", **ADM), 204)]
+        for label, call, want in ways:
+            uid, _ = mkuser(side, "pt-deact-" + label.split()[0].lower(), roles=("admin",))
+            arm(uid)
+            before = [len(sessions_of(uid)), rd.exists(f"user_session:{uid}"), rd.exists(f"elevated:{uid}")]
+            r = call(uid)
+            after = [len(sessions_of(uid)), rd.exists(f"user_session:{uid}"), rd.exists(f"elevated:{uid}")]
+            out.append([label, r.status, before, after])
+            h.check(f"{label} ends the account's sessions, session pointer and elevation window on {side.name}",
+                    r.status == want and before == [3, 1, 1] and after == [0, 0, 0], f"{r.status} {r.text[:200]} {before} {after}")
+        # an edit that does not deactivate ends nothing
+        uid, _ = mkuser(side, "pt-deact-keep", roles=("admin",))
+        arm(uid)
+        r = side.req("PUT", f"/api/v1/users/{uid}", json={"display_name": "Kept", "is_active": True}, **ADM)
+        kept = [r.status, len(sessions_of(uid)), rd.exists(f"elevated:{uid}")]
+        out.append(kept)
+        h.check(f"an update that leaves the account active keeps its sessions on {side.name}", kept == [200, 3, 1], kept)
+        untouched = [len(sessions_of(oid)), rd.exists(f"user_session:{oid}"), rd.exists(f"elevated:{oid}"), all(rd.exists("session:" + t) for t in other)]
+        out.append(untouched)
+        h.check(f"nobody else's sessions or elevation are touched on {side.name}", untouched == [3, 1, 1, True], untouched)
+        for k in sessions_of(uid) + sessions_of(oid): rd.delete(k)
+        rd.delete(f"user_session:{uid}", f"elevated:{uid}", f"user_session:{oid}", f"elevated:{oid}")
+        return out
+    h.scenario("deactivate / deprovision / delete: Redis sessions and the elevation window end with the account", deactivation)
+
+    # ---- TOTP guard under concurrency: guesses sent together cannot get more than five codes compared ---------
+    def totp_race(side, n):
+        from concurrent.futures import ThreadPoolExecutor
+        out = []; rd = rds(); SEC = "KRSXG5CTMVRXEZLUKRSXG5CT"
+        N = 40
+        for rnd in range(3):
+            uid, u = mkuser(side, f"pt-trace{rnd}", roles=("admin",), mfa="totp", totp_secret=SEC)
+            mark = audit_mark()
+            def guess(i):
+                hh = {"X-Service-Token": service_token(), **identity_headers(uid, "admin", u)}
+                path = (A + "/mfa/verify-login", {"code": f"{i:06d}"}) if i % 2 else (A + "/elevate/verify", {"code": f"{i:06d}"})
+                with httpx.Client(timeout=60) as c:
+                    return c.post(side.url + path[0], json=path[1], headers=hh).status_code
+            with ThreadPoolExecutor(N) as ex:
+                st = list(ex.map(guess, range(N)))
+            aud = audit_since(mark, n, "mfa.totp_failed")
+            ttl = rd.ttl(f"totp_lock:{uid}")
+            res = [st.count(401), st.count(429), len(st), len(aud), sum(1 for a in aud if a["details"]["locked"]), 880 <= ttl <= 900, rd.exists(f"totp_fail:{uid}")]
+            out.append(res)
+            h.check(f"TOTP race round {rnd}: {N} concurrent wrong codes -> exactly 5 compared (401), the rest 429, one lock on {side.name}",
+                    res == [5, N - 5, N, 5, 1, True, 0], f"{res} statuses={sorted(set(st))}")
+            totp_reset(uid)
+        return out
+    h.scenario("TOTP guard race (concurrent guesses cannot exceed the 5-attempt limit)", totp_race)
+
     # ---- my-access -----------------------------------------------------------------------------------------
     def my_access(side, n):
         out = []

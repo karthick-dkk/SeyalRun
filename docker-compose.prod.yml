@@ -78,7 +78,7 @@ services:
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8101/health')"]
+      test: ["CMD", "/identity-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -112,7 +112,7 @@ services:
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8102/health')"]
+      test: ["CMD", "/inventory-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -159,7 +159,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8103/health')"]
+      test: ["CMD", "/terminal-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -204,7 +204,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8104/health')"]
+      test: ["CMD", "/recording-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -261,7 +261,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "/api-gateway", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -375,7 +375,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8105/health')"]
+      test: ["CMD", "/usr/local/bin/automation-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -418,7 +418,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8106/health')"]
+      test: ["CMD", "/zabbix-integration-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -465,7 +465,7 @@ services:
       inventory-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8107/health')"]
+      test: ["CMD", "/metrics-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -520,7 +520,7 @@ services:
       automation-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8108/health')"]
+      test: ["CMD", "/posture-service", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -540,7 +540,7 @@ services:
       api-gateway:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8110/health')"]
+      test: ["CMD", "/mcp-server", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 5

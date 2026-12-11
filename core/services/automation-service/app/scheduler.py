@@ -154,6 +154,11 @@ async def _tick(executors: dict, settings) -> None:
             # produces (F-2). Written last so params_override cannot clear it.
             params[ACCOUNTABLE_PARAM] = accountable_ids(sched.created_by, *(sched.editor_ids or []))
             target_host_ids = list(tmpl.target_host_ids or [])
+            # Recorded with the run: an approval starts it on the hosts this gate was
+            # decided on, not on whatever the template lists by then.
+            params["_target_host_ids"] = target_host_ids
+            params["_credential_id"] = tmpl.credential_id
+            params["_run_id"] = run_id
             # PCI DSS Phase D — production is gated regardless of trigger mechanism;
             # a cron schedule targeting a production host is not exempt just because
             # nobody is watching it fire. See app/_production_gate.py.

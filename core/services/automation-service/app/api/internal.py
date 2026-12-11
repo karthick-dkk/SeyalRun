@@ -102,6 +102,12 @@ async def create_run_internal(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     params = {**without_internal(tmpl.default_params), **caller_params, **template_code_params(tmpl)}
     params[ACCOUNTABLE_PARAM] = accountable_ids(*payload.accountable_user_ids)
+    # The hosts the gate below is decided on are the hosts the run is for: recorded with
+    # the run, so an approval starts it on exactly these (approve_run never falls back to
+    # the template's own list, which may differ from what the caller asked for).
+    params["_target_host_ids"] = target_host_ids
+    params["_credential_id"] = tmpl.credential_id
+    params["_run_id"] = run_id
 
     # PCI DSS Phase D — production is gated regardless of trigger mechanism; a
     # Zabbix-triggered run targeting a production host is not exempt just

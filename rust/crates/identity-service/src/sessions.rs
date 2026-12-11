@@ -89,3 +89,43 @@ pub async fn elevate(s: &S, user_id: &str, minutes: i64, reason: &str) -> Res<i6
         .await?;
     Ok(until)
 }
+
+/// `revoke_user`: end everything this user holds in Redis: every session (api-gateway reads only
+/// the blob, it does not ask whether the account is still active), the single-session pointer and
+/// any elevation window. Returns the number of sessions dropped. Sessions are keyed by their own
+/// id, so this walks `session:*` with SCAN.
+pub async fn revoke_user(s: &S, user_id: &str) -> Res<i64> {
+    let mut c = redis(s).await?;
+    let mut dropped = 0i64;
+    let mut cursor: u64 = 0;
+    loop {
+        let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg(format!("{SESSION_PREFIX}*"))
+            .arg("COUNT")
+            .arg(500)
+            .query_async(&mut c)
+            .await?;
+        for key in keys {
+            let raw: Option<String> = c.get(&key).await?;
+            let Some(blob) = raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+                continue;
+            };
+            if blob.is_object() && blob.get("user_id").and_then(Value::as_str) == Some(user_id) {
+                let n: i64 = c.del(&key).await?;
+                dropped += n;
+            }
+        }
+        cursor = next;
+        if cursor == 0 {
+            break;
+        }
+    }
+    let _: i64 = redis::cmd("DEL")
+        .arg(format!("{USER_SESSION_PREFIX}{user_id}"))
+        .arg(format!("{ELEVATED_PREFIX}{user_id}"))
+        .query_async(&mut c)
+        .await?;
+    Ok(dropped)
+}

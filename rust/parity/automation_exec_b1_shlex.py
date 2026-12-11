@@ -52,6 +52,6 @@ creds = [{}, {"username": "root"}, {"username": "bob", "is_sudo": True, "secret_
          {"username": "bob", "is_sudo": True, "secret_type": "password", "secret": {"password": None}},
          {"username": "bob", "is_sudo": "", "is_push_account": 0}, {"is_sudo": True}]
 for c in creds:
-    emit("sudo_exec", c, lambda c: list(ao.sudo_exec(c, "SCRIPT\n")))
+    emit("sudo_exec", c, lambda c: list(ao.sudo_exec(c, "SCRIPT\n", "SENTINEL")))
     emit("conn_command", c, ao.conn_command)
     emit("is_privileged", c, ao.is_privileged)

@@ -5,6 +5,7 @@
       "h2": {"id": "h2", "hostname": "@SSHD@", "ssh_port": 2222},
       "hroot": {"id": "hroot", "ip": "@SSHD@", "port": "2222"},
       "hlist": {"id": "hlist", "ip": "@SSHD@", "port": 2222},
+      "hnopw": {"id": "hnopw", "ip": "sr-automation-b1-sshd-nopw", "port": 2222},
       "hbad": ["not", "a", "dict"],
       "hport1": {"id": "hport1", "ip": "@SSHD@", "port": 1}
     },
@@ -20,6 +21,7 @@
       "c-linkdir": {"id": "c-linkdir", "username": "b1linkdir", "secret_type": "ssh_key", "secret": {"private_key": "@KEY@", "passphrase": ""}},
       "c-linkfile": {"id": "c-linkfile", "username": "b1linkfile", "secret_type": "ssh_key", "secret": {"private_key": "@KEY@", "passphrase": ""}},
       "c-badname": {"id": "c-badname", "username": "bad user", "secret_type": "password", "secret": {"password": "x"}},
+      "c-nopw": {"id": "c-nopw", "username": "tester", "secret_type": "password", "secret": {"password": "echo b1-password-was-run"}, "is_sudo": true},
       "c-list": ["x"],
       "c-proxy": {"id": "c-proxy", "username": "proxyuser", "secret_type": "password", "secret": {"password": "Proxy-secret-9"}}
     },
@@ -33,6 +35,8 @@
     {"name": "bash-remote-ok", "executor": "bash_script", "request": {"target_host_ids": ["h2"], "credential_id": null, "params": {"inline_script": "echo fine"}}},
     {"name": "bash-sudo", "executor": "bash_script", "request": {"target_host_ids": ["h1"], "credential_id": "c-admin", "params": {"script_content": "id -u", "use_sudo": true}}},
     {"name": "bash-sudo-keycred", "executor": "bash_script", "request": {"target_host_ids": ["h1"], "credential_id": "c-admin", "params": {"script_content": "id -u", "use_sudo": true, "sudo_credential_id": "c-key"}}},
+    {"name": "bash-sudo-nopasswd", "executor": "bash_script", "must": {"ok": true, "line": "[host:hnopw] uid=0 args=a,b c", "no_line": "b1-password-was-run"}, "request": {"target_host_ids": ["hnopw"], "credential_id": "c-nopw", "params": {"script_content": "echo \"uid=$(id -u) args=$1,$2\"", "script_args": "a 'b c'", "use_sudo": true}}},
+    {"name": "acct-disable-nopasswd", "executor": "disable_account", "must": {"no_line": "b1-password-was-run"}, "request": {"target_host_ids": ["hnopw"], "credential_id": "c-nopw", "params": {"subject_credential_id": "c-subj"}}},
     {"name": "bash-dry", "executor": "bash_script", "request": {"target_host_ids": ["h1"], "credential_id": "c-admin", "params": {"script_content": "echo x", "script_args": "1 2", "_dry_run": true, "use_sudo": true}}},
     {"name": "bash-host-404", "executor": "bash_script", "request": {"target_host_ids": ["nope"], "credential_id": "c-admin", "params": {"script_content": "echo x", "_host_credentials": "junk"}}},
     {"name": "bash-nocred", "executor": "bash_script", "request": {"target_host_ids": ["h1"], "credential_id": null, "params": {"script_content": "echo x"}}},

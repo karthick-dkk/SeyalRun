@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import json
 import re
 import socket
 import ssl
@@ -71,8 +72,25 @@ class FakeRedis:
             return -2
         return -1 if v[1] is None else int(v[1] - self.now)
 
-    async def delete(self, key):
-        self.data.pop(key, None)
+    async def delete(self, *keys):
+        return sum(1 for k in keys if self.data.pop(k, None) is not None)
+
+    async def eval(self, script, numkeys, *args):
+        """RESERVE_LUA, step for step (the real script runs against Redis in the parity suite).
+        Atomic here as it is there: nothing awaits between the check and the count."""
+        assert numkeys == 2 and "redis.call('INCR', KEYS[1])" in script
+        fail, lock, mx, lockout, window = args
+        v = self._live(lock)
+        if v:
+            return [0, int(v[1] - self.now)]
+        n = self._incr(fail)
+        if self.data[fail][1] is None:
+            self.data[fail] = (str(n), self.now + window)
+        if n >= mx:
+            self._set(lock, "1", ex=lockout)
+            self.data.pop(fail, None)
+            return [n, 1]
+        return [n, 0]
 
     def pipeline(self, transaction=True):
         assert transaction, "the counter and its expiry must be set in one transaction"
@@ -103,53 +121,99 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def fail(guard, r, uid="u1"):
+    """One wrong code: reserve, compare (wrong), nothing more. -> (locked seconds, now locked)."""
+    return run(guard.reserve_attempt(r, uid, **LIMITS))
+
+
 def test_locks_on_the_fifth_failure_and_reports_time_left(guard):
     r = FakeRedis()
     for _ in range(4):
-        assert run(guard.record_failure(r, "u1", **LIMITS)) is False
+        assert fail(guard, r) == (None, False)
         assert run(guard.locked_for(r, "u1")) is None
-    assert run(guard.record_failure(r, "u1", **LIMITS)) is True
+    assert fail(guard, r) == (None, True)          # the fifth is still compared, and locks
     assert run(guard.locked_for(r, "u1")) == 900
+    assert guard.fail_key("u1") not in r.data
     r.now += 100
-    assert run(guard.locked_for(r, "u1")) == 800
+    assert fail(guard, r) == (800, False)          # refused: nothing is compared, nothing counted
+    assert guard.fail_key("u1") not in r.data
     assert guard.locked_detail(800) == "too many failed attempts; try again in 800s"
 
 
 def test_lock_expires_and_counting_starts_again(guard):
     r = FakeRedis()
     for _ in range(5):
-        run(guard.record_failure(r, "u1", **LIMITS))
+        fail(guard, r)
     r.now += 901
     assert run(guard.locked_for(r, "u1")) is None
     # a served lock must not re-lock on the very next failure
-    assert run(guard.record_failure(r, "u1", **LIMITS)) is False
+    assert fail(guard, r) == (None, False)
 
 
 def test_failure_counter_always_has_an_expiry_and_the_window_slides_out(guard):
     r = FakeRedis()
     for _ in range(4):
-        run(guard.record_failure(r, "u1", **LIMITS))
+        fail(guard, r)
         assert r.data[guard.fail_key("u1")][1] is not None
     r.now += 901  # the four failures age out
-    assert run(guard.record_failure(r, "u1", **LIMITS)) is False
+    assert fail(guard, r) == (None, False)
     assert r.data[guard.fail_key("u1")][0] == "1"
 
 
 def test_success_resets_the_counter(guard):
     r = FakeRedis()
     for _ in range(4):
-        run(guard.record_failure(r, "u1", **LIMITS))
-    run(guard.clear_failures(r, "u1"))
+        fail(guard, r)
+    assert run(guard.reserve_attempt(r, "u1", **LIMITS)) == (None, True)   # the fifth attempt, right code
+    run(guard.clear_failures(r, "u1", unlock=True))
+    assert run(guard.locked_for(r, "u1")) is None
     for _ in range(4):
-        assert run(guard.record_failure(r, "u1", **LIMITS)) is False
+        assert fail(guard, r) == (None, False)
+    # a success that did not set the lock itself leaves somebody else's lock alone
+    assert fail(guard, r) == (None, True)
+    run(guard.clear_failures(r, "u1"))
+    assert run(guard.locked_for(r, "u1")) == 900
 
 
 def test_lock_is_per_user(guard):
     r = FakeRedis()
     for _ in range(5):
-        run(guard.record_failure(r, "u1", **LIMITS))
+        fail(guard, r)
     assert run(guard.locked_for(r, "u2")) is None
-    assert run(guard.record_failure(r, "u2", **LIMITS)) is False
+    assert fail(guard, r, "u2") == (None, False)
+
+
+def test_concurrent_guesses_cannot_exceed_the_limit(guard):
+    """200 guesses started together: each reserves before it compares, so exactly 5 codes are
+    looked at however they interleave (check-then-count let all 200 through)."""
+    r = FakeRedis()
+    compared = []
+
+    async def guess(i):
+        await asyncio.sleep(0)                      # all in flight before any is decided
+        locked, locks = await guard.reserve_attempt(r, "u1", **LIMITS)
+        if locked is not None:
+            return 429
+        await asyncio.sleep(0.001 * (i % 7))        # "comparing": others run meanwhile
+        compared.append(i)
+        return 401
+
+    async def burst():
+        return await asyncio.gather(*(guess(i) for i in range(200)))
+
+    out = run(burst())
+    assert len(compared) == 5 and out.count(401) == 5 and out.count(429) == 195
+    assert run(guard.locked_for(r, "u1")) == 900
+
+
+def test_the_attempt_is_reserved_in_one_redis_step(guard):
+    lua = guard.RESERVE_LUA
+    # lock check, count and lock in the same script; no separate check-then-record API is left
+    assert lua.index("redis.call('TTL', KEYS[2])") < lua.index("redis.call('INCR', KEYS[1])") < lua.index("redis.call('SET', KEYS[2]")
+    assert "EXPIRE', KEYS[1]" in lua, "a counter is never left without an expiry"
+    assert not hasattr(guard, "record_failure")
+    src = (APP / "_totpguard.py").read_text()
+    assert src.count("redis.eval(") == 1 and "pipeline" not in src
 
 
 def test_a_time_step_is_accepted_once(guard):
@@ -169,12 +233,14 @@ def test_every_totp_check_goes_through_the_guard():
     assert "valid_window" not in AUTH_PY.replace("verify(valid_window=1), unrolled", "")
     assert AUTH_PY.count("pyotp.utils.strings_equal") == 1
     body = _func(AUTH_PY, "_verify_totp")
-    for needle in ("guard.locked_for", "HTTP_429_TOO_MANY_REQUESTS", "guard.claim_step", "guard.record_failure",
-                   "guard.clear_failures", 'action="mfa.totp_failed"', 'result="failure"',
+    for needle in ("guard.reserve_attempt", "HTTP_429_TOO_MANY_REQUESTS", "guard.claim_step",
+                   "guard.clear_failures(redis_client, user.id, unlock=locks)", 'action="mfa.totp_failed"', 'result="failure"',
                    "login_max_failures", "login_lockout_seconds", "login_attempt_window_seconds"):
         assert needle in body, needle
-    # the lock is checked before the code is looked at
-    assert body.index("guard.locked_for") < body.index("strings_equal")
+    # the attempt is reserved (and a lock honoured) before the code is looked at, and nothing
+    # checks the lock or counts a failure as a separate step
+    assert body.index("guard.reserve_attempt") < body.index("HTTP_429_TOO_MANY_REQUESTS") < body.index("strings_equal")
+    assert "guard.locked_for" not in body and "guard.record_failure" not in AUTH_PY
     for handler in ("mfa_enable", "mfa_disable", "mfa_verify_login", "mfa_verify", "elevate_verify"):
         assert "await _verify_totp(" in _func(AUTH_PY, handler), handler
 
@@ -187,10 +253,10 @@ def test_no_session_for_a_disabled_account_on_any_path():
     assert 'action="login_denied_disabled"' in refuse and 'result="failure"' in refuse
     mint = _func(AUTH_PY, "_mint_session")
     assert mint.index("await _refuse_disabled(") < mint.index("create_session(")
-    # every create_session outside _mint_session is preceded by the same check
+    # every create_session outside _mint_session comes after _require_user, which refuses
     for handler in ("mfa_enable", "mfa_verify_login"):
         body = _func(AUTH_PY, handler)
-        assert body.index("await _refuse_disabled(") < body.index("create_session(")
+        assert body.index("await _require_user(session, x_user_id, request)") < body.index("create_session(")
     # the delegated paths mint only through _mint_session
     for handler in ("sso_exchange", "jumpserver_login", "change_password", "login"):
         body = _func(AUTH_PY, handler)
@@ -198,7 +264,56 @@ def test_no_session_for_a_disabled_account_on_any_path():
     assert AUTH_PY.count("await create_session(") == 3
 
 
-# ───────────────────────── synced-account passwords ─────────────────────────
+def test_a_disabled_account_is_refused_wherever_the_caller_is_loaded():
+    """elevate/verify and mfa/verify used to load the user without the check. It now lives in
+    _require_user, and nothing loads the calling user any other way."""
+    req = _func(AUTH_PY, "_require_user")
+    assert "await _refuse_disabled(session, user, _client_ip(request)" in req
+    assert req.index("await _refuse_disabled(") < req.index("return user")
+    handlers = ("change_password", "mfa_status", "mfa_setup", "mfa_setup_email", "mfa_enable",
+                "mfa_disable_request_code", "mfa_disable", "mfa_verify_login", "mfa_resend",
+                "mfa_reveal_request_code", "mfa_verify", "elevate_request_code", "elevate_verify", "setup_complete")
+    for handler in handlers:
+        body = _func(AUTH_PY, handler)
+        assert "await _require_user(session, x_user_id, request)" in body, handler
+        # before any code is checked, any window granted, any token or session minted
+        first = body.index("await _require_user(")
+        for later in ("_verify_totp(", "_consume_otp(", "_issue_otp(", "elevate(redis_client", "pyjwt.encode(", "create_session("):
+            assert later not in body or first < body.index(later), (handler, later)
+    assert AUTH_PY.count("await _require_user(") == len(handlers)
+    # X-User-Id is turned into a ZAUser nowhere else in this module
+    assert AUTH_PY.count("ZAUser.id == user_id") == 1 and "session.get(ZAUser" not in AUTH_PY
+
+
+def test_deactivation_ends_sessions_and_elevation(load_module):
+    sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_revoke")
+
+    class R(FakeRedis):
+        async def get(self, key):
+            v = self._live(key)
+            return v[0] if v else None
+
+        async def scan_iter(self, match=None, count=None):
+            assert match == "session:*"
+            for k in list(self.data):
+                if k.startswith("session:"):
+                    yield k
+
+    r = R()
+    blob = lambda uid: json.dumps({"user_id": uid, "role": "admin"})
+    for key, val in (("session:a", blob("u1")), ("session:b", blob("u1")), ("session:c", blob("u2")), ("session:bad", "{not json"),
+                     ("user_session:u1", "a"), ("elevated:u1", "{}"), ("user_session:u2", "c"), ("elevated:u2", "{}")):
+        run(r.set(key, val, ex=600))
+    assert run(sessions.revoke_user(r, "u1")) == 2
+    assert sorted(r.data) == ["elevated:u2", "session:bad", "session:c", "user_session:u2"]
+    # called on every way an account stops: deactivate, deprovision, delete
+    users = (APP / "api/users.py").read_text()
+    upd, dep, dele = (_func(users, f) for f in ("update_user", "deprovision_user", "delete_user"))
+    assert "if payload.is_active is False:\n        await revoke_user(redis_client, user.id)" in upd
+    assert upd.index("await session.commit()") < upd.index("await revoke_user(")
+    assert dep.index("user.is_active = False") < dep.index("await session.commit()") < dep.index("await revoke_user(redis_client, user_id)")
+    assert dele.index("await session.commit()") < dele.index("await revoke_user(redis_client, user_id)")
+
 
 def test_initial_password_is_random_and_policy_compliant(load_module):
     policy = load_module("services/identity-service/app/_pwpolicy.py", "za_pwpolicy_init")

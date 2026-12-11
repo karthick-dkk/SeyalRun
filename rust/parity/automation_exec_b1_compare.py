@@ -78,10 +78,12 @@ for name, sc in meta.items():
         res = rec.get("result") or {}
         text = json.dumps(rec.get("lines")) + json.dumps(res)
         why = []
-        if res.get("ok") is not must["ok"]:
+        if "ok" in must and res.get("ok") is not must["ok"]:
             why.append(f"ok is {res.get('ok')!r} (exc: {rec.get('exc')})")
         if must.get("line") and must["line"] not in text:
             why.append(f"no line with {must['line']!r}")
+        if must.get("no_line") and must["no_line"] in text:
+            why.append(f"a line has {must['no_line']!r}")
         if must.get("no_put") and any(q["m"] == "PUT" for q in rec["inv"]):
             why.append("the vault was updated although the host was not")
         if why:

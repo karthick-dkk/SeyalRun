@@ -120,3 +120,38 @@ def test_broadcasts_are_per_user_and_only_an_admin_deletes_one():
     assert "n.source_type NOT IN ('{READ_MARK}', '{DISMISSED_MARK}')" in NOTIF
     for fn in ("list_notifications", "_own_notification"):
         assert "{_MINE}" in _func(NOTIF, fn)
+
+
+# ───────────── an approval starts the hosts that were gated, never the template's ─────────────
+
+SCHED = (APP / "scheduler.py").read_text()
+
+
+def test_every_gated_run_records_its_targets_before_it_is_saved():
+    """Each path that can leave a run in pending_approval writes the hosts its production
+    gate was decided on into the run, before the row is created."""
+    for src, fn, gate in ((INTERNAL, "create_run_internal", "any_production_hosts(target_host_ids)"),
+                          (RUNS, "rerun", "any_production_hosts(targets)"),
+                          (SCHED, "_tick", "any_production_hosts(target_host_ids)")):
+        body = _func(src, fn)
+        record = body.index('params["_target_host_ids"] = ')
+        assert record < body.index(gate) < body.index("ZAJobRun("), fn
+    for src, fn in ((INTERNAL, "create_run_internal"), (SCHED, "_tick")):
+        body = _func(src, fn)
+        assert 'params["_target_host_ids"] = target_host_ids' in body
+        assert 'params["_credential_id"] = tmpl.credential_id' in body and 'params["_run_id"] = run_id' in body
+    tmpl_run = _func((APP / "api/job_templates.py").read_text(), "run_template")
+    assert '"_target_host_ids": target_host_ids' in tmpl_run
+    # every other pending_approval insert in internal.py builds its params with the host in them
+    assert INTERNAL.count('"_target_host_ids": [') == INTERNAL.count('status="pending_approval" if gated else "pending"')
+
+
+def test_approval_never_falls_back_to_the_template_targets():
+    body = _func(RUNS, "approve_run")
+    assert "tmpl.target_host_ids" not in body
+    refuse = body.index('if not isinstance((run.params or {}).get("_target_host_ids"), list):')
+    assert "status_code=409, detail=NO_TARGETS_DETAIL" in body[refuse:refuse + 200]
+    # refused before the approval is audited or the run leaves pending_approval
+    assert refuse < body.index("audit.log_action") < body.index("update(ZAJobRun)")
+    assert 'target_host_ids = list(params["_target_host_ids"])' in body
+    assert "no recorded target hosts" in RUNS

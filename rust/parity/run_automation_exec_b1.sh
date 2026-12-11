@@ -49,7 +49,7 @@ docker run -d --name sr-automation-b1-inv --network "$NET" -v "$HERE":/p:ro stac
   python /p/automation_exec_b1_invsrv.py 8099 >/dev/null
 cleanup() {
   [ "${B1_KEEP:-}" = 1 ] && return
-  docker rm -f sr-automation-b1-redis sr-automation-b1-inv "$SSHD" >/dev/null 2>&1 || true
+  docker rm -f sr-automation-b1-redis sr-automation-b1-inv "$SSHD" "$SSHD-nopw" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -83,6 +83,21 @@ docker exec "$SSHD" sh -c '
   rm -rf /etc/b1-planted /etc/b1-planted-file; mkdir /etc/b1-planted; : > /etc/b1-planted-file
   ln -s /etc/b1-planted /home/b1linkdir/.ssh
   mkdir /home/b1linkfile/.ssh; chown b1linkfile /home/b1linkfile/.ssh; ln -s /etc/b1-planted-file /home/b1linkfile/.ssh/authorized_keys'
+# A second sshd whose login has a NOPASSWD sudo rule and a password that is itself a command: sudo
+# never reads the password line there, and nothing may run it (scenarios *-nopasswd;
+# "b1-password-was-run" must not appear). The image's sshd runs as its one user, so this cannot
+# be a second account on the first server.
+docker rm -f "$SSHD-nopw" >/dev/null 2>&1 || true
+docker run -d --name "$SSHD-nopw" --network "$NET" -e PUID=1000 -e PGID=1000 -e PASSWORD_ACCESS=true \
+  -e USER_NAME=tester -e USER_PASSWORD="echo b1-password-was-run" -e SUDO_ACCESS=true lscr.io/linuxserver/openssh-server >/dev/null
+for _ in $(seq 60); do docker exec "$SSHD-nopw" sh -c 'nc -z 127.0.0.1 2222' 2>/dev/null && break; sleep 1; done
+docker exec "$SSHD-nopw" sh -c 'apk add --no-cache bash shadow >/dev/null 2>&1 || true
+  echo "Defaults lecture=never" > /etc/sudoers.d/00-nolecture; chmod 440 /etc/sudoers.d/00-nolecture
+  echo "tester ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+  printf "PerSourcePenalties no\n" >> /config/sshd/sshd_config; kill $(pgrep -o sshd.pam)'
+sleep 2
+for _ in $(seq 60); do docker exec "$SSHD-nopw" sh -c 'nc -z 127.0.0.1 2222' 2>/dev/null && break; sleep 1; done
+docker exec "$SSHD-nopw" sh -c 'su tester -s /bin/sh -c "sudo -n true"' || { echo "the NOPASSWD rule is not in effect"; exit 2; }
 docker run --rm --name sr-automation-b1-py --network "$NET" --tmpfs /tmp \
   -v "$REPO/core/services/automation-service":/svc:ro -v "$REPO/core/libs":/libs:ro -v "$HERE":/p:ro -v "$VOL":/cache \
   -e PYTHONPATH=/svc:/ -e DB_PASSWORD=x "${COMMON[@]}" stack-automation-service \

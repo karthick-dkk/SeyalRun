@@ -65,10 +65,13 @@ async fn require_user(s: &S, r: &Req) -> Res<UserRow> {
     let Some(id) = id else {
         return fapi::http(401, "not authenticated");
     };
-    match store::user_by_id(s, &id).await? {
-        Some(u) => Ok(u),
-        None => fapi::http(404, "user not found"),
-    }
+    let Some(u) = store::user_by_id(s, &id).await? else {
+        return fapi::http(404, "user not found");
+    };
+    // A deactivated account is refused here (403 + audit row), so no MFA, elevation, reveal or
+    // re-mint path can forget the check.
+    refuse_disabled(s, &u, &client_ip(r)).await?;
+    Ok(u)
 }
 
 fn primary_of(names: &[String]) -> String {
@@ -312,23 +315,42 @@ fn totp_locked_detail(seconds: i64) -> String {
     format!("too many failed attempts; try again in {seconds}s")
 }
 
-/// `record_failure`: count one failure, lock once the threshold is reached. true = now locked.
-async fn totp_record_failure(s: &S, user_id: &str) -> Res<bool> {
+/// `RESERVE_LUA` (app/_totpguard.py, verbatim): one attempt is reserved, atomically, BEFORE its
+/// code is looked at. -> {0, seconds left} locked | {n, 0} attempt n | {n, 1} attempt n is the
+/// last one: the lock is set now, the counter dropped.
+const TOTP_RESERVE_LUA: &str = "
+local left = redis.call('TTL', KEYS[2])
+if left > 0 then return {0, left} end
+if left == -1 then redis.call('EXPIRE', KEYS[2], ARGV[2]); return {0, tonumber(ARGV[2])} end
+local n = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[3]) end
+if n >= tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])
+  redis.call('DEL', KEYS[1])
+  return {n, 1}
+end
+return {n, 0}
+";
+
+/// `reserve_attempt` -> (locked seconds, locks). (Some(s), false): locked, the code must not be
+/// looked at. (None, false): an attempt is reserved. (None, true): the last attempt is reserved
+/// and the lock already set; a right code lifts it.
+async fn totp_reserve_attempt(s: &S, user_id: &str) -> Res<(Option<i64>, bool)> {
     let mut c = sessions::redis(s).await?;
-    let key = totp_fail_key(user_id);
-    // One transaction, so a counter can never be left behind without an expiry.
-    let (count,): (i64,) = redis::pipe()
-        .atomic()
-        .cmd("SET").arg(&key).arg(0).arg("EX").arg(s.cfg.login_attempt_window_seconds).arg("NX").ignore()
-        .cmd("INCR").arg(&key)
+    let (n, flag): (i64, i64) = redis::cmd("EVAL")
+        .arg(TOTP_RESERVE_LUA)
+        .arg(2)
+        .arg(totp_fail_key(user_id))
+        .arg(totp_lock_key(user_id))
+        .arg(s.cfg.login_max_failures)
+        .arg(s.cfg.login_lockout_seconds)
+        .arg(s.cfg.login_attempt_window_seconds)
         .query_async(&mut c)
         .await?;
-    if count >= s.cfg.login_max_failures {
-        let _: () = c.set_ex(totp_lock_key(user_id), "1", s.cfg.login_lockout_seconds as u64).await?;
-        let _: () = c.del(&key).await?;
-        return Ok(true);
+    if n == 0 {
+        return Ok((Some(flag), false));
     }
-    Ok(false)
+    Ok((None, flag != 0))
 }
 
 fn py_quote(s: &str, safe_slash: bool) -> String {
@@ -360,8 +382,10 @@ fn provisioning_uri(secret: &str, name: &str, issuer: &str) -> String {
 /// spends the step and resets the counter.
 async fn verify_totp_for(s: &S, user: &UserRow, code: &str, ip: &str, invalid_status: u16) -> Res<()> {
     let mut c = sessions::redis(s).await?;
-    let left: i64 = c.ttl(totp_lock_key(&user.id)).await?;
-    if left > 0 {
+    // The attempt is taken before the code is compared, in one Redis step: concurrent guesses
+    // cannot all slip past a lock check that none of them has been counted for yet.
+    let (locked, locks) = totp_reserve_attempt(s, &user.id).await?;
+    if let Some(left) = locked {
         return fapi::http(429, totp_locked_detail(left));
     }
     let mut step = None;
@@ -381,13 +405,18 @@ async fn verify_totp_for(s: &S, user: &UserRow, code: &str, ip: &str, invalid_st
                 .query_async(&mut c)
                 .await?;
             if claimed.is_some() {
-                let _: () = c.del(totp_fail_key(&user.id)).await?;
+                // clear_failures(unlock=locks): lift the lock only if this attempt set it.
+                let mut del = redis::cmd("DEL");
+                del.arg(totp_fail_key(&user.id));
+                if locks {
+                    del.arg(totp_lock_key(&user.id));
+                }
+                let _: i64 = del.query_async(&mut c).await?;
                 return Ok(());
             }
             "reused_code"
         }
     };
-    let locked = totp_record_failure(s, &user.id).await?;
     audit::log_action(
         s,
         &audit::Entry {
@@ -397,7 +426,7 @@ async fn verify_totp_for(s: &S, user: &UserRow, code: &str, ip: &str, invalid_st
             resource_type: "user",
             resource_id: &user.id,
             ip_address: ip,
-            details: Some(json!({"reason": reason, "locked": locked})),
+            details: Some(json!({"reason": reason, "locked": locks})),
             result: Some("failure"),
             ..Default::default()
         },
@@ -649,7 +678,6 @@ async fn change_password(s: S, r: Req) -> HResult {
     let _ = &body;
 
     let user = require_user(&s, &r).await?;
-    refuse_disabled(&s, &user, &client_ip(&r)).await?;
     if !security::verify_password(&current, &user.password_hash).await {
         return fapi::http(401, "current password is incorrect");
     }
@@ -1112,7 +1140,6 @@ async fn mfa_enable(s: S, r: Req) -> HResult {
     let _ = &body;
     let (code, method) = (code.unwrap(), method.unwrap());
     let user = require_user(&s, &r).await?;
-    refuse_disabled(&s, &user, &client_ip(&r)).await?;
     if has_mfa(&user) {
         return fapi::http(400, "MFA is already enabled");
     }
@@ -1206,7 +1233,6 @@ async fn mfa_verify_login(s: S, r: Req) -> HResult {
     let _ = &body;
     let code = code.unwrap();
     let user = require_user(&s, &r).await?;
-    refuse_disabled(&s, &user, &client_ip(&r)).await?;
     if !has_mfa(&user) {
         return fapi::http(400, "MFA is not enabled for this account");
     }
@@ -1548,5 +1574,35 @@ mod tests {
         assert_eq!(totp_used_key("u1", 58_000_001), "totp_used:u1:58000001");
         assert_eq!(totp_locked_detail(899), "too many failed attempts; try again in 899s");
         assert!(TOTP_USED_TTL >= 90);
+    }
+
+    /// The lock check, the count and the lock are one script (one Redis step), and the source
+    /// has no check-then-record pair left; a deactivated caller is refused where it is loaded.
+    #[test]
+    fn totp_attempt_is_reserved_atomically_and_require_user_refuses_disabled() {
+        let lua = TOTP_RESERVE_LUA;
+        let at = |n: &str| lua.find(n).unwrap_or_else(|| panic!("{n}"));
+        assert!(at("redis.call('TTL', KEYS[2])") < at("redis.call('INCR', KEYS[1])"));
+        assert!(at("redis.call('INCR', KEYS[1])") < at("redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])"));
+        assert!(lua.contains("redis.call('EXPIRE', KEYS[1], ARGV[3])"));
+        let src = include_str!("r_auth.rs");
+        let body = |name: &str| {
+            let a = src.find(&format!("async fn {name}(")).unwrap();
+            &src[a..a + src[a..].find("\n}\n").unwrap()]
+        };
+        let v = body("verify_totp_for");
+        assert!(v.find("totp_reserve_attempt(").unwrap() < v.find("totp_match(").unwrap());
+        assert!(!v.contains(".ttl(") && !src.contains(concat!("totp_record", "_failure")));
+        let r = body("require_user");
+        assert!(r.find("refuse_disabled(s, &u, &client_ip(r))").unwrap() < r.find("Ok(u)").unwrap());
+        for h in ["change_password", "mfa_status", "mfa_setup", "mfa_setup_email", "mfa_enable", "mfa_disable_request_code",
+                  "mfa_disable", "mfa_verify_login", "mfa_resend", "mfa_reveal_request_code", "mfa_verify",
+                  "elevate_request_code", "elevate_verify", "setup_complete"] {
+            let b = body(h);
+            let first = b.find("require_user(&s, &r)").unwrap_or_else(|| panic!("{h}"));
+            for later in ["verify_totp_for(", "consume_otp(", "issue_otp(", "sessions::elevate(", "clean_session("] {
+                assert!(b.find(later).map_or(true, |p| first < p), "{h}: {later}");
+            }
+        }
     }
 }
