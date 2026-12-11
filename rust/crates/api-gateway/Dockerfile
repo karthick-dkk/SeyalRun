@@ -1,6 +1,6 @@
 # Build context: rust/   docker build -f crates/api-gateway/Dockerfile -t seyalrun-api-gateway-rs ./rust
 # (no --locked: rust/Cargo.lock must be refreshed once for this crate (axum, tokio-tungstenite, redis, ...))
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates

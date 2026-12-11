@@ -9,7 +9,8 @@ runs on a host.
 
 Two rules enforced here:
 
-  1. Reserved keys (script_content, playbook_path) are TEMPLATE-ONLY. A caller
+  1. Reserved keys (script_content, playbook_path, and bash_script's run_local /
+     inline_script) are TEMPLATE-ONLY. A caller
      may never supply them — they are always taken from the job template. This
      is the rule that closes the command-injection path: previously
      ``tmpl.script_content or params.get("script_content", "")`` let a caller
@@ -27,8 +28,34 @@ trusted backend, never accepted from a caller here.
 from __future__ import annotations
 
 # Template-controlled keys a caller may never set. These select the actual
-# code/playbook executed on target hosts.
-RESERVED_PARAM_KEYS = frozenset({"script_content", "playbook_path"})
+# code/playbook executed on target hosts — and, for bash_script, WHERE it runs:
+# run_local executes the script inside this service's own container, and
+# inline_script is the script itself when the template has no script_content.
+RESERVED_PARAM_KEYS = frozenset({"script_content", "playbook_path", "run_local", "inline_script"})
+
+# What Jinja2 starts an expression, a statement or a comment with. Ansible
+# templates extra vars on the controller, so a caller-supplied "{{ ... }}" is code.
+TEMPLATE_MARKERS = ("{{", "{%", "{#")
+
+
+def _has_markup(value: object) -> bool:
+    if isinstance(value, str):
+        return any(m in value for m in TEMPLATE_MARKERS)
+    if isinstance(value, dict):
+        return any(_has_markup(k) or _has_markup(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_has_markup(v) for v in value)
+    return False
+
+
+def markup_keys(params: dict | None) -> list[str]:
+    """Top-level names whose key or value (at any depth, dict keys included) holds
+    template markup; sorted, at most five, each cut to 40 characters."""
+    bad = sorted(str(k) for k, v in (params or {}).items() if _has_markup(k) or _has_markup(v))
+    return [k[:40] for k in bad[:5]]
+
+
+MARKUP_REFUSED = "template markup ({{, {% or {#) is not allowed in: "
 
 # Params intrinsic to a flow rather than supplied by a caller, keyed by the
 # template's action_type. subject_credential_id names WHICH credential a
@@ -111,14 +138,28 @@ def filter_caller_params(tmpl, supplied: dict | None) -> dict:
             "params not in template allowlist: " + ", ".join(unknown)
         )
 
+    # Extra vars are data. The executor refuses them again (it also sees stored and
+    # scheduled params); refusing here tells the caller before a run exists.
+    if (getattr(tmpl, "action_type", "") or "") == "ansible_playbook":
+        markup = markup_keys(supplied)
+        if markup:
+            raise ParamNotAllowedError("params: " + MARKUP_REFUSED + ", ".join(markup))
+
     return dict(supplied)
 
 
 def template_code_params(tmpl) -> dict:
-    """The template-controlled execution params (always template-sourced)."""
+    """The template-controlled execution params (always template-sourced).
+
+    For a bash_script template run_local and inline_script are always present, so
+    merging this over stored or replayed params replaces whatever those carried."""
     code: dict = {}
     if tmpl.script_content:
         code["script_content"] = tmpl.script_content
     if tmpl.playbook_path:
         code["playbook_path"] = tmpl.playbook_path
+    if (getattr(tmpl, "action_type", "") or "") == "bash_script":
+        defaults = getattr(tmpl, "default_params", None) or {}
+        code["run_local"] = defaults.get("run_local", False)
+        code["inline_script"] = defaults.get("inline_script", "")
     return code

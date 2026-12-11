@@ -33,6 +33,12 @@
           <div class="fp-field"><label class="fp-label">Username</label><input v-model="form.smtp_username" class="fp-input" /></div>
           <div class="fp-field"><label class="fp-label">Password</label><input v-model="form.smtp_password" type="password" class="fp-input" placeholder="••••••••" /></div>
           <div class="fp-field"><label class="fp-label u-ai-center_cur-pointer_d-flex_gap-8"><input type="checkbox" v-model="form.smtp_use_tls" style="width:auto" /> Use STARTTLS</label></div>
+          <div v-if="form.smtp_use_tls" class="fp-field">
+            <label class="fp-label u-ai-center_cur-pointer_d-flex_gap-8"><input type="checkbox" v-model="form.smtp_tls_verify" style="width:auto" /> Verify server certificate</label>
+            <div v-if="!form.smtp_tls_verify" style="font-size:12px;color:var(--warn, #b45309);margin-top:4px">
+              Off: any certificate is accepted, so the SMTP password and mailed codes can be intercepted. Use only for a relay with a private CA you cannot add to the trust store.
+            </div>
+          </div>
         </template>
 
         <template v-if="form.provider === 'graph'">
@@ -73,7 +79,7 @@ function labelFor(p: string) { return { smtp: 'SMTP (O365 / other)', graph: 'Mic
 
 const form = reactive<any>({
   provider: 'smtp', enabled: false, from_address: '', from_name: '',
-  smtp_host: '', smtp_port: 587, smtp_username: '', smtp_password: '', smtp_use_tls: true,
+  smtp_host: '', smtp_port: 587, smtp_username: '', smtp_password: '', smtp_use_tls: true, smtp_tls_verify: true,
   graph_tenant_id: '', graph_client_id: '', graph_client_secret: '', graph_sender_upn: '',
 })
 

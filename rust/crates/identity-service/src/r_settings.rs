@@ -252,7 +252,7 @@ fn public(c: &mailer::MailSettings) -> Value {
         "provider": c.provider, "enabled": c.enabled, "from_address": c.from_address,
         "from_name": c.from_name, "smtp_host": c.smtp_host, "smtp_port": c.smtp_port,
         "smtp_username": c.smtp_username, "smtp_password": mask(&c.smtp_password),
-        "smtp_use_tls": c.smtp_use_tls, "graph_tenant_id": c.graph_tenant_id,
+        "smtp_use_tls": c.smtp_use_tls, "smtp_tls_verify": c.smtp_tls_verify, "graph_tenant_id": c.graph_tenant_id,
         "graph_client_id": c.graph_client_id, "graph_client_secret": mask(&c.graph_client_secret),
         "graph_sender_upn": c.graph_sender_upn, "updated_at": util::isoformat_opt(c.updated_at),
     })
@@ -276,6 +276,7 @@ async fn put_mail(s: S, r: Req) -> HResult {
     let smtp_username = f.def_str("smtp_username", "", None);
     let smtp_password = f.opt_str("smtp_password");
     let smtp_use_tls = f.def_bool("smtp_use_tls", true);
+    let smtp_tls_verify = f.def_bool("smtp_tls_verify", true);
     let tenant = f.def_str("graph_tenant_id", "", None);
     let client = f.def_str("graph_client_id", "", None);
     let secret = f.opt_str("graph_client_secret");
@@ -291,6 +292,7 @@ async fn put_mail(s: S, r: Req) -> HResult {
     n.smtp_port = i32::try_from(smtp_port.unwrap()).map_err(|_| Fail::Unhandled)?;
     n.smtp_username = smtp_username.unwrap();
     n.smtp_use_tls = smtp_use_tls.unwrap();
+    n.smtp_tls_verify = smtp_tls_verify.unwrap();
     n.graph_tenant_id = tenant.unwrap();
     n.graph_client_id = client.unwrap();
     n.graph_sender_upn = upn.unwrap();
@@ -309,7 +311,7 @@ async fn put_mail(s: S, r: Req) -> HResult {
     cmp.updated_at = old.updated_at;
     if cmp != old {
         sqlx::query(
-            "UPDATE za_mail_settings SET provider=$1, enabled=$2, from_address=$3, from_name=$4, smtp_host=$5, smtp_port=$6, smtp_username=$7, smtp_password=$8, smtp_password_dek=$9, smtp_use_tls=$10, graph_tenant_id=$11, graph_client_id=$12, graph_client_secret=$13, graph_client_secret_dek=$14, graph_sender_upn=$15, updated_at=now() \
+            "UPDATE za_mail_settings SET provider=$1, enabled=$2, from_address=$3, from_name=$4, smtp_host=$5, smtp_port=$6, smtp_username=$7, smtp_password=$8, smtp_password_dek=$9, smtp_use_tls=$10, graph_tenant_id=$11, graph_client_id=$12, graph_client_secret=$13, graph_client_secret_dek=$14, graph_sender_upn=$15, smtp_tls_verify=$16, updated_at=now() \
              WHERE id = (SELECT id FROM za_mail_settings LIMIT 1)",
         )
         .bind(&n.provider)
@@ -327,6 +329,7 @@ async fn put_mail(s: S, r: Req) -> HResult {
         .bind(&n.graph_client_secret)
         .bind(&n.graph_client_secret_dek)
         .bind(&n.graph_sender_upn)
+        .bind(n.smtp_tls_verify)
         .execute(&s.db)
         .await?;
     }

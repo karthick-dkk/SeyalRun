@@ -121,7 +121,7 @@ async def _user_out(session: AsyncSession, user: ZAUser, kiosk_host_id: str | No
 # ── Email-OTP store (Redis) — one code per (user, purpose): "login" (the
 # login-time MFA gate), "enroll" (setting up email MFA), "disable" and
 # "reveal" (re-verifying an existing email-MFA user for a sensitive action).
-# TOTP needs none of this — pyotp verifies against the stored secret directly.
+# TOTP keeps no code here — see _verify_totp and _totpguard for its own guard.
 _MFA_OTP_TTL = 300  # 5 minutes
 _MFA_OTP_MAX_ATTEMPTS = 5
 _MFA_OTP_RESEND_COOLDOWN = 30
@@ -169,9 +169,80 @@ async def _consume_otp(user_id: str, code: str, purpose: str) -> None:
     await redis_client.delete(key)
 
 
+async def _refuse_disabled(session: AsyncSession, user: ZAUser, ip: str = "") -> None:
+    """A deactivated account gets no session, whatever proved its identity. The
+    password path already refuses it (LocalIdentityProvider); the delegated paths
+    (Zabbix SSO, JumpServer) and the re-mints (change-password, MFA enable and
+    verify-login) come through here — called by _mint_session and before every
+    direct create_session."""
+    if user.is_active:
+        return
+    await log_action(
+        session, user_id=user.id, username=user.username, action="login_denied_disabled",
+        resource_type="session", ip_address=ip, result="failure",
+    )
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account is disabled")
+
+
+async def _verify_totp(session: AsyncSession, user: ZAUser, code: str, *, ip: str = "",
+                       invalid_status: int = status.HTTP_401_UNAUTHORIZED) -> None:
+    """The ONE place a TOTP code is checked (enable, disable, verify-login, the
+    reveal gate, elevation). Returns on success, raises otherwise.
+
+    - Locked (see _totpguard): 429, same wording as the password lockout, and the
+      code is not looked at.
+    - Wrong code, or a code whose time step was already accepted once (replay):
+      "invalid code", counted towards the lock and audited.
+    - Success spends the time step and resets the failure counter.
+    """
+    import datetime
+
+    import pyotp
+
+    from .. import _totpguard as guard
+    from ..vault import open_field
+
+    locked = await guard.locked_for(redis_client, user.id)
+    if locked is not None:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=guard.locked_detail(locked))
+
+    step = None
+    if user.totp_secret:
+        totp = pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek))
+        # pyotp's verify(valid_window=1), unrolled only to learn WHICH step matched.
+        now = datetime.datetime.now()
+        for i in (-1, 0, 1):
+            if pyotp.utils.strings_equal(str(code), str(totp.at(now, i))):
+                step = totp.timecode(now) + i
+                break
+
+    reason = None
+    if step is None:
+        reason = "invalid_code"
+    elif not await guard.claim_step(redis_client, user.id, step):
+        reason = "reused_code"
+    if reason is None:
+        await guard.clear_failures(redis_client, user.id)
+        return
+
+    settings = get_settings()
+    now_locked = await guard.record_failure(
+        redis_client, user.id,
+        max_failures=settings.login_max_failures,
+        lockout_seconds=settings.login_lockout_seconds,
+        window_seconds=settings.login_attempt_window_seconds,
+    )
+    await log_action(
+        session, user_id=user.id, username=user.username, action="mfa.totp_failed",
+        resource_type="user", resource_id=user.id, ip_address=ip,
+        details={"reason": reason, "locked": now_locked}, result="failure",
+    )
+    raise HTTPException(status_code=invalid_status, detail="invalid code")
+
+
 async def _mint_session(
     session: AsyncSession, user: ZAUser, roles: list[str], primary: str, settings,
-    *, kiosk_host_id: str | None = None, pwc: bool = False,
+    *, kiosk_host_id: str | None = None, pwc: bool = False, ip: str = "",
 ) -> tuple[str, bool, bool, bool]:
     """The ONE place every login path (password, SSO, post-password-change
     re-mint) goes through to turn a resolved identity into a session — so the
@@ -190,6 +261,8 @@ async def _mint_session(
     wizard is a friendly first-login nudge, not a security gate): true when
     the effective group policy wants it and the user hasn't been through it."""
     from ..grouppolicy import effective_group_policies
+
+    await _refuse_disabled(session, user, ip)
 
     mfa_pending = bool(user.mfa_method)
     policies = await effective_group_policies(session, user.id)
@@ -301,7 +374,7 @@ async def login(payload: LoginRequest, request: Request, session: AsyncSession =
     kiosk_host_id = await _resolve_kiosk_host(payload.kiosk_target, settings)
     token, mfa_pending, mfa_setup_required, needs_setup_wizard = await _mint_session(
         session, user, roles, primary, settings,
-        kiosk_host_id=kiosk_host_id, pwc=user.must_change_password,
+        kiosk_host_id=kiosk_host_id, pwc=user.must_change_password, ip=ip,
     )
 
     await log_action(
@@ -338,6 +411,7 @@ async def change_password(
     console until the shipped password is replaced. Returns a fresh token
     with the claim cleared — no re-login needed."""
     user = await _require_user(session, x_user_id)
+    await _refuse_disabled(session, user, _client_ip(request))
 
     if not verify_password(payload.current_password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="current password is incorrect")
@@ -356,7 +430,8 @@ async def change_password(
     # A forced-password-change user may ALSO have MFA enabled/enforced — re-mint through
     # the same helper as /login so the mfa_pending/mfa_setup_required claim isn't dropped
     # on this path.
-    token, mfa_pending, mfa_setup_required, needs_setup_wizard = await _mint_session(session, user, roles, primary, settings, kiosk_host_id=kiosk_host_id)
+    token, mfa_pending, mfa_setup_required, needs_setup_wizard = await _mint_session(
+        session, user, roles, primary, settings, kiosk_host_id=kiosk_host_id, ip=_client_ip(request))
 
     await log_action(
         session, user_id=user.id, username=user.username, action="password_change",
@@ -461,7 +536,8 @@ async def sso_exchange(payload: SSOExchangeRequest, request: Request, session: A
     # session), so a user who enabled MFA specifically to require a second factor
     # was still fully bypassable through this endpoint. Mirrors the pwc handling
     # immediately above, which already went through _mint_session for this reason.
-    token, mfa_pending, mfa_setup_required, needs_setup_wizard = await _mint_session(session, user, roles, primary, settings, pwc=user.must_change_password)
+    token, mfa_pending, mfa_setup_required, needs_setup_wizard = await _mint_session(
+        session, user, roles, primary, settings, pwc=user.must_change_password, ip=ip)
 
     await log_action(
         session, user_id=user.id, username=user.username,
@@ -508,7 +584,7 @@ async def jumpserver_login(payload: JumpServerLoginRequest, request: Request, se
     settings = get_settings()
     roles, primary = await _resolve_roles(session, user.id, user.role_id)
     token, mfa_pending, mfa_setup_required, needs_setup_wizard = await _mint_session(
-        session, user, roles, primary, settings, pwc=user.must_change_password)
+        session, user, roles, primary, settings, pwc=user.must_change_password, ip=ip)
 
     await log_action(
         session, user_id=user.id, username=user.username,
@@ -598,6 +674,7 @@ async def mfa_setup_email(
 @router.post("/mfa/enable", response_model=TokenResponse)
 async def mfa_enable(
     payload: MfaCodeRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
@@ -608,10 +685,8 @@ async def mfa_enable(
     mfa_method is set). Harmless/idempotent for the pre-existing voluntary
     self-service enrollment case (that session was never gated to begin with);
     essential for the new group-enforced case, where this is what clears the gate."""
-    import pyotp
-    from ..vault import open_field
-
     user = await _require_user(session, x_user_id)
+    await _refuse_disabled(session, user, _client_ip(request))
     if user.mfa_method:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is already enabled")
 
@@ -621,8 +696,8 @@ async def mfa_enable(
     else:
         if not user.totp_secret:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="run /auth/mfa/setup first")
-        if not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.totp_code, valid_window=1):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid code")
+        await _verify_totp(session, user, payload.totp_code, ip=_client_ip(request),
+                           invalid_status=status.HTTP_400_BAD_REQUEST)
         user.totp_enabled = True
         user.mfa_method = "totp"
 
@@ -668,21 +743,18 @@ async def mfa_disable_request_code(
 @router.post("/mfa/disable")
 async def mfa_disable(
     payload: MfaCodeRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
     """Disabling now requires proof of possession (a valid current code) — previously
     any authenticated session could clear MFA with zero verification."""
-    import pyotp
-    from ..vault import open_field
-
     user = await _require_user(session, x_user_id)
     if not user.mfa_method:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is not enabled")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.totp_code, valid_window=1):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
+        await _verify_totp(session, user, payload.totp_code, ip=_client_ip(request))
     else:
         await _consume_otp(user.id, payload.totp_code, "disable")
 
@@ -707,16 +779,13 @@ async def mfa_verify_login(
     path except this one + /auth/mfa/resend + /auth/nav while it's set (see
     api-gateway/app/main.py). On success, mints a clean session with the claim
     cleared — mirrors /auth/change-password's re-mint, no re-login needed."""
-    import pyotp
-    from ..vault import open_field
-
     user = await _require_user(session, x_user_id)
+    await _refuse_disabled(session, user, _client_ip(request))
     if not user.mfa_method:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is not enabled for this account")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.code, valid_window=1):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
+        await _verify_totp(session, user, payload.code, ip=_client_ip(request))
     else:
         await _consume_otp(user.id, payload.code, "login")
 
@@ -778,6 +847,7 @@ async def mfa_reveal_request_code(
 @router.post("/mfa/verify")
 async def mfa_verify(
     payload: MfaCodeRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
@@ -786,9 +856,6 @@ async def mfa_verify(
     no MFA enabled is rejected outright (previously this silently issued a
     reveal token with zero MFA check when the caller had never enabled TOTP —
     that gap is the reason this endpoint now 403s here instead)."""
-    import pyotp
-    from ..vault import open_field
-
     if not payload.credential_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="credential_id required")
 
@@ -798,8 +865,7 @@ async def mfa_verify(
                             detail="MFA must be enabled to reveal credentials — enable it in Security settings")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.totp_code, valid_window=1):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
+        await _verify_totp(session, user, payload.totp_code, ip=_client_ip(request))
     else:
         await _consume_otp(user.id, payload.totp_code, "reveal")
 
@@ -851,10 +917,7 @@ async def elevate_verify(
     credentials.py's elevation fallback checks). Per-user, not per-session —
     api-gateway reads the resulting Redis key directly (security.py) and
     forwards it downstream as X-Elevated-Until."""
-    import pyotp
-
     from .settings import _get_value, _PLATFORM_DEFAULTS, PLATFORM_KEY
-    from ..vault import open_field
 
     user = await _require_user(session, x_user_id)
     roles, _ = await _resolve_roles(session, user.id, user.role_id)
@@ -866,8 +929,7 @@ async def elevate_verify(
                             detail="MFA must be enabled to use elevated access — enable it in Security settings")
 
     if user.mfa_method == "totp":
-        if not user.totp_secret or not pyotp.TOTP(await open_field(user.totp_secret, user.totp_secret_dek)).verify(payload.code, valid_window=1):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid code")
+        await _verify_totp(session, user, payload.code, ip=_client_ip(request))
     else:
         await _consume_otp(user.id, payload.code, "elevate")
 

@@ -2,13 +2,15 @@
 side: a request with a valid service token must NOT come back as the router's own 404/405."""
 import sys
 
+DOCS = ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")
+
 def run(h):
     from app.main import app  # the Python original's route table
     seen = 0
     for r in app.routes:
         methods = getattr(r, "methods", None)
         path = getattr(r, "path", "")
-        if not methods or path in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"):
+        if not methods:
             continue
         for m in sorted(methods - {"HEAD"}):
             p = path
@@ -23,5 +25,16 @@ def run(h):
                 if side.name == "rs":
                     seen += 1
                     h.check(f"route exists {m} {path}", True)
-    h.known_diff("/openapi.json /docs /redoc", "auto-generated API docs are not served by the Rust port")
+    # FastAPI's generated docs (frozen copies in the Rust crate's src/docs/): byte for byte, no credentials,
+    # HEAD as well (they are plain Starlette routes). A refreshed Python schema without a refreshed copy fails here.
+    for p in DOCS:
+        for m in ("GET", "HEAD"):
+            got = {}
+            for side in (h.py, h.rs):
+                resp = side.req(m, p, token=False)
+                got[side.name] = (resp.status, resp.headers.get("content-type"), resp.headers.get("content-length"),
+                                  resp.raw.content if resp.raw is not None else resp.text)
+            a, b = got["py"], got["rs"]
+            h.check(f"docs {m} {p}", a == b and a[0] == 200,
+                    f"py={a[:3]} {len(a[3])} bytes / rs={b[:3]} {len(b[3])} bytes")
     print("routes covered:", seen)

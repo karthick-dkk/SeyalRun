@@ -30,6 +30,7 @@ docker run -d --name $P-rs --network $P-net -v "$VOL":/cache:ro -e BIND=0.0.0.0:
   -e DB_PASSWORD=routes-diff-not-used-0123456789 -e SERVICE_JWT_SECRET=routes-diff-not-used-0123456789abcdef \
   -e DB_HOST=127.0.0.1 -e DB_SSLMODE=disable -e REDIS_URL=redis://127.0.0.1:1/0 -e GATEWAY_SIGNING_PUB="$PUB" seyalrun-rust-dev "$BIN" >/dev/null
 docker run --rm --name $P-probe --network $P-net -v "$HERE":/parity:ro -w /app \
+  -v "$REPO/core/services/automation-service/app":/app/app:ro -v "$REPO/core/libs":/app/libs:ro \
   -v "$REPO/rust/crates/automation-service/src":/rs-src:ro -e RS_URL=http://$P-rs:8105 -e LOG_PATH=/dev/null -e PYTHONPATH=/app -e GATEWAY_PRIV="$PRIV" \
   -e DB_PASSWORD=routes-diff-not-used-0123456789 -e SERVICE_JWT_SECRET=routes-diff-not-used-0123456789abcdef \
   stack-automation-service sh -c 'for i in $(seq 240); do python -c "import httpx; httpx.get(\"http://'$P'-rs:8105/metrics\")" 2>/dev/null && break; sleep 1; done

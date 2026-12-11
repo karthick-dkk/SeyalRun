@@ -1,7 +1,7 @@
 # Build context: rust/, plus the service registry as a named context:
 #   docker build -f rust/crates/zabbix-integration-service/Dockerfile \
 #     --build-context monitoring=core/monitoring -t seyalrun-zabbix-integration-service-rs ./rust
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates

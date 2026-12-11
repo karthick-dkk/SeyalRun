@@ -291,10 +291,14 @@ flowchart TB
 | Password storage | Argon2 (argon2-cffi) |
 | Brute force | DB-backed lockout per username\|IP (5 fails, 15 min lock). A login-spike alert fires at ≥3 usernames from one IP. Gateway rate limit is 600 req/min per IP+user |
 | MFA | TOTP (secret AES-encrypted at rest) or email OTP (5 min TTL, 5 attempts). Can be enforced per group |
+| TOTP guard | Per user, in Redis: 5 wrong codes within 15 min lock TOTP for 15 min (HTTP 429, same wording and thresholds as the login lockout: `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_SECONDS`, `LOGIN_ATTEMPT_WINDOW_SECONDS`). A code is accepted once: a second use of the same 30 s time step is refused as an invalid code. Failures are audited (`mfa.totp_failed`). Applies to enrolment, sign-in, credential reveal, elevation and switching MFA off |
+| Disabled accounts | A deactivated account gets no session on any path: password, Zabbix SSO, JumpServer, change-password and the MFA re-mints all refuse it (403, audited as `login_denied_disabled`) |
 | Step-up | MFA re-proof required to **reveal a credential** (30 s single-use reveal token) and for **JIT elevation** (admins only, 30 min default) |
 | Sessions | 32-byte opaque ID in Redis. 30 min idle / 8 h absolute. Instant revocation. Optional single session per user |
 | API tokens (PAT) | `sr_` + 32 random bytes. Only Argon2(token + pepper) is stored. Expiry and revocation supported |
 | First login | Seed admin is forced to change password before any other call works |
+| Synced accounts | An account created by "Sync from Zabbix" gets its own random password (144 bits), shown once in the sync result, and must change it at first login. There is no shared default |
+| Outbound mail | SMTP STARTTLS verifies the server certificate chain and host name against the system trust store (plus `SSL_CERT_FILE`). **Mail settings → Verify server certificate** (`smtp_tls_verify`, default on) is the explicit opt-out for a relay whose certificate cannot be verified; prefer adding the private CA to the trust store |
 
 ### 6.3 Authorization model
 

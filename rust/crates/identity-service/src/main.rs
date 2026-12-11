@@ -9,6 +9,7 @@
 mod alerts;
 mod audit;
 mod authdeps;
+mod docs_routes;
 mod fapi;
 mod lockout;
 mod log;
@@ -467,6 +468,7 @@ async fn internal_plugins(s: S, r: Req) -> HResult {
 
 pub fn build_router() -> Router {
     let mut r = Router::default();
+    docs_routes::register(&mut r); // FastAPI.__init__ registers the docs routes before any router
     // Same order as app.include_router(...) in main.py.
     r_auth::register_auth(&mut r);
     r_auth::register_my_access(&mut r);

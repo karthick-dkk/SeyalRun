@@ -376,14 +376,16 @@ def phase_basic():
     case("307 trailing slash with query", "GET", P + "/hosts/h-0001/?limit=1", headers=ADMIN)
     case("404 double slash", "GET", P + "//hosts", headers=ADMIN)
     case("HEAD on a GET route", "HEAD", P + "/hosts", headers=ADMIN)
-    # FastAPI's generated docs: Python serves them, the Rust port does not (not part of the API contract;
-    # the gateway does not route them). Recorded, not compared.
-    for path in ("/docs", "/redoc", "/openapi.json"):
-        st = {k: s.c.get(s.url + path).status_code for k, s in S.items()}
-        if st["py"] == st["rs"]:
-            report(True, f"GET {path}")
-        else:
-            known(f"GET {path}", f"py={st['py']} rs={st['rs']}: FastAPI's generated OpenAPI/docs are not ported")
+    # FastAPI's generated docs (frozen copies in the Rust crate's src/docs/), no credentials, HEAD as well (plain
+    # Starlette routes): compared as a case, then byte for byte with the content-length. A refreshed Python schema
+    # without a refreshed copy fails here.
+    for path in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"):
+        for m in ("GET", "HEAD"):
+            case(f"docs {m} {path}", m, path, calls=False, expect=200)
+            got = {k: s.c.request(m, s.url + path) for k, s in S.items()}
+            raw = {k: (r.status_code, r.headers.get("content-type"), r.headers.get("content-length"), r.content) for k, r in got.items()}
+            report(raw["py"] == raw["rs"] and raw["py"][0] == 200, f"docs {m} {path} bytes",
+                   f"py={raw['py'][:3]} {len(raw['py'][3])} bytes / rs={raw['rs'][:3]} {len(raw['rs'][3])} bytes")
 
 
 def phase_hosts():

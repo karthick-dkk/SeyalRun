@@ -16,6 +16,11 @@ fn env(k: &str) -> String {
 }
 
 pub(crate) fn test_state() -> S {
+    test_state_with("")
+}
+
+/// A state whose `ssh_known_hosts_path` is `known_hosts` (a scenario's own setting).
+pub(crate) fn test_state_with(known_hosts: &str) -> S {
     let cfg = Cfg {
         service_jwt_secret: env("SERVICE_JWT_SECRET"),
         gateway_signing_pub: String::new(),
@@ -27,7 +32,7 @@ pub(crate) fn test_state() -> S {
         redis_url: env("REDIS_URL"),
         job_exec_timeout_seconds: 3600,
         max_output_lines: 500,
-        ssh_known_hosts_path: String::new(),
+        ssh_known_hosts_path: known_hosts.to_string(),
         es_url: String::new(),
         es_index_prefix: "seyalrun".into(),
     };
@@ -107,7 +112,7 @@ async fn b2_harness() {
     };
     let scenarios = loads(&std::fs::read(&path).unwrap()).unwrap();
     let only = env("B2_ONLY");
-    let s = test_state();
+    let base_state = test_state();
     let base_path = env("PATH");
     let mut out = String::new();
     for sc in scenarios.as_array().unwrap() {
@@ -118,6 +123,10 @@ async fn b2_harness() {
         if sc.get("rust_skip").is_some() {
             continue;
         }
+        let s = match sc["known_hosts"].as_str() {
+            Some(k) => test_state_with(k),
+            None => base_state.clone(),
+        };
         std::fs::write(format!("{}/current.json", env("B2_STUB_DIR")), dumps_db(sc)).unwrap();
         http(&s, "POST", "/__scenario", Some(sc.get("inventory").unwrap_or(&json!({})))).await;
         std::fs::write(env("B2_STUB_LOG"), "").unwrap();
@@ -165,8 +174,8 @@ async fn b2_harness() {
                     })
                     .collect();
                 let pb = d["playbook"].as_str().unwrap().to_string();
-                let p2 = publish.clone();
-                Box::pin(async move { super::ansible::run_ansible_playbook(hosts, &pb, &p2, None, false, None).await })
+                let (s2, p2) = (s.clone(), publish.clone());
+                Box::pin(async move { super::ansible::run_ansible_playbook(hosts, &pb, &p2, None, false, None, &s2).await })
             } else {
                 let r = &sc["request"];
                 let req = RunRequest {

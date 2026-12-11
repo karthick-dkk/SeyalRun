@@ -212,6 +212,7 @@ def run(h):
         row = pg("select totp_secret, totp_secret_dek, totp_enabled, mfa_method from za_users where id=$1", uid)[0]
         out.append([row["totp_secret_dek"], row["totp_enabled"], row["mfa_method"],
                     decrypt_secret(row["totp_secret"], derive_key(os.environ["ZA_VAULT_PASSWORD"], os.environ["ZA_VAULT_SALT"])) == secret])
+        totp_reset(uid)
         r = side.req("POST", A + "/mfa/enable", json={"totp_code": totp_now(secret)}, **H)
         out.append(h.obs(side, r, n))
         out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
@@ -228,11 +229,12 @@ def run(h):
         for label, mk in [("bad", lambda: "123456"), ("prev", lambda: totp_now(secret, -1)), ("next", lambda: totp_now(secret, 1)), ("far", lambda: totp_now(secret, 3)),
                           ("fullwidth", lambda: totp_now(secret).translate({ord(c): ord(c) + 0xFEE0 for c in "0123456789"})),
                           ("spaced", lambda: " " + totp_now(secret)), ("empty", lambda: ""), ("long", lambda: totp_now(secret) + "0")]:
-            settle(); code = mk()
+            settle(); totp_reset(uid); code = mk()   # each window case on its own: guard has its own scenario
             r = side.req("POST", A + "/mfa/verify-login", json={"code": code}, **H)
             out.append((label, r.status, (r.json() or {}).get("detail") if r.status != 200 else "ok"))
         # reveal token: needs credential_id; JWT claims + exact header
         out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": totp_now(secret)}, **H), n))
+        totp_reset(uid)
         r = side.req("POST", A + "/mfa/verify", json={"totp_code": totp_now(secret), "credential_id": "cred-é€"}, **H)
         tok = r.json()["reveal_token"]
         hd, pl, _sig = tok.split(".")
@@ -241,6 +243,7 @@ def run(h):
         out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": "000000", "credential_id": "c"}, **H), n))
         # disable
         out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": "000000"}, **H), n))
+        totp_reset(uid)
         out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": totp_now(secret)}, **H), n))
         row = pg("select totp_secret, totp_secret_dek, totp_enabled, mfa_method from za_users where id=$1", uid)[0]
         out.append(dict(row))
@@ -256,7 +259,11 @@ def run(h):
         uid, u = mkuser(a, "pt-xtotp")
         H = dict(user=uid, role="user", name=u)
         s = a.req("POST", A + "/mfa/setup", **H).json()["secret"]
-        r = b.req("POST", A + "/mfa/enable", json={"totp_code": totp_now(s)}, **H)
+        totp_settle(); code = totp_now(s)
+        r = b.req("POST", A + "/mfa/enable", json={"totp_code": code}, **H)
+        r1 = a.req("POST", A + "/mfa/verify-login", json={"code": code}, **H)
+        h.check(f"TOTP code accepted by {b.name} is refused as a replay by {a.name}", r.status == 200 and r1.status == 401 and r1.json() == {"detail": "invalid code"}, f"{r.status} {r1.status} {r1.text[:100]}")
+        totp_reset(uid)
         r2 = a.req("POST", A + "/mfa/verify-login", json={"code": totp_now(s)}, **H)
         h.check(f"TOTP seed sealed by {a.name} opens on {b.name} (enable) and back (verify-login)", r.status == 200 and r2.status == 200, f"{r.status} {r.text[:100]} {r2.status}")
 
@@ -319,6 +326,78 @@ def run(h):
         return out
     h.scenario("MFA email OTP (issue/consume/attempts/cooldown/expiry/mail body)", email_flow)
 
+    # ---- TOTP guard: replay of a spent time step, failure counter, lock (Redis, shared by both services) --
+    def totp_guard(side, n):
+        out = []; rd = rds(); SEC = "KRSXG5CTMVRXEZLUKRSXG5CT"
+        uid, u = mkuser(side, "pt-tguard", roles=("admin",), mfa="totp", totp_secret=SEC)
+        H = dict(user=uid, role="admin", name=u)
+        ip = "10.9.5.1" if side.tag == "py" else "10.9.5.2"
+        lockmsg = lambda r: re.sub(r"in \d+s", "in <n>s", (r.json() or {}).get("detail") or "")
+        st = lambda r: [r.status, lockmsg(r) if r.status != 200 else "ok"]
+        VL = lambda code: side.req("POST", A + "/mfa/verify-login", json={"code": code}, ip=ip, **H)
+        ok = lambda label, cond, detail="": h.check(f"TOTP guard: {label} on {side.name}", cond, str(detail)[:300])
+        # 1) replay: one accepted code is refused afterwards on every endpoint that takes a TOTP code
+        #    (parts 1 and 2 must fit in ONE 30 s step: "previous step" below is relative to this one)
+        totp_settle(20); code = totp_now(SEC); prev = totp_now(SEC, -1); step = int(time.time()) // 30
+        first = VL(code)
+        again = [VL(code),
+                 side.req("POST", A + "/mfa/verify", json={"totp_code": code, "credential_id": "c"}, **H),
+                 side.req("POST", A + "/elevate/verify", json={"code": code}, **H),
+                 side.req("POST", A + "/mfa/disable", json={"totp_code": code}, **H)]
+        out.append([st(first)] + [st(r) for r in again])
+        ok("a code is accepted once", first.status == 200, first.text)
+        ok("the same code is refused afterwards, as a plain invalid code", all(r.status == 401 and r.json() == {"detail": "invalid code"} for r in again), [r.status for r in again])
+        used = list(rd.scan_iter(f"totp_used:{uid}:*"))
+        out.append([len(used), [k.rsplit(":", 1)[1] == str(step) for k in used]])
+        ok("the spent time step is remembered for 90 s or more", len(used) == 1 and 90 <= rd.ttl(used[0]) <= 120, [used, [rd.ttl(k) for k in used]])
+        out.append([rd.get(f"totp_fail:{uid}"), rd.ttl(f"totp_fail:{uid}") in range(880, 901)])
+        ok("replays count as failures, in a window that expires", rd.get(f"totp_fail:{uid}") == "4" and 0 < rd.ttl(f"totp_fail:{uid}") <= 900, rd.get(f"totp_fail:{uid}"))
+        ok("MFA was not switched off by a replayed code", pg("select mfa_method from za_users where id=$1", uid)[0]["mfa_method"] == "totp")
+        # 2) a success (another, unspent step) resets the counter
+        r = VL(prev)
+        out.append([st(r), rd.exists(f"totp_fail:{uid}"), int(time.time()) // 30 == step])
+        ok("success resets the failure counter", r.status == 200 and not rd.exists(f"totp_fail:{uid}"), r.text)
+        # 3) five wrong codes lock the user: the fifth still answers 401, everything after it 429
+        mark = audit_mark()
+        bad = [VL("000000") for _ in range(5)]
+        out.append([st(r) for r in bad])
+        ok("five wrong codes each answer 401 invalid code", all(r.status == 401 and r.json() == {"detail": "invalid code"} for r in bad), [r.status for r in bad])
+        ttl = rd.ttl(f"totp_lock:{uid}")
+        out.append([ttl in range(880, 901), rd.exists(f"totp_fail:{uid}")])
+        ok("the fifth failure sets a lock that expires (15 min)", 880 <= ttl <= 900, ttl)
+        totp_settle(15); nxt = totp_now(SEC, 1); nstep = int(time.time()) // 30 + 1   # a correct, never used code
+        locked = [VL(nxt), VL("000000"),
+                  side.req("POST", A + "/mfa/verify", json={"totp_code": nxt, "credential_id": "c"}, **H),
+                  side.req("POST", A + "/elevate/verify", json={"code": nxt}, **H),
+                  side.req("POST", A + "/mfa/disable", json={"totp_code": nxt}, **H)]
+        out.append([st(r) for r in locked])
+        ok("while locked even a correct code answers 429, on every endpoint",
+           all(r.status == 429 and re.fullmatch(r"too many failed attempts; try again in \d+s", r.json()["detail"]) for r in locked), [(r.status, r.text[:80]) for r in locked])
+        ok("a locked attempt neither spends the code nor switches MFA off",
+           not rd.exists(f"totp_used:{uid}:{nstep}") and pg("select mfa_method from za_users where id=$1", uid)[0]["mfa_method"] == "totp")
+        aud = audit_since(mark, n, "mfa.totp_failed")
+        out.append([dict(a) | {"ip_address": a["ip_address"].replace(ip, "IP")} for a in aud])
+        ok("every failure is audited, the locking one marked", [a["details"] for a in aud] == [{"reason": "invalid_code", "locked": False}] * 4 + [{"reason": "invalid_code", "locked": True}]
+           and all(a["result"] == "failure" and a["ip_address"] == ip and a["chained"] for a in aud), aud)
+        # 4) the lock runs out (expired here by hand): the same correct code is now accepted
+        rd.delete(f"totp_lock:{uid}")
+        r = VL(nxt)
+        out.append(st(r))
+        ok("after the lock a correct code works again", r.status == 200, r.text)
+        # 5) enrolment (/mfa/enable answers 400 for a wrong code) is behind the same lock
+        uid2, u2 = mkuser(side, "pt-tguard2")
+        H2 = dict(user=uid2, role="user", name=u2)
+        sec2 = side.req("POST", A + "/mfa/setup", **H2).json()["secret"]
+        en = [side.req("POST", A + "/mfa/enable", json={"totp_code": "000000"}, **H2) for _ in range(6)]
+        out.append([st(r) for r in en])
+        r = side.req("POST", A + "/mfa/enable", json={"totp_code": totp_now(sec2)}, **H2)
+        out.append(st(r))
+        ok("enrolment: 5 x 400 invalid code, then 429 even for the right code",
+           [x.status for x in en] == [400] * 5 + [429] and r.status == 429 and pg("select mfa_method from za_users where id=$1", uid2)[0]["mfa_method"] is None, [x.status for x in en] + [r.status])
+        totp_reset(uid); totp_reset(uid2)
+        return out
+    h.scenario("TOTP guard (replay refused, failures counted + audited, 5 failures lock, lock covers every TOTP endpoint)", totp_guard)
+
     # ---- elevation -----------------------------------------------------------------------------------
     def elevate(side, n):
         out = []
@@ -332,6 +411,7 @@ def run(h):
         out.append([sorted(raw), raw["reason"], rd.ttl(f"elevated:{uid}") in range(1795, 1801), raw["until"] - int(time.time()) in range(1795, 1801)])
         # platform minutes override
         pg("insert into za_settings (key, value, updated_at) values ('platform', $1::text::json, now()) on conflict (key) do update set value=excluded.value", json.dumps({"elevated_session_minutes": 7}), write=True)
+        totp_reset(uid)
         r = side.req("POST", A + "/elevate/verify", json={"code": totp_now("JBSWY3DPEHPK3PXP")}, **H)
         out.append(r.json()["elevated_minutes"])
         pg("delete from za_settings where key='platform'", write=True)
@@ -414,6 +494,55 @@ def run(h):
             out.append([(c["path"], c["authorization"]) for c in stub("/_log")][:1])
         return out
     h.scenario("jumpserver login (profile fetch, role mapping, provisioning)", jms)
+
+    # ---- a disabled account gets no session, whatever proved its identity ------------------------------------
+    def disabled(side, n):
+        out = []
+        ip = "10.9.7.1" if side.tag == "py" else "10.9.7.2"
+        def refused(label, r, mark, uid):
+            aud = audit_since(mark, n)
+            out.append([label, h.obs(side, r, n), [dict(a) | {"ip_address": a["ip_address"].replace(ip, "IP")} for a in aud]])
+            h.check(f"disabled account refused with 403 and an audit row: {label} on {side.name}",
+                    r.status == 403 and r.json() == {"detail": "account is disabled"}
+                    and [(a["action"], a["result"], a["ip_address"], a["chained"]) for a in aud] == [("login_denied_disabled", "failure", ip, True)]
+                    and not sessions_of(uid), f"{r.status} {r.text[:200]} {aud} sessions={sessions_of(uid)}")
+        def sso_code(username):
+            body = json.dumps({"username": username, "zabbix_user_type": 3}).encode()
+            return side.req("POST", A + "/zbx-sso-init", content=body, headers={"X-Zabbix-Module-Signature": _hmac.new(b"parity-module-secret", body, hashlib.sha256).hexdigest()}).json()["sso_code"]
+        # Zabbix SSO
+        uid, u = mkuser(side, "pt-dis-sso", roles=("admin",), active=False)
+        code = sso_code(u); mark = audit_mark()
+        refused("zabbix SSO", side.req("POST", A + "/sso-exchange", json={"sso_code": code}, ip=ip), mark, uid)
+        out.append(pg("select is_active from za_users where id=$1", uid)[0]["is_active"])
+        pg("update za_users set is_active=true where id=$1", uid, write=True)
+        r = side.req("POST", A + "/sso-exchange", json={"sso_code": sso_code(u)}, ip=ip)
+        out.append([r.status, len(sessions_of(uid))])
+        h.check(f"the same account signs in through SSO once re-enabled on {side.name}", r.status == 200 and len(sessions_of(uid)) == 1, r.text[:200])
+        # JumpServer (the stub's profile for jms-user is pt-jms-user, provisioned by the scenario above)
+        jid = pg("select id from za_users where username='pt-jms-user'")[0]["id"]
+        for k in sessions_of(jid): rds().delete(k)
+        pg("update za_users set is_active=false where id=$1", jid, write=True)
+        try:
+            mark = audit_mark()
+            refused("JumpServer", side.req("POST", A + "/jumpserver-login", json={"jms_token": "jms-user"}, ip=ip), mark, jid)
+        finally:
+            pg("update za_users set is_active=true where id=$1", jid, write=True)
+        r = side.req("POST", A + "/jumpserver-login", json={"jms_token": "jms-user"}, ip=ip)
+        out.append(r.status)
+        # the re-mints: a session that outlived the deactivation cannot be renewed through them
+        uid2, u2 = mkuser(side, "pt-dis-pwc", must_change=True, active=False)
+        before = pg("select password_hash from za_users where id=$1", uid2)[0]["password_hash"]
+        mark = audit_mark()
+        refused("change-password", side.req("POST", A + "/change-password", json={"current_password": "Passw0rd!x", "new_password": "An0ther-Passw0rd"}, user=uid2, ip=ip), mark, uid2)
+        out.append(pg("select password_hash from za_users where id=$1", uid2)[0]["password_hash"] == before)
+        uid3, u3 = mkuser(side, "pt-dis-mfa", mfa="totp", totp_secret="JBSWY3DPEHPK3PXP", active=False)
+        mark = audit_mark()
+        refused("mfa/verify-login", side.req("POST", A + "/mfa/verify-login", json={"code": totp_now("JBSWY3DPEHPK3PXP")}, user=uid3, ip=ip), mark, uid3)
+        uid4, u4 = mkuser(side, "pt-dis-enr", active=False)
+        mark = audit_mark()
+        refused("mfa/enable", side.req("POST", A + "/mfa/enable", json={"totp_code": "000000"}, user=uid4, ip=ip), mark, uid4)
+        return out
+    h.scenario("disabled account: no session through SSO, JumpServer, change-password or the MFA re-mints", disabled)
 
     # ---- my-access -----------------------------------------------------------------------------------------
     def my_access(side, n):

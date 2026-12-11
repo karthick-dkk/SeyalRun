@@ -82,12 +82,20 @@ def out(rec):
     sys.stdout.write(json.dumps(rec) + "\n")
 
 
-def gen_inventory(n):
+KNOWN_HOSTS = ["/etc/ssh/ssh_known_hosts", "/data/known hosts", "/k'h", "/é/known_hosts", "relative/kh"]
+
+
+def gen_inventory(n, known_hosts=False):
+    """``known_hosts``: the same shape with SSH_KNOWN_HOSTS_PATH configured (records carry the path)."""
     for _ in range(n):
         hosts = [[rhost(i), rcred(), rsudo()] for i in range(R.randint(1, 4))]
         rec = {"kind": "inventory", "hosts": hosts, "error": None}
+        kh = ()
+        if known_hosts:
+            rec["known_hosts"] = pick(KNOWN_HOSTS)
+            kh = (rec["known_hosts"],)
         try:
-            inv, vault, keys = ap.build_inventory([tuple(h) for h in hosts], "/tmp/tmpabcdefgh/agent.sock")
+            inv, vault, keys = ap.build_inventory([tuple(h) for h in hosts], "/tmp/tmpabcdefgh/agent.sock", *kh)
             rec["inventory_yaml"] = yaml.safe_dump(inv, default_flow_style=False, allow_unicode=True)
             rec["vault_yaml"] = {k: yaml.safe_dump(v, default_flow_style=False) for k, v in vault.items()}
             rec["agent_keys"] = [list(k) for k in keys]
@@ -211,6 +219,9 @@ def main():
     gen_proxy(200)
     gen_shlex(300)
     gen_roster(300)
+    gen_inventory(60, known_hosts=True)     # appended: the records above keep their random draws
+    for kh in [""] + KNOWN_HOSTS:
+        out({"kind": "host_key_args", "known_hosts": kh, "want": ap.host_key_ssh_args(kh)})
     out({"kind": "master", "want": {"ok": yaml.safe_dump(ss.master_config("/tmp/tmpabcdefgh", "/tmp/tmpabcdefgh/states"),
                                                          default_flow_style=False)}})
     for keys, raw, state in [(["host_1"], "uptime", ""), (["host_1", "host_2"], "", "seyalrun_job"),

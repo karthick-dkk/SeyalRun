@@ -416,6 +416,10 @@ pub async fn create_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
     let Some(tmpl) = get_template(&c.s.db, &p.job_template_id).await? else {
         return http(404, "job template not found");
     };
+    // Disabling a template stops it for every trigger, not only for the Run button.
+    if !tmpl.enabled {
+        return http(400, "template is disabled");
+    }
     if NO_RERUN_ACTIONS.contains(&tmpl.action_type.as_str()) {
         return http(400, "this template is run by Posture → Patching only");
     }
@@ -438,12 +442,17 @@ pub async fn create_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
 
     // Production is gated whatever triggered the run; a trigger admins configured (and fired)
     // needs no second admin.
-    let mut force_approval = any_production_hosts(&c.s, &target_host_ids).await?;
-    let skipped: Vec<String> = if force_approval {
-        vec![PRODUCTION.into()]
-    } else {
-        vec![]
-    };
+    // The template's own requires_approval holds for a trigger exactly as it does for a
+    // person pressing Run.
+    let production = any_production_hosts(&c.s, &target_host_ids).await?;
+    let mut force_approval = tmpl.requires_approval || production;
+    let mut skipped: Vec<String> = vec![];
+    if tmpl.requires_approval {
+        skipped.push(TEMPLATE.into());
+    }
+    if production {
+        skipped.push(PRODUCTION.into());
+    }
     let who = deciders(Some(p.triggered_by.as_str()), &p.accountable_user_ids);
     if let Some(w) = people_waiver(&c.s, &who, &skipped).await {
         params.insert(WAIVER_PARAM.into(), w);

@@ -9,7 +9,6 @@ no route Python lacks, and the routes are registered in the same relative order 
 first-full-match, so order decides static-vs-{param} dispatch)."""
 import re, sys
 
-DOCS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}  # FastAPI auto-docs: not ported
 
 
 def norm(path):
@@ -22,7 +21,7 @@ def python_routes():
     for r in app.routes:
         methods = getattr(r, "methods", None)
         path = getattr(r, "path", "")
-        if not methods or path in DOCS:
+        if not methods:
             continue
         for m in sorted(methods - {"HEAD"}):
             out.append((m, norm(path)))

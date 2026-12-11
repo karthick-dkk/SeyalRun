@@ -13,6 +13,9 @@
 set -euo pipefail
 export DOCKER_CONTEXT=colima
 cd "$(dirname "$0")/../.."
+# The Python side is the image's interpreter and dependencies running the WORKING TREE's service code
+# (app/ and libs/ mounted read-only over the image's copy), so an uncommitted change is what gets compared.
+PYSRC="-v $PWD/core/services/automation-service/app:/app/app:ro -v $PWD/core/libs:/app/libs:ro"
 VOL=${VOL:-sr-automation-c2-cache}
 TARGET=${TARGET:-/cache/target-c2}
 NET=stack_seyalrun_net
@@ -58,7 +61,7 @@ done
 up() { echo "-e IDENTITY_SERVICE_URL=http://$C-stub-$1:8000 -e INVENTORY_SERVICE_URL=http://$C-stub-$1:8000 -e RECORDING_SERVICE_URL=http://$C-stub-$1:8000"; }
 COMMON="--network $NET --env-file $T/base.env -e GATEWAY_SIGNING_PUB=$PUB -e LOG_PATH=/dev/null"
 docker run -d --name $C-py $COMMON -e AUTOMATION_DB_NAME=sr_automation_c2_py -e REDIS_URL=redis://$C-redis:6379/1 $(up py) \
-  -v "$PWD/rust/parity":/parity:ro $IMG >/dev/null
+  -v "$PWD/rust/parity":/parity:ro $PYSRC $IMG >/dev/null
 docker run -d --name $C-rs $COMMON -e AUTOMATION_DB_NAME=sr_automation_c2_rs -e REDIS_URL=redis://$C-redis:6379/1 $(up rs) \
   -e BIND=0.0.0.0:8105 -v "$VOL":/cache seyalrun-rust-dev $TARGET/debug/automation-service >/dev/null
 for i in $(seq 90); do
@@ -84,7 +87,7 @@ for sc in hk-good hk-bad hk-odd hk-days hk-down sch sch-prodcheck-fails sch-badc
   LOOP="--network $NET --env-file $T/base.env -e AUTOMATION_SIGNING_KEY=$PRIV -e C2_WAIT=$WAIT -e LOG_PATH=/dev/null"
   T0_PY=$(date +%s)
   docker run --rm $LOOP -e AUTOMATION_DB_NAME=sr_automation_c2_lpy -e REDIS_URL=redis://$C-redis:6379/3 $(urls py) ${ES//STUB/$C-stub-py} \
-    -v "$PWD/rust/parity":/parity:ro $IMG python /parity/automation_c2_diff.py py-tick $KIND 2>/dev/null | grep C2-TICK | sed "s/^/  py $sc: /" >&2
+    -v "$PWD/rust/parity":/parity:ro $PYSRC $IMG python /parity/automation_c2_diff.py py-tick $KIND 2>/dev/null | grep C2-TICK | sed "s/^/  py $sc: /" >&2
   T0_RS=$(date +%s)
   docker run --rm $LOOP -e C2_DB_URL="postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:${DB_PORT:-5432}/sr_automation_c2_lrs" \
     -e C2_TICK=$KIND -e REDIS_URL=redis://$C-redis:6379/4 $(urls rs) ${ES//STUB/$C-stub-rs} -v "$VOL":/cache seyalrun-rust-dev \

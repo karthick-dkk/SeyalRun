@@ -1,6 +1,6 @@
 """users.py section: users, roles, groups (members/roles/policies/ip/notify), lockouts + unlock,
 deprovision, mfa reset, delete, Zabbix sync, auth matrix, cross-side hash checks."""
-import json, os, threading, time, urllib.parse
+import json, os, re, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from identity_lib import pg, stub, rds, TAGRE
 
@@ -410,15 +410,32 @@ def run(h):
         pg("delete from za_settings where key='integration'", write=True)
         o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))
         pg("insert into za_settings (key,value) values ('integration', $1::text::json)", json.dumps({"zabbix_api_url": f"http://{me}:9911/", "zabbix_api_token": " ztok "}), write=True)
-        o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))
-        o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))  # idempotent
+        # first sync: every new account gets its own random password, returned once in default_password
+        r = side.req("POST", "/api/v1/users/sync-from-zabbix", **A)
+        j = r.json() or {}
+        new = j.get("new_accounts") or []
+        pws = {a["username"]: a["default_password"] for a in new}
+        shape = all(re.fullmatch(r"[A-Za-z0-9_-]{24}", p or "") for p in pws.values())
+        h.check(f"sync-from-zabbix ({side.name}): one random password per new account, never the shipped default",
+                r.status == 200 and len(new) >= 2 and shape and len(set(pws.values())) == len(new) and all(sorted(a) == ["default_password", "username"] for a in new)
+                and not any("seyalrun" in p.lower() for p in pws.values()), f"{r.status} {str(j)[:300]}")
+        for a in new: a["default_password"] = "<random-24>" if re.fullmatch(r"[A-Za-z0-9_-]{24}", a["default_password"] or "") else a["default_password"]
+        o.append([r.status, json.loads(TAGRE[t].sub("@", json.dumps(j)))])
+        o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))  # idempotent: nothing new, no passwords
         o.append(n.o(list(ZLOG)))
         o.append(pg("select username,display_name,must_change_password,is_active,account_type from za_users where username like $1 order by username", f"pt-zu%-{t}"))
         o.append(pg("select g.name, (select count(*) from za_user_group_members m where m.group_id=g.id) c from za_user_groups g where g.name like $1 order by 1", f"pt-zg%-{t}"))
-        # login with the default password through the OTHER service
+        # sign in through the OTHER service: the old shared default is refused, the returned password works
+        # once and forces a change; a second account's password is not this account's
         other = h.rs if side is h.py else h.py
-        r = other.req("POST", "/api/v1/auth/login", json={"username": f"pt-zu1-{t}", "password": "seyalrun"}, ip=f"10.6.{1 if t=='py' else 2}.1")
-        o.append([r.status, r.json()["user"]["must_change_password"] if r.status == 200 else None])
+        first, second = sorted(pws)[:2] if len(pws) >= 2 else (f"pt-zu1-{t}", f"pt-zu2-{t}")
+        L = lambda user, pw, k: other.req("POST", "/api/v1/auth/login", json={"username": user, "password": pw}, ip=f"10.6.{1 if t=='py' else 2}.{k}")
+        r0, r1, r2 = L(first, "seyalrun", 1), L(first, pws.get(second, "x"), 2), L(first, pws.get(first, "x"), 3)
+        o.append([r0.status, r1.status, r2.status, r2.json()["user"]["must_change_password"] if r2.status == 200 else None])
+        h.check(f"sync-from-zabbix ({side.name} -> {other.name}): 'seyalrun' and another account's password are refused, the account's own works and must be changed",
+                r0.status == 401 and r1.status == 401 and r2.status == 200 and r2.json()["user"]["must_change_password"] is True, f"{r0.status} {r1.status} {r2.status}")
+        row = pg("select password_hash, must_change_password from za_users where username=$1", first)
+        h.check(f"sync-from-zabbix ({side.name}): the password is stored only as an argon2 hash", bool(row) and row[0]["password_hash"].startswith("$argon2") and pws.get(first, "?") not in row[0]["password_hash"])
         ZTAG["err"] = True
         o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))
         return json.loads(TAGRE[t].sub("@", json.dumps(o, default=str)))

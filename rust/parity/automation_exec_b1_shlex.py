@@ -2,7 +2,7 @@
 (tag b1). Run in the stack-automation-service image with the service mounted at /svc:
   python automation_exec_b1_shlex.py > tests/b1_shlex.jsonl
 Rows: {"fn": "quote"|"split"|"quoted_args"|"chpasswd"|"op_snippet"|"validate"|"sudo_exec"
-       |"conn_command"|"is_privileged", "in": ..., "out": ... | "err": "..."}
+       |"conn_command"|"is_privileged"|"keys_script", "in": ..., "out": ... | "err": "..."}
 """
 import json, random, shlex, sys
 
@@ -42,6 +42,9 @@ for u in names:
         emit("chpasswd", [u, pw], lambda a: ao.chpasswd_script(*a))
     for op in ["disable", "remove", "lock"]:
         emit("op_snippet", [op, u], lambda a: ao._op_snippet(*a))
+    for pub in ["ssh-ed25519 AAAAC3Nza comment", "ssh-rsa AAAA it's \"q\" $HOME `id`\\", ""]:
+        for replace in (False, True):
+            emit("keys_script", [u, pub, replace], lambda a: ao.authorized_keys_script(*a))
 creds = [{}, {"username": "root"}, {"username": "bob", "is_sudo": True, "secret_type": "password", "secret": {"password": "pw'x"}},
          {"username": "bob", "is_sudo": True, "secret_type": "ssh_key", "secret": {}}, {"username": "bob", "is_sudo": False},
          {"username": "bob", "is_push_account": True}, {"username": "root", "is_sudo": True, "secret_type": "password"},

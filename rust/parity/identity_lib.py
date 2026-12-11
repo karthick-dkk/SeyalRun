@@ -181,8 +181,7 @@ class Harness:
         original answered with a non-error status, i.e. the handler body ran, not just a gate."""
         from app.main import app
         from starlette.routing import Match
-        routes = [r for r in app.routes if getattr(r, "methods", None)
-                  and r.path not in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")]
+        routes = [r for r in app.routes if getattr(r, "methods", None)]
 
         def owner(method, path):
             for r in routes:
@@ -333,6 +332,27 @@ def totp_now(secret, offset=0):
     import pyotp
     t = pyotp.TOTP(secret)
     return t.at(int(time.time()) + 30 * offset)
+
+
+def totp_reset(uid):
+    """Forget a user's TOTP guard state (failure counter, lock, spent time steps): for steps that are
+    not about the guard itself and would otherwise depend on which 30 s step they happen to run in."""
+    r = rds()
+    keys = [f"totp_fail:{uid}", f"totp_lock:{uid}"] + list(r.scan_iter(f"totp_used:{uid}:*"))
+    r.delete(*keys)
+
+
+def totp_settle(need=6):
+    """A code is computed and then sent: never straddle a 30 s step. `need` = seconds of the current
+    step the caller wants left."""
+    if time.time() % 30 > 30 - need:
+        time.sleep(30 - time.time() % 30 + 0.2)
+
+
+def sessions_of(uid):
+    """Tokens of every live session of a user."""
+    r = rds()
+    return [k for k in r.scan_iter("session:*") if (json.loads(r.get(k) or "{}")).get("user_id") == uid]
 
 
 def session_blob(token):

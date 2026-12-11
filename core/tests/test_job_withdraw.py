@@ -26,7 +26,7 @@ class HTTPError(Exception):
         self.status_code = status_code
 
 
-def reject(run, role, user_id, approver_role=None):
+def reject(run, role, user_id, approver_role=None, decided_meanwhile=None):
     tree = ast.parse((AUTO / "api/job_runs.py").read_text())
     keep = []
     for n in tree.body:
@@ -37,9 +37,36 @@ def reject(run, role, user_id, approver_role=None):
             keep.append(n)
     audits = []
 
+    class Update:      # update(ZAJobRun).where(...).values(...): applied by Session.execute
+        def __init__(self, _model):
+            self.vals = {}
+
+        def where(self, *_a):
+            return self
+
+        def values(self, **kw):
+            self.vals = kw
+            return self
+
+        def execution_options(self, **_kw):
+            return self
+
     class Session:
         async def get(self, model, _id):
-            return NS(name="t", approver_role=approver_role) if model == "tmpl" else run
+            if model == "tmpl":
+                return NS(name="t", approver_role=approver_role)
+            seen = NS(**vars(run))
+            if decided_meanwhile:       # somebody else's decision lands after this read
+                run.status = decided_meanwhile
+            return seen
+
+        async def execute(self, stmt):
+            # ... WHERE status = 'pending_approval'
+            if run.status != "pending_approval":
+                return NS(rowcount=0)
+            for k, v in stmt.vals.items():
+                setattr(run, k, v)
+            return NS(rowcount=1)
 
         async def commit(self):
             pass
@@ -47,7 +74,8 @@ def reject(run, role, user_id, approver_role=None):
     async def log_action(**kw):
         audits.append(kw)
 
-    ns = {"HTTPException": HTTPError, "status": NS(HTTP_403_FORBIDDEN=403), "ZAJobRun": "run", "ZAJobTemplate": "tmpl",
+    ns = {"HTTPException": HTTPError, "status": NS(HTTP_403_FORBIDDEN=403), "ZAJobTemplate": "tmpl",
+          "ZAJobRun": NS(id="id", status="status"), "update": Update,
           "datetime": datetime, "timezone": timezone, "actor_user_id": attr.actor_user_id,
           "audit": NS(log_action=log_action)}
     exec(compile(ast.Module(keep, []), "job_runs", "exec"), ns)
@@ -86,3 +114,12 @@ def test_superadmin_only_template_needs_superadmin_unless_own():
         reject(pending("user:x"), "admin", UID, approver_role="superadmin")
     out, _ = reject(pending(f"user:{UID}"), "admin", UID, approver_role="superadmin")
     assert out["status"] == "rejected"
+
+
+def test_a_run_approved_meanwhile_is_not_flipped_to_rejected():
+    """The rejection is one conditional UPDATE: it loses to an approval that landed first."""
+    run = pending(f"user:{UID}")
+    with pytest.raises(HTTPError) as e:
+        reject(run, "support", UID, decided_meanwhile="pending")
+    assert e.value.status_code == 400 and run.status == "pending"
+    assert run.ended_at is None

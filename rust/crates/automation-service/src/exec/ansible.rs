@@ -141,10 +141,36 @@ fn index(v: &Value, k: &str) -> Result<Value, ExecError> {
     }
 }
 
-/// `build_inventory(hosts, agent_sock_path)` -> (inventory, vault vars by host key, agent keys).
+/// `host_key_ssh_args(known_hosts)`: strict checking against the configured known_hosts file,
+/// or no checking when none is configured.
+pub(crate) fn host_key_ssh_args(known_hosts: &str) -> String {
+    if known_hosts.is_empty() {
+        "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null".into()
+    } else {
+        format!(
+            "-o StrictHostKeyChecking=yes -o UserKnownHostsFile={}",
+            super::ssh::shlex_quote(known_hosts)
+        )
+    }
+}
+
+static WARNED_NO_HOSTKEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `_known_hosts_path()`: the configured file, or "" (no verification) with a one-time warning.
+pub fn known_hosts_path(s: &S) -> String {
+    let p = py_strip(&s.cfg.ssh_known_hosts_path).to_string();
+    if p.is_empty() && !WARNED_NO_HOSTKEY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tracing::warn!(target: "app.plugins.executors.ansible_playbook", "Ansible SSH host-key verification disabled (SSH_KNOWN_HOSTS_PATH unset) — MITM risk");
+    }
+    p
+}
+
+/// `build_inventory(hosts, agent_sock_path, known_hosts)` -> (inventory, vault vars by host key,
+/// agent keys).
 pub(crate) fn build_inventory(
     hosts: &[HostTriple],
     agent_sock: &str,
+    known_hosts: &str,
 ) -> Result<(Value, Map<String, Value>, Vec<(String, Value)>), ExecError> {
     let mut inv_hosts = Map::new();
     let mut vault_vars = Map::new();
@@ -169,7 +195,8 @@ pub(crate) fn build_inventory(
                 hvars.insert(
                     "ansible_ssh_common_args".into(),
                     json!(format!(
-                        "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentityAgent={agent_sock}"
+                        "{} -o IdentityAgent={agent_sock}",
+                        host_key_ssh_args(known_hosts)
                     )),
                 );
             }
@@ -243,6 +270,7 @@ async fn write_encrypted_vault_yaml(path: &str, data: &Value, password: &str, tm
 /// `run_ansible_playbook(hosts, playbook_content, publish_line, extra_vars, dry_run, forks)`.
 /// Err = the exception Python lets escape (vault encryption failure, a missing binary, a
 /// non-UTF-8 or over-long output line). Cancel-safe: dropping the future kills everything.
+/// `known_hosts` is `known_hosts_path(s)` (Python reads the setting itself).
 pub async fn run_ansible_playbook(
     hosts: Vec<HostTriple>,
     playbook: &str,
@@ -250,8 +278,9 @@ pub async fn run_ansible_playbook(
     extra_vars: Option<Map<String, Value>>,
     dry_run: bool,
     forks: Option<Value>,
+    s: &S,
 ) -> Result<RunResult, ExecError> {
-    run_inner(&hosts, &Value::String(playbook.into()), publish, extra_vars, dry_run, forks).await
+    run_inner(&hosts, &Value::String(playbook.into()), publish, extra_vars, dry_run, forks, s).await
 }
 
 async fn run_inner(
@@ -261,7 +290,20 @@ async fn run_inner(
     extra_vars: Option<Map<String, Value>>,
     dry_run: bool,
     forks: Option<Value>,
+    s: &S,
 ) -> Result<RunResult, ExecError> {
+    // Extra vars are data: Ansible templates them on the controller, so markup in one would be
+    // code chosen by whoever supplied the parameter. Refused before anything is written or started.
+    if let Some(ev) = extra_vars.as_ref() {
+        let markup = crate::params::markup_keys(ev);
+        if !markup.is_empty() {
+            let message = format!("extra vars: {}{}", crate::params::MARKUP_REFUSED, markup.join(", "));
+            publish.line(format!("[error] {message}")).await;
+            return Ok(RunResult::new(false, message, Some(1)));
+        }
+    }
+    let known_hosts = known_hosts_path(s);
+
     let mut scope = Scope::default();
     let tmp = TmpDir::new()?;
     let tmpdir = tmp.str();
@@ -287,7 +329,7 @@ async fn run_inner(
         scope.agent = agent;
     }
 
-    let (inventory, vault_vars, agent_keys) = build_inventory(hosts, &agent_sock)?;
+    let (inventory, vault_vars, agent_keys) = build_inventory(hosts, &agent_sock, &known_hosts)?;
 
     if scope.agent.is_some() {
         for (_k, key) in &agent_keys {
@@ -324,7 +366,7 @@ async fn run_inner(
         "-i".into(),
         inv_path,
         pb_path,
-        "--ssh-common-args=-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null".into(),
+        format!("--ssh-common-args={}", host_key_ssh_args(&known_hosts)),
     ];
     let mut read_fd = None;
     if !vault_vars.is_empty() {
@@ -360,7 +402,7 @@ async fn run_inner(
         ("PYTHONUNBUFFERED", "1"),
         ("ANSIBLE_FORCE_COLOR", "0"),
         ("ANSIBLE_STDOUT_CALLBACK", "default"),
-        ("ANSIBLE_HOST_KEY_CHECKING", "False"),
+        ("ANSIBLE_HOST_KEY_CHECKING", if known_hosts.is_empty() { "False" } else { "True" }),
         ("ANSIBLE_HOME", &ansible_home),
         ("ANSIBLE_LOCAL_TEMP", &format!("{ansible_home}/tmp")),
         ("ANSIBLE_PERSISTENT_CONTROL_PATH_DIR", &format!("{ansible_home}/pc")),
@@ -576,7 +618,7 @@ impl Executor for AnsiblePlaybookExecutor {
             .collect();
         let dry_run = p.get("_dry_run").is_some_and(truthy);
         let forks = p.get("_forks").cloned();
-        run_inner(&hosts, &playbook, publish, Some(extra_vars), dry_run, forks).await
+        run_inner(&hosts, &playbook, publish, Some(extra_vars), dry_run, forks, s).await
     }
 }
 
@@ -605,7 +647,8 @@ mod tests {
                     (t[0].clone(), opt(&t[1]), opt(&t[2]))
                 })
                 .collect();
-            let got = build_inventory(&hosts, "/tmp/tmpabcdefgh/agent.sock");
+            let known = rec.get("known_hosts").and_then(|v| v.as_str()).unwrap_or("");
+            let got = build_inventory(&hosts, "/tmp/tmpabcdefgh/agent.sock", known);
             match (&rec["error"], got) {
                 (Value::String(e), Err(g)) => assert_eq!(&g.0, e),
                 (Value::Null, Ok((inv, vault, keys))) => {
@@ -624,6 +667,40 @@ mod tests {
         }
         assert!(n >= 200, "{n}");
         eprintln!("build_inventory fixtures: {n} identical");
+    }
+
+    #[test]
+    fn host_key_args_match_python() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/automation_exec_b2_builders.jsonl");
+        let data = std::fs::read_to_string(path).expect("fixture");
+        let (mut n, mut strict_inv) = (0, 0);
+        for line in data.lines() {
+            let rec = crate::pyval::loads(line.as_bytes()).unwrap();
+            if rec["kind"] == "host_key_args" {
+                assert_eq!(json!(host_key_ssh_args(rec["known_hosts"].as_str().unwrap())), rec["want"]);
+                n += 1;
+            }
+            if rec["kind"] == "inventory" && rec.get("known_hosts").is_some() {
+                strict_inv += 1;
+            }
+        }
+        assert!(n >= 6 && strict_inv >= 60, "{n} {strict_inv}");
+        assert_eq!(host_key_ssh_args(""), "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null");
+        assert_eq!(
+            host_key_ssh_args("/a b/kh"),
+            "-o StrictHostKeyChecking=yes -o UserKnownHostsFile='/a b/kh'"
+        );
+        // The per-host value replaces the command-line one, so it carries the check too.
+        let hosts: Vec<HostTriple> = vec![(
+            json!({"id": "h1", "ip": "10.0.0.1"}),
+            Some(json!({"username": "ops", "secret_type": "ssh_key", "secret": {"private_key": "k"}})),
+            None,
+        )];
+        let (inv, _, _) = build_inventory(&hosts, "/t/agent.sock", "/kh").unwrap();
+        assert_eq!(
+            inv["all"]["children"]["targets"]["hosts"]["host_h1"]["ansible_ssh_common_args"],
+            "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/kh -o IdentityAgent=/t/agent.sock"
+        );
     }
 
     #[test]

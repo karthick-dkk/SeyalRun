@@ -253,7 +253,7 @@ async def delete_template(
     await session.commit()
 
 
-@router.post("/job-templates/{template_id}/run", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/job-templates/{template_id}/run", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(require_user)])
 async def run_template(
     template_id: str,
     payload: RunPayload,

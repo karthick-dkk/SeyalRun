@@ -34,7 +34,7 @@ wait_ok() { for _ in $(seq 40); do docker exec sr-gw-echo python -c "import http
 wait_ok http://sr-gw-identity:8101/health
 if [ "${RESET_ADMIN:-}" = 1 ]; then
   HASH=$(docker exec -i -e PW="$GW_ADMIN_PASSWORD" sr-gw-identity python -c "import os;from app.security import hash_password;print(hash_password(os.environ['PW']))")
-  DBN=$(grep '^DB_NAME=' "$T/id.env" | cut -d= -f2-); DBU=$(grep '^DB_USER=' "$T/id.env" | cut -d= -f2-)
+  DBN=$(grep -E '^(IDENTITY_)?DB_NAME=' "$T/id.env" | head -1 | cut -d= -f2- || true); DBU=$(grep '^DB_USER=' "$T/id.env" | cut -d= -f2- || true)
   docker exec -i stack-postgres-1 psql -q -U "${DBU:-seyalrun}" -d "${DBN:-seyalrun_identity}" -v h="$HASH" <<'SQL'
 UPDATE za_users SET password_hash=:'h', must_change_password=false WHERE username='Admin';
 DELETE FROM za_login_attempts WHERE key LIKE 'admin|%';

@@ -86,6 +86,9 @@ async def create_run_internal(
     tmpl = await session.get(ZAJobTemplate, payload.job_template_id)
     if tmpl is None:
         raise HTTPException(status_code=404, detail="job template not found")
+    # Disabling a template stops it for every trigger, not only for the Run button.
+    if not tmpl.enabled:
+        raise HTTPException(status_code=400, detail="template is disabled")
     if tmpl.action_type in NO_RERUN_ACTIONS:
         raise HTTPException(status_code=400, detail="this template is run by Posture → Patching only")
 
@@ -103,11 +106,15 @@ async def create_run_internal(
     # PCI DSS Phase D — production is gated regardless of trigger mechanism; a
     # Zabbix-triggered run targeting a production host is not exempt just
     # because a human didn't click "Run". See app/_production_gate.py.
-    force_approval = await any_production_hosts(target_host_ids)
+    production = await any_production_hosts(target_host_ids)
+    # The template's own requires_approval holds for a trigger exactly as it does for
+    # a person pressing Run: a webhook is not a way around it.
+    force_approval = bool(tmpl.requires_approval or production)
     # A trigger admins configured (and, for a manual
     # trigger, an admin fired) needs no second admin. Anyone else's still does.
     waived = await people_waiver(deciders(payload.triggered_by, payload.accountable_user_ids),
-                                 [PRODUCTION] if force_approval else [])
+                                 [*([TEMPLATE] if tmpl.requires_approval else []),
+                                  *([PRODUCTION] if production else [])])
     if waived:
         params[WAIVER_PARAM] = waived
         force_approval = False

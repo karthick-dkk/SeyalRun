@@ -273,18 +273,60 @@ fn totp_at(secret: &str, counter: i64) -> Option<String> {
     Some(format!("{:06}", code % 1_000_000))
 }
 
-/// `pyotp.TOTP(secret).verify(code, valid_window=1)`, incl. NFKC-normalised comparison.
-fn totp_verify(secret: &str, code: &str) -> Result<bool, Fail> {
+/// `pyotp.TOTP(secret).verify(code, valid_window=1)` at time step `t`, incl. the NFKC-normalised
+/// comparison; answers WHICH step matched (the replay guard spends it).
+fn totp_match(secret: &str, code: &str, t: i64) -> Result<Option<i64>, Fail> {
     use unicode_normalization::UnicodeNormalization;
-    let t = sessions::now() / 30;
     let want: String = code.nfkc().collect();
     for i in -1..=1 {
         let Some(c) = totp_at(secret, t + i) else {
             return Err(Fail::Unhandled); // binascii.Error in Python
         };
         if bool::from(want.as_bytes().ct_eq(c.as_bytes())) {
-            return Ok(true);
+            return Ok(Some(t + i));
         }
+    }
+    Ok(None)
+}
+
+// ---- TOTP brute-force and replay guard (app/_totpguard.py; Redis is shared with Python, so the
+// key names, values and TTLs are the same)
+
+/// A step's code is accepted for up to 90s; remember it for longer.
+const TOTP_USED_TTL: i64 = 120;
+
+fn totp_fail_key(user_id: &str) -> String {
+    format!("totp_fail:{user_id}")
+}
+
+fn totp_lock_key(user_id: &str) -> String {
+    format!("totp_lock:{user_id}")
+}
+
+fn totp_used_key(user_id: &str, step: i64) -> String {
+    format!("totp_used:{user_id}:{step}")
+}
+
+/// Same wording as the password-login lockout.
+fn totp_locked_detail(seconds: i64) -> String {
+    format!("too many failed attempts; try again in {seconds}s")
+}
+
+/// `record_failure`: count one failure, lock once the threshold is reached. true = now locked.
+async fn totp_record_failure(s: &S, user_id: &str) -> Res<bool> {
+    let mut c = sessions::redis(s).await?;
+    let key = totp_fail_key(user_id);
+    // One transaction, so a counter can never be left behind without an expiry.
+    let (count,): (i64,) = redis::pipe()
+        .atomic()
+        .cmd("SET").arg(&key).arg(0).arg("EX").arg(s.cfg.login_attempt_window_seconds).arg("NX").ignore()
+        .cmd("INCR").arg(&key)
+        .query_async(&mut c)
+        .await?;
+    if count >= s.cfg.login_max_failures {
+        let _: () = c.set_ex(totp_lock_key(user_id), "1", s.cfg.login_lockout_seconds as u64).await?;
+        let _: () = c.del(&key).await?;
+        return Ok(true);
     }
     Ok(false)
 }
@@ -312,13 +354,78 @@ fn provisioning_uri(secret: &str, name: &str, issuer: &str) -> String {
     )
 }
 
-/// Open the stored TOTP seed and verify `code` (`not totp_secret or not verify(...)` => false).
-async fn verify_totp_for(s: &S, user: &UserRow, code: &str) -> Res<bool> {
-    if user.totp_secret.is_empty() {
-        return Ok(false);
+/// `_verify_totp`: the one place a TOTP code is checked (enable, disable, verify-login, the reveal
+/// gate, elevation). Locked => 429 without looking at the code; a wrong code or one whose time step
+/// was already accepted (replay) => `invalid_status` "invalid code", counted and audited; success
+/// spends the step and resets the counter.
+async fn verify_totp_for(s: &S, user: &UserRow, code: &str, ip: &str, invalid_status: u16) -> Res<()> {
+    let mut c = sessions::redis(s).await?;
+    let left: i64 = c.ttl(totp_lock_key(&user.id)).await?;
+    if left > 0 {
+        return fapi::http(429, totp_locked_detail(left));
     }
-    let secret = vault::open_field(s, &user.totp_secret, user.totp_secret_dek.as_deref()).await?;
-    totp_verify(&secret, code)
+    let mut step = None;
+    if !user.totp_secret.is_empty() {
+        let secret = vault::open_field(s, &user.totp_secret, user.totp_secret_dek.as_deref()).await?;
+        step = totp_match(&secret, code, sessions::now() / 30)?;
+    }
+    let reason = match step {
+        None => "invalid_code",
+        Some(step) => {
+            let claimed: Option<String> = redis::cmd("SET")
+                .arg(totp_used_key(&user.id, step))
+                .arg("1")
+                .arg("EX")
+                .arg(TOTP_USED_TTL)
+                .arg("NX")
+                .query_async(&mut c)
+                .await?;
+            if claimed.is_some() {
+                let _: () = c.del(totp_fail_key(&user.id)).await?;
+                return Ok(());
+            }
+            "reused_code"
+        }
+    };
+    let locked = totp_record_failure(s, &user.id).await?;
+    audit::log_action(
+        s,
+        &audit::Entry {
+            user_id: Some(&user.id),
+            username: &user.username,
+            action: "mfa.totp_failed",
+            resource_type: "user",
+            resource_id: &user.id,
+            ip_address: ip,
+            details: Some(json!({"reason": reason, "locked": locked})),
+            result: Some("failure"),
+            ..Default::default()
+        },
+    )
+    .await?;
+    fapi::http(invalid_status, "invalid code")
+}
+
+/// `_refuse_disabled`: a deactivated account gets no session, whatever proved its identity.
+/// Called by mint_session and before every clean_session.
+async fn refuse_disabled(s: &S, user: &UserRow, ip: &str) -> Res<()> {
+    if user.is_active {
+        return Ok(());
+    }
+    audit::log_action(
+        s,
+        &audit::Entry {
+            user_id: Some(&user.id),
+            username: &user.username,
+            action: "login_denied_disabled",
+            resource_type: "session",
+            ip_address: ip,
+            result: Some("failure"),
+            ..Default::default()
+        },
+    )
+    .await?;
+    fapi::http(403, "account is disabled")
 }
 
 // ---- session minting
@@ -338,7 +445,9 @@ async fn mint_session(
     primary: &str,
     kiosk_host_id: Option<&str>,
     pwc: bool,
+    ip: &str,
 ) -> Res<Minted> {
+    refuse_disabled(s, user, ip).await?;
     let mfa_pending = user.mfa_method.as_deref().is_some_and(|m| !m.is_empty());
     let pol = rbac::effective_group_policies(s, &user.id).await?;
     let mfa_setup_required = pol.mfa_enforced && !mfa_pending;
@@ -480,7 +589,7 @@ async fn login(s: S, r: Req) -> HResult {
 
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
     let kiosk = resolve_kiosk_host(&s, kiosk_target.as_deref()).await;
-    let m = mint_session(&s, &user, &roles, &primary, kiosk.as_deref(), user.must_change_password).await?;
+    let m = mint_session(&s, &user, &roles, &primary, kiosk.as_deref(), user.must_change_password, &ip).await?;
     audit::log_action(
         &s,
         &audit::Entry {
@@ -540,6 +649,7 @@ async fn change_password(s: S, r: Req) -> HResult {
     let _ = &body;
 
     let user = require_user(&s, &r).await?;
+    refuse_disabled(&s, &user, &client_ip(&r)).await?;
     if !security::verify_password(&current, &user.password_hash).await {
         return fapi::http(401, "current password is incorrect");
     }
@@ -555,7 +665,7 @@ async fn change_password(s: S, r: Req) -> HResult {
     let user = reload_user(&s, &user.id).await?;
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
     let kiosk = resolve_kiosk_host(&s, kiosk_target.as_deref()).await;
-    let m = mint_session(&s, &user, &roles, &primary, kiosk.as_deref(), false).await?;
+    let m = mint_session(&s, &user, &roles, &primary, kiosk.as_deref(), false, &client_ip(&r)).await?;
     audit::log_action(
         &s,
         &audit::Entry {
@@ -773,7 +883,7 @@ async fn sso_exchange(s: S, r: Req) -> HResult {
         return fapi::http(403, "login not permitted from this IP");
     }
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
-    let m = mint_session(&s, &user, &roles, &primary, None, user.must_change_password).await?;
+    let m = mint_session(&s, &user, &roles, &primary, None, user.must_change_password, &ip).await?;
     audit::log_action(
         &s,
         &audit::Entry {
@@ -915,7 +1025,7 @@ async fn jumpserver_login(s: S, r: Req) -> HResult {
         return fapi::http(403, "login not permitted from this IP");
     }
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
-    let m = mint_session(&s, &user, &roles, &primary, None, user.must_change_password).await?;
+    let m = mint_session(&s, &user, &roles, &primary, None, user.must_change_password, &ip).await?;
     audit::log_action(
         &s,
         &audit::Entry {
@@ -1002,6 +1112,7 @@ async fn mfa_enable(s: S, r: Req) -> HResult {
     let _ = &body;
     let (code, method) = (code.unwrap(), method.unwrap());
     let user = require_user(&s, &r).await?;
+    refuse_disabled(&s, &user, &client_ip(&r)).await?;
     if has_mfa(&user) {
         return fapi::http(400, "MFA is already enabled");
     }
@@ -1017,10 +1128,7 @@ async fn mfa_enable(s: S, r: Req) -> HResult {
         if user.totp_secret.is_empty() {
             return fapi::http(400, "run /auth/mfa/setup first");
         }
-        let secret = vault::open_field(&s, &user.totp_secret, user.totp_secret_dek.as_deref()).await?;
-        if !totp_verify(&secret, &code)? {
-            return fapi::http(400, "invalid code");
-        }
+        verify_totp_for(&s, &user, &code, &client_ip(&r), 400).await?;
         new_method = "totp";
         sqlx::query("UPDATE za_users SET totp_enabled=true, mfa_method='totp', updated_at=now() WHERE id=$1")
             .bind(&user.id)
@@ -1068,9 +1176,7 @@ async fn mfa_disable(s: S, r: Req) -> HResult {
         return fapi::http(400, "MFA is not enabled");
     }
     if user.mfa_method.as_deref() == Some("totp") {
-        if !verify_totp_for(&s, &user, &code).await? {
-            return fapi::http(401, "invalid code");
-        }
+        verify_totp_for(&s, &user, &code, &client_ip(&r), 401).await?;
     } else {
         consume_otp(&s, &user.id, &code, "disable").await?;
     }
@@ -1100,13 +1206,12 @@ async fn mfa_verify_login(s: S, r: Req) -> HResult {
     let _ = &body;
     let code = code.unwrap();
     let user = require_user(&s, &r).await?;
+    refuse_disabled(&s, &user, &client_ip(&r)).await?;
     if !has_mfa(&user) {
         return fapi::http(400, "MFA is not enabled for this account");
     }
     if user.mfa_method.as_deref() == Some("totp") {
-        if !verify_totp_for(&s, &user, &code).await? {
-            return fapi::http(401, "invalid code");
-        }
+        verify_totp_for(&s, &user, &code, &client_ip(&r), 401).await?;
     } else {
         consume_otp(&s, &user.id, &code, "login").await?;
     }
@@ -1172,9 +1277,7 @@ async fn mfa_verify(s: S, r: Req) -> HResult {
         return fapi::http(403, "MFA must be enabled to reveal credentials \u{2014} enable it in Security settings");
     }
     if user.mfa_method.as_deref() == Some("totp") {
-        if !verify_totp_for(&s, &user, &code).await? {
-            return fapi::http(401, "invalid code");
-        }
+        verify_totp_for(&s, &user, &code, &client_ip(&r), 401).await?;
     } else {
         consume_otp(&s, &user.id, &code, "reveal").await?;
     }
@@ -1211,9 +1314,7 @@ async fn elevate_verify(s: S, r: Req) -> HResult {
         return fapi::http(403, "MFA must be enabled to use elevated access \u{2014} enable it in Security settings");
     }
     if user.mfa_method.as_deref() == Some("totp") {
-        if !verify_totp_for(&s, &user, &code).await? {
-            return fapi::http(401, "invalid code");
-        }
+        verify_totp_for(&s, &user, &code, &client_ip(&r), 401).await?;
     } else {
         consume_otp(&s, &user.id, &code, "elevate").await?;
     }
@@ -1400,3 +1501,52 @@ async fn my_access(s: S, r: Req) -> HResult {
 
 #[allow(dead_code)]
 fn _b(_: Body_) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "JBSWY3DPEHPK3PXP";
+
+    #[test]
+    fn totp_match_reports_the_step_inside_the_window_only() {
+        let t = 59_000_000;
+        for d in -1..=1 {
+            let code = totp_at(SECRET, t + d).unwrap();
+            assert_eq!(totp_match(SECRET, &code, t).unwrap(), Some(t + d));
+        }
+        for d in [-2, 2, 40] {
+            let code = totp_at(SECRET, t + d).unwrap();
+            // a far step can collide with a near one only by chance (1e-6): pick a clear one
+            if (-1..=1).all(|n| totp_at(SECRET, t + n).unwrap() != code) {
+                assert_eq!(totp_match(SECRET, &code, t).unwrap(), None);
+            }
+        }
+        assert_eq!(totp_match(SECRET, "", t).unwrap(), None);
+        assert_eq!(totp_match(SECRET, "abcdef", t).unwrap(), None);
+    }
+
+    #[test]
+    fn totp_match_normalises_fullwidth_digits_like_pyotp() {
+        let t = 59_000_000;
+        let code = totp_at(SECRET, t).unwrap();
+        let wide: String = code.chars().map(|c| char::from_u32(c as u32 + 0xFEE0).unwrap()).collect();
+        assert_eq!(totp_match(SECRET, &wide, t).unwrap(), Some(t));
+    }
+
+    #[test]
+    fn totp_rfc6238_vector() {
+        // RFC 6238 appendix B, SHA-1, T=59s => counter 1, 8 digits 94287082 => 6 digits 287082
+        let secret = base32::encode(base32::Alphabet::Rfc4648 { padding: false }, b"12345678901234567890");
+        assert_eq!(totp_at(&secret, 1).unwrap(), "287082");
+    }
+
+    #[test]
+    fn totp_guard_keys_match_python() {
+        assert_eq!(totp_fail_key("u1"), "totp_fail:u1");
+        assert_eq!(totp_lock_key("u1"), "totp_lock:u1");
+        assert_eq!(totp_used_key("u1", 58_000_001), "totp_used:u1:58000001");
+        assert_eq!(totp_locked_detail(899), "too many failed attempts; try again in 899s");
+        assert!(TOTP_USED_TTL >= 90);
+    }
+}

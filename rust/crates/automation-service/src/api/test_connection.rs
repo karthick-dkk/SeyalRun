@@ -164,6 +164,7 @@ pub async fn test_connection(c: &Ctx, raw: &[u8]) -> Res<Response> {
         None,
         false,
         None,
+        &c.s,
     );
     match tokio::time::timeout(TIMEOUT, run).await {
         Ok(Ok(r)) => result(r.ok, publish.collected().join("\n"), r.exit_code),

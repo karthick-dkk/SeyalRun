@@ -10,6 +10,7 @@
 mod audit;
 mod clients;
 mod deps;
+mod docs_routes;
 mod fapi;
 mod collector;
 mod db;
@@ -181,6 +182,9 @@ pub fn unported(m: &str, t: &str) -> Res<Response> {
 }
 
 async fn handle(c: &Ctx, m: &str, t: &str, cap: Vec<String>, raw: &[u8]) -> Res<Response> {
+    if let Some(r) = docs_routes::handle(m, t) {
+        return Ok(r);
+    }
     if let Some(r) = hosts::handle(c, m, t, &cap, raw).await {
         return r;
     }

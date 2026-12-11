@@ -216,8 +216,8 @@ async fn mail_enabled(s: &S) -> Res<bool> {
         }
         None => {
             sqlx::query(
-                "INSERT INTO za_mail_settings (id, provider, enabled, from_address, from_name, smtp_host, smtp_port, smtp_username, smtp_password, smtp_password_dek, smtp_use_tls, graph_tenant_id, graph_client_id, graph_client_secret, graph_client_secret_dek, graph_sender_upn, updated_at) \
-                 VALUES (1, '', false, '', '', '', 587, '', '', NULL, true, '', '', '', NULL, '', now())",
+                "INSERT INTO za_mail_settings (id, provider, enabled, from_address, from_name, smtp_host, smtp_port, smtp_username, smtp_password, smtp_password_dek, smtp_use_tls, smtp_tls_verify, graph_tenant_id, graph_client_id, graph_client_secret, graph_client_secret_dek, graph_sender_upn, updated_at) \
+                 VALUES (1, '', false, '', '', '', 587, '', '', NULL, true, true, '', '', '', NULL, '', now())",
             )
             .execute(&s.db)
             .await?;

@@ -96,6 +96,20 @@ ans("a17_cred_list_fallback", {"target_host_ids": ["h1", "h4"], "params": {"scri
     {"playbook_out_hex": hx("ok\n")})
 ans("a18_sudo_shared_not_password", {"target_host_ids": ["h1"], "credential_id": "c-pw",
                                      "params": {"script_content": PB, "use_sudo": True, "sudo_credential_id": "c-key"}})
+# Extra vars are data: Jinja markup (value or key, any depth) is refused before anything is started.
+ans("a20_markup_refused", {"target_host_ids": ["h1"], "credential_id": "c-pw", "params": {
+    "script_content": PB, "zeta": {"k": ["fine", {"{% raw %}": 1}]}, "msg": "{{ lookup('pipe', 'id') }}", "ok": "plain { text }"}},
+    {"playbook_out_hex": hx("must not run\n")},
+    must={"ok": False, "has": ["template markup ({{, {% or {#) is not allowed in: msg, zeta"], "hasnt": ["ansible-playbook", "must not run"]})
+# Host keys are verified against the configured file (a path with a space: it is quoted for ssh).
+ans("a21_known_hosts", {"target_host_ids": ["h1", "h2"], "params": {
+    "script_content": PB, "_host_credentials": {"h1": "c-pw", "h2": "c-key"}}},
+    {"playbook_out_hex": hx("ok\n")}, known_hosts="/etc/b2 dir/known_hosts",
+    must={"ok": True, "has": ["StrictHostKeyChecking=yes", "UserKnownHostsFile='/etc/b2 dir/known_hosts'",
+                              '"ANSIBLE_HOST_KEY_CHECKING": "True"'], "hasnt": ["StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null"]})
+ans("a22_no_known_hosts", {"target_host_ids": ["h1"], "credential_id": "c-pw", "params": {"script_content": PB}},
+    {"playbook_out_hex": hx("ok\n")},
+    must={"ok": True, "has": ["StrictHostKeyChecking=no", '"ANSIBLE_HOST_KEY_CHECKING": "False"'], "hasnt": ["StrictHostKeyChecking=yes"]})
 ans("a19_signal_exit", {"target_host_ids": ["h1"], "credential_id": "c-vp", "params": {"script_content": PB}},
     {"playbook_rc": -9})
 S.append({"name": "t01_test_connection_direct", "executor": "run_ansible_playbook",

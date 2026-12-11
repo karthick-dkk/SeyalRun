@@ -104,6 +104,9 @@ async def seed_http(db):
         ("n4", "u2", "info", "other user", "x", "job_run", "r2", None, 4),
         ("n5", None, "info", "broadcast read", "", "job_run", None, T0, 5),
         ("n6", "u1", "medium", "three", "m3", "job_run", None, None, 6),
+        ("n7", None, "critical", "broadcast seven", "", "security_digest", None, None, 7),
+        # A per-user marker (u1 has read broadcast n7): never listed, never addressable.
+        ("m-seed", "u1", "info", "", "", "_bcast_read", "n7", T0, 8),
     ]
     for (i, u, sev, t, m, st, sid, ra, k) in rows:
         await sql(db, "INSERT INTO za_notifications (id, user_id, severity, title, message, source_type, source_id, read_at, created_at) "
@@ -112,7 +115,11 @@ async def seed_http(db):
     await sql(db, "INSERT INTO za_notification_preferences (user_id, muted_severities) VALUES ('u1', '[\"info\"]')")
 
 
-async def http_case(name, method, path, headers=None, body=None, raw=None, ctype=None, known=False, after=None):
+async def http_case(name, method, path, headers=None, body=None, raw=None, ctype=None, known=False, after=None,
+                    expect=None, want=None):
+    """``expect`` (a status) and ``want`` (a predicate on the ``after`` state) are absolute: both
+    sides must meet them, so two sides that agree on the wrong answer still fail."""
+    global FAILS
     out = []
     for side in ("py", "rs"):
         before = await after(side) if after else None
@@ -134,6 +141,12 @@ async def http_case(name, method, path, headers=None, body=None, raw=None, ctype
         if after:
             res = res + (strip_upd(await after(side), before),)
         out.append(res)
+        if expect is not None and r.status_code != expect:
+            FAILS += 1
+            print(f"FAIL {name} [{side}]: expected status {expect}, got {r.status_code} {btxt[:200]}")
+        if want is not None and not want(res[-1]):
+            FAILS += 1
+            print(f"FAIL {name} [{side}]: the state afterwards is not what the case requires: {str(res[-1])[:600]}")
     report(name, out[0], out[1], known)
 
 
@@ -150,6 +163,25 @@ def lister(path, headers):
         async with httpx.AsyncClient(base_url=os.environ[side.upper() + "_URL"], timeout=30) as c:
             r = await c.get(path, headers=headers())
         return r.status_code, r.text
+    return f
+
+
+def notif_state(*users):
+    """What each user is shown ({user: {id: read}}), the broadcast rows as stored, and the marker rows."""
+    async def f(side):
+        shown = {}
+        async with httpx.AsyncClient(base_url=os.environ[side.upper() + "_URL"], timeout=30) as c:
+            for u in users:
+                r = await c.get("/api/v1/notifications?limit=200", headers=U(u))
+                body = r.json()
+                shown[u] = {"items": {i["id"]: i["read"] for i in body["items"]}, "unread": body["unread_count"]}
+        db = os.environ[side.upper() + "_DB"]
+        rows = await sql(db, "SELECT id, read_at IS NOT NULL AS read FROM za_notifications WHERE user_id IS NULL ORDER BY id")
+        marks = await sql(db, "SELECT user_id, source_type, source_id, count(*) AS n, bool_and(read_at IS NOT NULL AND title = '' "
+                              "AND severity = 'info') AS shape FROM za_notifications WHERE source_type LIKE :p "
+                              "GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", {"p": "\\_bcast\\_%"})
+        return {"shown": shown, "broadcasts": {r["id"]: r["read"] for r in rows},
+                "marks": [(m["user_id"], m["source_type"], m["source_id"], m["n"], m["shape"]) for m in marks]}
     return f
 
 
@@ -199,9 +231,29 @@ async def http_tests():
     await http_case("notif read: missing", "POST", N + "/nope/read", U("u1"))
     await http_case("notif read: no user", "POST", N + "/n1/read", T())
     await http_case("notif read: own", "POST", N + "/n1/read", U("u1"), after=L)
-    await http_case("notif read: broadcast", "POST", N + "/n3/read", U("u1"), after=L)
+    # A broadcast is shared: reading it is per user, the shared row is not written.
+    NS = notif_state("u1", "u2", "u3")
+    mark = lambda u, kind, n: (u, kind, n, 1, True)  # noqa: E731
+    await http_case("notif list: seeded marker counts for its user only", "GET", N, U("u1"), after=NS, expect=200,
+                    want=lambda s: s["shown"]["u1"]["items"].get("n7") is True and s["shown"]["u2"]["items"].get("n7") is False
+                    and not any(i.startswith("m-") for u in s["shown"].values() for i in u["items"]))
+    await http_case("notif read: broadcast", "POST", N + "/n3/read", U("u1"), after=NS, expect=200,
+                    want=lambda s: s["shown"]["u1"]["items"]["n3"] is True and s["shown"]["u2"]["items"]["n3"] is False
+                    and s["shown"]["u3"]["items"]["n3"] is False and s["broadcasts"]["n3"] is False
+                    and mark("u1", "_bcast_read", "n3") in s["marks"])
+    await http_case("notif read: broadcast again adds no second marker", "POST", N + "/n3/read", U("u1"), after=NS, expect=200,
+                    want=lambda s: mark("u1", "_bcast_read", "n3") in s["marks"])
+    await http_case("notif read: a marker row is not addressable", "POST", N + "/m-seed/read", U("u1"), after=NS, expect=404)
+    await http_case("notif delete: a marker row is not addressable", "DELETE", N + "/m-seed", U("u1"), after=NS, expect=404,
+                    want=lambda s: mark("u1", "_bcast_read", "n7") in s["marks"])
     await http_case("notif read: already read", "POST", N + "/n2/read", U("u1"))
-    await http_case("notif read-all: u2", "POST", N + "/read-all", U("u2"), after=lister(N, lambda: U("u2")))
+    await http_case("notif read-all: u2", "POST", N + "/read-all", U("u2"), after=NS, expect=200,
+                    want=lambda s: s["shown"]["u2"]["unread"] == 0 and all(s["shown"]["u2"]["items"].values())
+                    and s["shown"]["u3"]["unread"] == 2 and s["broadcasts"] == {"n3": False, "n5": True, "n7": False}
+                    and mark("u2", "_bcast_read", "n3") in s["marks"] and mark("u2", "_bcast_read", "n7") in s["marks"]
+                    and not any(m[0] == "u2" and m[2] == "n5" for m in s["marks"]))
+    await http_case("notif read-all: u2 again", "POST", N + "/read-all", U("u2"), after=NS, expect=200,
+                    want=lambda s: sum(1 for m in s["marks"] if m[0] == "u2") == 2 and all(m[3] == 1 for m in s["marks"]))
     await http_case("notif read-all: u1", "POST", N + "/read-all", U("u1"), after=L)
     await http_case("notif read-all: no token", "POST", N + "/read-all", ident())
     await http_case("notif GET read-all (405)", "GET", N + "/read-all", U())
@@ -209,7 +261,24 @@ async def http_tests():
     await http_case("notif delete: other user's", "DELETE", N + "/n4", U("u1"))
     await http_case("notif delete: own", "DELETE", N + "/n6", U("u1"), after=L)
     await http_case("notif delete: again", "DELETE", N + "/n6", U("u1"))
-    await http_case("notif delete: broadcast", "DELETE", N + "/n5", U("u2"), after=L)
+    # Dismissing a broadcast hides it for that user; only a real admin deletes it for everybody.
+    await http_case("notif delete: broadcast (not an admin: hidden for this user only)", "DELETE", N + "/n5", U("u2"), after=NS,
+                    expect=204, want=lambda s: "n5" not in s["shown"]["u2"]["items"] and "n5" in s["shown"]["u1"]["items"]
+                    and "n5" in s["shown"]["u3"]["items"] and "n5" in s["broadcasts"]
+                    and mark("u2", "_bcast_dismissed", "n5") in s["marks"])
+    await http_case("notif delete: dismissed broadcast again", "DELETE", N + "/n5", U("u2"), after=NS, expect=404)
+    await http_case("notif read: dismissed broadcast", "POST", N + "/n5/read", U("u2"), after=NS, expect=404)
+    await http_case("notif delete: broadcast (role vouched up to admin, really support)", "DELETE", N + "/n3",
+                    {**T(), **ident("u4", "admin", **{"X-User-Real-Role": "support"})}, after=NS, expect=204,
+                    want=lambda s: "n3" in s["broadcasts"] and "n3" in s["shown"]["u3"]["items"]
+                    and mark("u4", "_bcast_dismissed", "n3") in s["marks"])
+    await http_case("notif delete: broadcast (admin: gone for everybody, markers too)", "DELETE", N + "/n3",
+                    {**T(), **ident("a1", "admin", **{"X-User-Real-Role": "admin"})}, after=NS, expect=204,
+                    want=lambda s: "n3" not in s["broadcasts"] and not any(m[2] == "n3" for m in s["marks"])
+                    and not any("n3" in u["items"] for u in s["shown"].values()) and "n7" in s["broadcasts"])
+    await http_case("notif delete: broadcast (superadmin)", "DELETE", N + "/n7",
+                    {**T(), **ident("a2", "user", **{"X-User-Real-Role": "superadmin"})}, after=NS, expect=204,
+                    want=lambda s: "n7" not in s["broadcasts"] and not any(m[2] == "n7" for m in s["marks"]))
     await http_case("notif delete: no user", "DELETE", N + "/n1", T())
     # preferences
     P = N + "/preferences"

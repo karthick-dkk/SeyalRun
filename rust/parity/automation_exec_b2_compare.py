@@ -87,6 +87,15 @@ def main():
         real = [x for x in d if x not in known]
         for p, a, b in known:
             print(f"KNOWN   {name}: {p}: py={json.dumps(a)[:300]} rs={json.dumps(b)[:300]}")
+        must = sc.get("must")
+        for side, rec in (("py", py[name]), ("rs", rs[name])) if must else ():
+            # Absolute: each side must have done the right thing, not merely the same thing.
+            blob = json.dumps(rec)
+            ok = (rec.get("result") or {}).get("ok") if isinstance(rec.get("result"), dict) else None
+            why = ([f"ok is {ok!r}"] if ok is not must["ok"] else []) + [f"missing {t!r}" for t in must.get("has", []) if t not in blob] \
+                + [f"has {t!r}" for t in must.get("hasnt", []) if t in blob]
+            if why:
+                real.append((f"MUST[{side}]", "; ".join(why), blob[:300]))
         if real:
             bad += 1
             for p, a, b in real[:25]:

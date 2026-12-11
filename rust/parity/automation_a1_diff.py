@@ -267,6 +267,7 @@ class Phase:
             created="2026-01-01T00:00:05+00:00")
         tpl("t-slow-cap", "Slow cap", "bash_script", default_params=L, script="echo start\nsleep 30", timeout=99,
             created="2026-01-01T00:00:06+00:00")
+        tpl("t-ans", "Playbook", "ansible_playbook", allowed=["msg", "opts"], created="2026-01-01T00:00:30+00:00")
         tpl("t-args", "Args", "bash_script", default_params={**L, "who": "dflt"}, allowed=["who", "extra"],
             script='echo "args: $# [$1] [$2]"',
             survey={"fields": [{"name": "who", "prompt": "Who?", "validation": "[a-z ']+"},
@@ -503,6 +504,16 @@ def scenario(p: Phase):
     R("run param not allowed", "POST", run("t-args"), OPER(), {"params": {"who": "bob", "evil": 1}})
     R("run reserved param", "POST", run("t-args"), OPER(), {"params": {"_credential_id": "x"}})
     R("run code param", "POST", run("t-args"), OPER(), {"params": {"script_content": "echo pwned"}})
+    # Where and what a bash template runs is the template's: a caller cannot move it onto the service host.
+    R("run caller run_local refused", "POST", run("t-args"), OPER(), {"params": {"who": "bob", "run_local": True}})
+    R("run caller inline_script refused", "POST", run("t-args"), OPER(), {"params": {"inline_script": "id"}})
+    MUST["run caller run_local refused"] = (400, ["run_local"], ["new"])
+    MUST["run caller inline_script refused"] = (400, ["inline_script"], ["new"])
+    # Extra vars of a playbook are data: Jinja markup in a value or a key, at any depth, is refused.
+    R("run playbook markup value", "POST", run("t-ans"), OPER(), {"params": {"msg": "a {{ lookup('pipe', 'id') }}"}})
+    R("run playbook markup nested", "POST", run("t-ans"), OPER(), {"params": {"opts": {"a": [1, {"{% raw %}": 2}]}, "msg": "{# x #}"}})
+    for n in ("run playbook markup value", "run playbook markup nested"):
+        MUST[n] = (400, ["template markup"], ["new"])
     R("run survey pattern", "POST", run("t-args"), OPER(), {"params": {"who": "BOB"}})
     R("run survey blank", "POST", run("t-args"), OPER(), {"params": {"who": "  "}})
     R("run survey dropdown", "POST", run("t-args"), OPER(), {"params": {"who": "bob", "env": "qa"}})
@@ -538,10 +549,14 @@ def scenario(p: Phase):
     R("cancel finished", "DELETE", f"{J}/seed-done", OPER())
     R("cancel rejected", "DELETE", f"{J}/seed-rejected", OPER())
     R("cancel timeout status", "DELETE", f"{J}/seed-timeout", OPER())
-    # Rust hardening kept on purpose (lead decision): cancel, rerun and template run need a signed-in user.
-    # With no headers at all Rust answers 401 "a signed-in user is required"; Python (job_runs.py
-    # cancel_run has no require_user) answers 422 for the missing X-Service-Token.
-    R("KNOWN: cancel no token (rust requires a signed-in user: 401, python 422)", "DELETE", f"{J}/seed-done")
+    # Cancel, rerun and a template run need a signed-in user (a service token alone is not one).
+    R("cancel no headers", "DELETE", f"{J}/seed-done")
+    R("cancel no user", "DELETE", f"{J}/seed-pa-nover", H())
+    R("cancel empty user", "DELETE", f"{J}/seed-pa-nover", H(""))
+    MUST["cancel no user"] = (401, ["signed-in user"], ["changed"])
+    MUST["cancel empty user"] = (401, ["signed-in user"], ["changed"])
+    MUST["run no user id"] = (401, ["signed-in user"], ["new"])
+    MUST["rerun no user"] = (401, ["signed-in user"], ["new"])
 
     # ------------------------------------------------------------ chains
     R("chain ok", "POST", run("t-chain"), OPER(), {})
@@ -604,6 +619,9 @@ def scenario(p: Phase):
     # ------------------------------------------------------------ rerun
     RR = lambda r: f"{J}/{r}/rerun"  # noqa: E731
     R("rerun no user", "POST", RR("seed-done"), H())
+    R("rerun empty user", "POST", RR("seed-done"), H(""))
+    R("rerun no headers", "POST", RR("seed-done"))
+    R("run no headers", "POST", run("t-ok"), None, {})
     R("rerun 404", "POST", RR("nope"), OPER())
     R("rerun disabled template", "POST", RR("seed-off"), OPER())
     R("rerun builtin", "POST", RR("seed-pkg"), OPER())
@@ -620,6 +638,30 @@ def scenario(p: Phase):
     R("runs list end", "GET", f"{J}?status=pending_approval", OPER())
     R("notifications of user-1", "GET", f"{V}/notifications", OPER())
     R("metrics", "GET", "/metrics")
+
+
+# Absolute outcomes: name -> (status, texts the recorded case must contain, texts it must not).
+# Both sides must meet them, so two sides agreeing on the wrong answer still fail.
+MUST = {}
+
+
+def must_fails(results):
+    bad = 0
+    for name, (status, has, hasnt) in MUST.items():
+        for side in ("py", "rs"):
+            e = results[side].get(name)
+            if e is None:
+                continue
+            blob = json.dumps(e)
+            why = []
+            if e["status"] != status:
+                why.append(f"status {e['status']} (wanted {status})")
+            why += [f"missing {t!r}" for t in has if t not in blob]
+            why += [f"has {t!r}" for t in hasnt if t in blob]
+            if why:
+                bad += 1
+                print(f"--- MUST {name} [{side}]: {'; '.join(why)}\n  {blob[:900]}")
+    return bad
 
 
 def win(a, b):
@@ -690,6 +732,7 @@ def main():
                         print(f"    [{i}]\n" + win(ea, eb))
             else:
                 print(f"  {k}\n" + win(va, vb))
+    fails += must_fails(results)
     print(f"cases: {len(names)}, known differences: {known}")
     print(f"FAILS: {fails}")
 

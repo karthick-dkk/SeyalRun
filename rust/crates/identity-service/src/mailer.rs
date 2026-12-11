@@ -1,8 +1,9 @@
 //! app/mailer.py: outbound mail for MFA codes and notifications: SMTP AUTH (optional STARTTLS) or
 //! Microsoft Graph, chosen by the singleton za_mail_settings row.
 //!
-//! The SMTP client is a small one over tokio. Like smtplib's `starttls()` without a context it does
-//! NOT verify the server certificate (Python builds an unverified context): kept for compatibility.
+//! The SMTP client is a small one over tokio. STARTTLS verifies the server certificate chain and
+//! host name (`ssl.create_default_context()` in Python) unless the admin turned `smtp_tls_verify`
+//! off. Trust anchors: the system bundle plus `SSL_CERT_FILE`, the places OpenSSL reads.
 
 use crate::{fapi::Res, vault, S};
 use base64::Engine;
@@ -36,6 +37,7 @@ pub struct MailSettings {
     pub smtp_password: String,
     pub smtp_password_dek: Option<String>,
     pub smtp_use_tls: bool,
+    pub smtp_tls_verify: bool,
     pub graph_tenant_id: String,
     pub graph_client_id: String,
     pub graph_client_secret: String,
@@ -57,6 +59,7 @@ impl MailSettings {
             smtp_password: String::new(),
             smtp_password_dek: None,
             smtp_use_tls: true,
+            smtp_tls_verify: true,
             graph_tenant_id: String::new(),
             graph_client_id: String::new(),
             graph_client_secret: String::new(),
@@ -67,7 +70,7 @@ impl MailSettings {
     }
 }
 
-const COLS: &str = "provider, enabled, from_address, from_name, smtp_host, smtp_port, smtp_username, smtp_password, smtp_password_dek, smtp_use_tls, graph_tenant_id, graph_client_id, graph_client_secret, graph_client_secret_dek, graph_sender_upn, updated_at";
+const COLS: &str = "provider, enabled, from_address, from_name, smtp_host, smtp_port, smtp_username, smtp_password, smtp_password_dek, smtp_use_tls, smtp_tls_verify, graph_tenant_id, graph_client_id, graph_client_secret, graph_client_secret_dek, graph_sender_upn, updated_at";
 
 fn from_row(r: &sqlx::postgres::PgRow) -> Result<MailSettings, sqlx::Error> {
     Ok(MailSettings {
@@ -81,6 +84,7 @@ fn from_row(r: &sqlx::postgres::PgRow) -> Result<MailSettings, sqlx::Error> {
         smtp_password: r.try_get("smtp_password")?,
         smtp_password_dek: r.try_get("smtp_password_dek")?,
         smtp_use_tls: r.try_get("smtp_use_tls")?,
+        smtp_tls_verify: r.try_get("smtp_tls_verify")?,
         graph_tenant_id: r.try_get("graph_tenant_id")?,
         graph_client_id: r.try_get("graph_client_id")?,
         graph_client_secret: r.try_get("graph_client_secret")?,
@@ -97,8 +101,8 @@ pub async fn get_mail_settings(s: &S) -> Res<MailSettings> {
         return Ok(from_row(&r)?);
     }
     sqlx::query(
-        "INSERT INTO za_mail_settings (id, provider, enabled, from_address, from_name, smtp_host, smtp_port, smtp_username, smtp_password, smtp_use_tls, graph_tenant_id, graph_client_id, graph_client_secret, graph_sender_upn, updated_at) \
-         VALUES (1,'',false,'','','',587,'','',true,'','','','',now())",
+        "INSERT INTO za_mail_settings (id, provider, enabled, from_address, from_name, smtp_host, smtp_port, smtp_username, smtp_password, smtp_use_tls, smtp_tls_verify, graph_tenant_id, graph_client_id, graph_client_secret, graph_sender_upn, updated_at) \
+         VALUES (1,'',false,'','','',587,'','',true,true,'','','','',now())",
     )
     .execute(&s.db)
     .await?;
@@ -444,6 +448,71 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAny {
     }
 }
 
+const TLS_VERIFY_FAILED: &str = "server certificate verification failed";
+
+/// Where OpenSSL (Python's `ssl.create_default_context()`) finds its trust anchors on the images
+/// this runs in.
+const SYSTEM_CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+/// Trust anchors from the system bundle plus `SSL_CERT_FILE`. An unreadable file adds nothing.
+fn load_roots(paths: &[String]) -> rustls::RootCertStore {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    let mut roots = rustls::RootCertStore::empty();
+    for p in paths {
+        if let Ok(it) = CertificateDer::pem_file_iter(p) {
+            roots.add_parsable_certificates(it.flatten());
+        }
+    }
+    roots
+}
+
+fn ca_paths() -> Vec<String> {
+    let mut v = vec![SYSTEM_CA_BUNDLE.to_string()];
+    if let Some(f) = std::env::var("SSL_CERT_FILE").ok().filter(|f| !f.is_empty()) {
+        v.push(f);
+    }
+    v
+}
+
+/// `tls_context(verify)`: verifying by default; `verify = false` accepts any certificate.
+fn tls_client_config(verify: bool) -> Result<rustls::ClientConfig, String> {
+    let b = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?;
+    if !verify {
+        return Ok(b
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAny))
+            .with_no_client_auth());
+    }
+    let roots = load_roots(&ca_paths());
+    if roots.is_empty() {
+        // Fail closed: nothing to verify against is not a reason to stop verifying.
+        return Err(format!("{TLS_VERIFY_FAILED}: no trusted CA certificates are installed"));
+    }
+    Ok(b.with_root_certificates(roots).with_no_client_auth())
+}
+
+/// `tls_verify_error`: one fixed sentence per outcome, the same ones Python uses.
+fn cert_error_text(e: &rustls::CertificateError) -> String {
+    use rustls::CertificateError as C;
+    let why = match e {
+        C::NotValidForName | C::NotValidForNameContext { .. } => "the certificate does not match the server name",
+        C::Expired | C::ExpiredContext { .. } => "the certificate has expired",
+        C::NotValidYet | C::NotValidYetContext { .. } => "the certificate is not yet valid",
+        C::UnknownIssuer => "the certificate is not issued by a trusted authority",
+        _ => "the certificate is not valid",
+    };
+    format!("{TLS_VERIFY_FAILED}: {why}")
+}
+
+fn tls_error_text(e: &std::io::Error) -> String {
+    match e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()) {
+        Some(rustls::Error::InvalidCertificate(c)) => cert_error_text(c),
+        _ => e.to_string(),
+    }
+}
+
 fn io_msg(e: &std::io::Error) -> String {
     match e.kind() {
         std::io::ErrorKind::ConnectionRefused => "[Errno 111] Connection refused".into(),
@@ -526,12 +595,7 @@ async fn smtp_session(
         if code != 220 {
             return Err(format!("({code}, {})", bytes_repr(&text)));
         }
-        let tls_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| e.to_string())?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AcceptAny))
-            .with_no_client_auth();
+        let tls_cfg = tls_client_config(cfg.smtp_tls_verify)?;
         let name = rustls::pki_types::ServerName::try_from(cfg.smtp_host.clone())
             .map_err(|e| e.to_string())?;
         let parked: Box<dyn Io> = Box::new(tokio::io::duplex(1).0);
@@ -539,7 +603,7 @@ async fn smtp_session(
         let tls = tokio_rustls::TlsConnector::from(Arc::new(tls_cfg))
             .connect(name, inner)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| tls_error_text(&e))?;
         *c = Conn { io: BufReader::new(Box::new(tls)) };
         c.send(&format!("EHLO {host}")).await?;
         let (code, text) = rd!();
@@ -770,4 +834,51 @@ pub async fn graph_exchange(
         return Err(fail(format!("{st} {}", resp.text().await.unwrap_or_default())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::CertificateError as C;
+
+    #[test]
+    fn verification_is_on_by_default() {
+        assert!(MailSettings::defaults().smtp_tls_verify);
+    }
+
+    #[test]
+    fn certificate_errors_use_the_shared_wording() {
+        let t = |e: C| cert_error_text(&e);
+        assert_eq!(t(C::UnknownIssuer), "server certificate verification failed: the certificate is not issued by a trusted authority");
+        assert_eq!(t(C::NotValidForName), "server certificate verification failed: the certificate does not match the server name");
+        assert_eq!(t(C::Expired), "server certificate verification failed: the certificate has expired");
+        assert_eq!(t(C::NotValidYet), "server certificate verification failed: the certificate is not yet valid");
+        assert_eq!(t(C::BadSignature), "server certificate verification failed: the certificate is not valid");
+    }
+
+    #[test]
+    fn a_certificate_failure_inside_an_io_error_is_recognised() {
+        let e = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(C::UnknownIssuer),
+        );
+        assert!(tls_error_text(&e).ends_with("not issued by a trusted authority"));
+        let other = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "eof");
+        assert_eq!(tls_error_text(&other), "eof");
+    }
+
+    #[test]
+    fn verifying_without_any_trust_anchor_fails_closed() {
+        assert!(load_roots(&["/nonexistent/ca.pem".to_string()]).is_empty());
+        // the opt-out never needs a trust store
+        assert!(tls_client_config(false).is_ok());
+    }
+
+    #[test]
+    fn the_system_bundle_loads_where_it_exists() {
+        if std::path::Path::new(SYSTEM_CA_BUNDLE).exists() {
+            assert!(!load_roots(&[SYSTEM_CA_BUNDLE.to_string()]).is_empty());
+            assert!(tls_client_config(true).is_ok());
+        }
+    }
 }

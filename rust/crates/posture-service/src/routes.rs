@@ -1,5 +1,14 @@
 //! The route table, in the order FastAPI registers it (dumped from the Python app; the parity run compares).
 pub const ROUTES: &[(&str, &str)] = &[
+    // FastAPI's docs routes (docs_routes.rs): registered first, GET and HEAD.
+    ("GET", "/openapi.json"),
+    ("HEAD", "/openapi.json"),
+    ("GET", "/docs"),
+    ("HEAD", "/docs"),
+    ("GET", "/docs/oauth2-redirect"),
+    ("HEAD", "/docs/oauth2-redirect"),
+    ("GET", "/redoc"),
+    ("HEAD", "/redoc"),
     ("GET", "/api/v1/posture/hosts"),
     ("GET", "/api/v1/posture/hosts/{host_id}"),
     ("GET", "/api/v1/posture/hosts/{host_id}/patch-history"),

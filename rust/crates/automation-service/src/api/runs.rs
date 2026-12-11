@@ -155,7 +155,7 @@ pub async fn get_run_route(c: &Ctx, id: &str) -> Res<Response> {
 pub async fn cancel_run(c: &Ctx, id: &str) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
-    // Hardening beyond Python: a signed-in person must be behind a cancel.
+    // A signed-in person must be behind a cancel.
     d.require_user()?;
     d.finish()?;
     let Some(run) = get_run(&c.s.db, id).await? else {
@@ -218,11 +218,10 @@ fn opts_of(tmpl: &Template) -> ExecOpts {
 pub async fn rerun(c: &Ctx, id: &str) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
+    // A signed-in person must be behind a re-run (the route's own dependency, so it runs
+    // before the handler's parameters are resolved).
+    d.require_user()?;
     let user_id = d.user_id();
-    // Hardening beyond Python: a signed-in person must be behind a re-run.
-    if d.errs.is_empty() {
-        d.require_user()?;
-    }
     d.finish()?;
     let Some(orig) = get_run(&c.s.db, id).await? else {
         return http(404, "Not Found");
@@ -374,8 +373,8 @@ pub async fn approve_run(c: &Ctx, id: &str) -> Res<Response> {
     }
     let mut np: Map<String, Value> = params.iter().filter(|(k, _)| k.as_str() != WAIVER_PARAM).map(|(k, v)| (k.clone(), v.clone())).collect();
     np.insert(APPROVED_BY_PARAM.into(), json!(user_id));
-    // Hardening over Python (which reads, then writes unconditionally): the transition is atomic,
-    // so of two concurrent approvals only one dispatches; the other gets the "not pending" answer.
+    // The transition is atomic, so of two concurrent approvals only one dispatches; the other
+    // gets the "not pending" answer.
     let done = sqlx::query(
         "UPDATE za_job_runs SET status='pending', params=$2::text::json WHERE id=$1 AND status='pending_approval'",
     )

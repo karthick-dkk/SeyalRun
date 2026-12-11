@@ -65,6 +65,28 @@ for name, sc in meta.items():
                 diff.append(f"  {k}: py={json.dumps(av)[:400]}\n  {' ' * len(k)}  rs={json.dumps(bv)[:400]}")
     (known if sc.get("known_diff") else bad).append(f"{name}{' (KNOWN-DIFF: ' + sc['known_diff'] + ')' if sc.get('known_diff') else ''}:\n" + "\n".join(diff))
 
+# Absolute outcomes ("must"): both sides agreeing is not enough for a security case; each side
+# must also have done the right thing.
+for name, sc in meta.items():
+    must = sc.get("must")
+    if not must:
+        continue
+    for side, recs in (("python", py), ("rust", rs)):
+        rec = recs.get(name)
+        if rec is None:
+            continue
+        res = rec.get("result") or {}
+        text = json.dumps(rec.get("lines")) + json.dumps(res)
+        why = []
+        if res.get("ok") is not must["ok"]:
+            why.append(f"ok is {res.get('ok')!r} (exc: {rec.get('exc')})")
+        if must.get("line") and must["line"] not in text:
+            why.append(f"no line with {must['line']!r}")
+        if must.get("no_put") and any(q["m"] == "PUT" for q in rec["inv"]):
+            why.append("the vault was updated although the host was not")
+        if why:
+            bad.append(f"{name} [{side}] MUST: " + "; ".join(why) + f"\n  lines: {json.dumps(rec.get('lines'))[:600]}")
+
 print(f"executor diff: {same}/{len(meta)} scenarios identical, {len(known)} known differences, {len(bad)} unexpected")
 for x in known + bad:
     print(x)

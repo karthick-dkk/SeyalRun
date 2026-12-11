@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
@@ -79,7 +79,7 @@ async def get_run(run_id: str, session: AsyncSession = Depends(get_session)):
 _FINISHED = ("success", "failed", "error", "timeout", "cancelled")
 
 
-@router.delete("/job-runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/job-runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_user)])
 async def cancel_run(
     run_id: str,
     role: str = Depends(get_user_role),
@@ -97,7 +97,7 @@ async def cancel_run(
     await redis.publish(f"job:{run_id}:log", json.dumps({"type": "done", "status": "cancelled", "exit_code": None}))
 
 
-@router.post("/job-runs/{run_id}/rerun", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/job-runs/{run_id}/rerun", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(require_user)])
 async def rerun(
     run_id: str,
     request: Request,
@@ -242,10 +242,17 @@ async def approve_run(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="approval could not be recorded in the audit log; the run was not started")
 
-    run.status = "pending"
     # Approved by a person, so never also "not required"; whatever claims so is dropped.
-    run.params = {**{k: v for k, v in (run.params or {}).items() if k != WAIVER_PARAM}, APPROVED_BY_PARAM: user_id}
+    approved_params = {**{k: v for k, v in (run.params or {}).items() if k != WAIVER_PARAM}, APPROVED_BY_PARAM: user_id}
+    triggered_by = run.triggered_by
+    # One statement decides it: of two approvals (or an approval and a rejection)
+    # arriving together, only the one that still finds the run waiting goes on.
+    done = await session.execute(
+        update(ZAJobRun).where(ZAJobRun.id == run_id, ZAJobRun.status == "pending_approval")
+        .values(status="pending", params=approved_params).execution_options(synchronize_session=False))
     await session.commit()
+    if done.rowcount == 0:
+        raise HTTPException(status_code=400, detail="run is not pending approval")
 
     executors = getattr(request.app.state, "executors", {})
     executor = executors.get(tmpl.action_type)
@@ -255,14 +262,14 @@ async def approve_run(
     from libs.pluginbase import RunRequest
     from app import runner as _runner
 
-    params = dict(run.params or {})
+    params = dict(approved_params)
     target_host_ids = params.get("_target_host_ids") or list(tmpl.target_host_ids or [])
     req = RunRequest(
         action_type=tmpl.action_type,
         target_host_ids=target_host_ids,
         credential_id=params.get("_credential_id", tmpl.credential_id),
         params={**params, **template_code_params(tmpl)},
-        triggered_by=run.triggered_by,
+        triggered_by=triggered_by,
     )
     _runner.LIVE_RUNS.add(run_id)       # before the first poll can see it
     asyncio.create_task(_runner.execute(
@@ -301,18 +308,23 @@ async def reject_run(
     params = dict(run.params or {})
     if payload.reason:
         params["_rejection_reason"] = payload.reason
-    run.params = params
-    run.status = "rejected"
-    run.ended_at = datetime.now(timezone.utc)
+    template_id, triggered_by = run.job_template_id, run.triggered_by
+    # Same single statement as approve: a run approved meanwhile is not flipped to rejected.
+    done = await session.execute(
+        update(ZAJobRun).where(ZAJobRun.id == run_id, ZAJobRun.status == "pending_approval")
+        .values(status="rejected", ended_at=datetime.now(timezone.utc), params=params)
+        .execution_options(synchronize_session=False))
     await session.commit()
+    if done.rowcount == 0:
+        raise HTTPException(status_code=400, detail="run is not pending approval")
     # Rejecting needs no second person (it starts nothing; a requester may withdraw
     # their own run), but it is still a decision on a gated change, so it is recorded.
     await audit.log_action(
         user_id=user_id, username=username, action="job.reject",
         resource_type="job_run", resource_id=run_id,
-        details={"template": tmpl.name if tmpl else None, "template_id": run.job_template_id,
-                 "requested_by": actor_user_id(run.triggered_by),
-                 "triggered_by": run.triggered_by, "reason": payload.reason},
+        details={"template": tmpl.name if tmpl else None, "template_id": template_id,
+                 "requested_by": actor_user_id(triggered_by),
+                 "triggered_by": triggered_by, "reason": payload.reason},
         result="success",
     )
     return {"run_id": run_id, "status": "rejected"}

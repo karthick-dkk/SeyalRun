@@ -16,6 +16,7 @@ Known, deliberate differences are printed as KNOWN-DIFF, masked out of the compa
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import copy
 import json
 import os
@@ -695,7 +696,7 @@ async def http_matrix():
         ("slash redirect POST", "POST", "/api/v1/ssh/sessions/", {"hdrs": H(), "json_body": {"host_id": "h1"}}),
         ("percent-encoded path", "GET", "/api/v1/ssh/sessions/a%2Fb", {"hdrs": H()}),
         ("plugins", "GET", "/api/v1/internal/plugins", {"hdrs": svc_token()}),
-        ("docs are not served (see KNOWN-DIFF)", "GET", "/api/v1/docs-nope", {}),
+        ("404 unknown path next to the docs", "GET", "/api/v1/docs-nope", {}),
         # 422s
         ("422 create {}", "POST", "/api/v1/ssh/sessions", {"hdrs": H(), "json_body": {}}),
         ("422 create []", "POST", "/api/v1/ssh/sessions", {"hdrs": H(), "json_body": []}),
@@ -738,13 +739,17 @@ async def http_matrix():
         r["headers"].pop("content-length", None)
         return r
     await check("http metrics (keys and types)", metrics, expect=lambda r: r["status"] == 200)
-    for p in ("/docs", "/redoc", "/openapi.json"):
-        async def docs(s, p=p):
-            return (await rest(s, "GET", p))["status"]
-        if _selected("http docs"):
-            got = [await docs(s) for s in SIDES]
-            if len(set(got)) > 1:
-                known_diff(f"GET {p}: FastAPI's generated API docs are not served by the Rust port ({got[0]} vs {got[-1]})")
+    # FastAPI's generated docs (frozen copies in the Rust crate's src/docs/): byte for byte, no credentials,
+    # HEAD as well (plain Starlette routes). A refreshed Python schema without a refreshed copy fails here.
+    for p in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"):
+        for m in ("GET", "HEAD"):
+            async def docs(s, p=p, m=m):
+                async with httpx.AsyncClient(timeout=40) as c:
+                    r = await c.request(m, s.url(p, "a"))
+                return {"status": r.status_code, "content-type": r.headers.get("content-type"),
+                        "content-length": r.headers.get("content-length"), "bytes": len(r.content),
+                        "sha256": hashlib.sha256(r.content).hexdigest()}
+            await check(f"http docs {m} {p}", docs, expect=lambda r: r["status"] == 200)
 
 
 async def rest_sessions():

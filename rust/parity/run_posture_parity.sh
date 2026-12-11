@@ -86,7 +86,7 @@ docker exec -w /app sr-pos-p-py python -c "
 from app.main import app
 for r in app.routes:
     m=sorted(getattr(r,'methods',None) or [])
-    if r.path.startswith(('/api','/health','/metrics')):
+    if r.path.startswith(('/api','/health','/metrics')) or r.path in ('/openapi.json','/docs','/docs/oauth2-redirect','/redoc'):
         for x in m: print(x, r.path)" > "$T/routes.py"
 docker run --rm --name sr-pos-p-routes -v "$TARGET_VOL":/cache:ro seyalrun-rust-dev "$RS_BIN" --routes > "$T/routes.rs"
 if diff -q <(sort "$T/routes.py") <(sort "$T/routes.rs") >/dev/null; then echo "PASS route table identical ($(wc -l < "$T/routes.py") routes)" >&2; else echo "FAIL route table differs" >&2; diff <(sort "$T/routes.py") <(sort "$T/routes.rs") >&2 || true; RC=1; fi

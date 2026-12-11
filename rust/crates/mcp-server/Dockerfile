@@ -1,5 +1,5 @@
 # Build context: rust/   docker build -f crates/mcp-server/Dockerfile -t seyalrun-mcp-server-rs ./rust
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates

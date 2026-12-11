@@ -770,6 +770,11 @@ async fn delete_group(s: S, r: Req) -> HResult {
 
 // ------------------------------------------------------------------ Zabbix sync
 
+/// `_pwpolicy.generate_initial_password`: `secrets.token_urlsafe(18)`, 144 random bits.
+fn initial_password() -> String {
+    security::token_urlsafe(18)
+}
+
 fn zstr<'a>(o: &'a Value, k: &str) -> Res<&'a str> {
     o.get(k).and_then(Value::as_str).ok_or(Fail::Unhandled)
 }
@@ -894,14 +899,17 @@ async fn sync_users_from_zabbix(s: S, r: Req) -> HResult {
                 }
                 None => {
                     let id = util::new_id();
-                    let hash = security::hash_password("seyalrun").await;
+                    // One random password per account (`generate_initial_password`),
+                    // returned once in this response; never the shipped default.
+                    let initial = initial_password();
+                    let hash = security::hash_password(&initial).await;
                     sqlx::query(
                         "INSERT INTO za_users (id, username, display_name, email, zabbix_userid, role_id, password_hash, must_change_password, is_active, totp_secret, totp_enabled, setup_completed, allowed_ips, ip_restriction_enabled, single_session_enabled, is_service_account, account_type, created_at, updated_at) \
                          VALUES ($1,$2,$2,'',$3,NULL,$4,true,true,'',false,false,'[]'::text::json,false,false,false,'human',now(),now())",
                     )
                     .bind(&id).bind(zname).bind(zuid).bind(&hash)
                     .execute(&mut *tx).await?;
-                    new_accounts.push(json!({"username": zname, "default_password": "seyalrun"}));
+                    new_accounts.push(json!({"username": zname, "default_password": initial}));
                     id
                 }
             },
@@ -980,4 +988,19 @@ async fn set_group_members(s: S, r: Req) -> HResult {
     guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
     util::ok(200, &json!({"group_id": gid, "user_ids": ids}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_password_is_random_and_passes_the_policy() {
+        let a = initial_password();
+        let b = initial_password();
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 24); // token_urlsafe(18)
+        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_ne!(a.to_lowercase(), "seyalrun");
+    }
 }

@@ -26,7 +26,7 @@ PY_DUMP = r"""
 from app.main import app
 for r in app.routes:
     m = sorted(getattr(r, 'methods', None) or [])
-    if r.path.startswith(('/api', '/health', '/metrics')):
+    if r.path.startswith(('/api', '/health', '/metrics')) or r.path in ('/openapi.json', '/docs', '/docs/oauth2-redirect', '/redoc'):
         for x in m:
             print(x, r.path)
 """

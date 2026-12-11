@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -401,6 +401,9 @@ class ZAMailSettings(Base):
     smtp_password: Mapped[str] = mapped_column(Text, default="")  # vault-encrypted
     smtp_password_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Verify the server certificate and host name on STARTTLS. Off only for a mail
+    # relay whose certificate cannot be verified (private CA not in the trust store).
+    smtp_tls_verify: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
 
     graph_tenant_id: Mapped[str] = mapped_column(String(100), default="")
     graph_client_id: Mapped[str] = mapped_column(String(100), default="")

@@ -1,12 +1,18 @@
 # Build context: rust/   docker build -f crates/terminal-service/Dockerfile -t seyalrun-terminal-service-rs ./rust
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p terminal-service
+# Parallel codegen jobs; lower it on a small build host (the linker is the memory peak).
+ARG CARGO_BUILD_JOBS=2
+ENV CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS
+# Cache mounts keep the registry and compiled dependencies between builds (shared by all services).
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=sr-target-bookworm,target=/src/target \
+    cargo build --release --locked -p terminal-service \
+    && mkdir -p /out/bin && cp target/release/terminal-service /out/bin/terminal-service
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=build /src/target/release/terminal-service /terminal-service
+COPY --from=build /out/bin/terminal-service /terminal-service
 EXPOSE 8103
 # Same UID as the Python services (appuser 10001): the shared log volume (and the
 # terminal-service.jsonl in it) belongs to that user.

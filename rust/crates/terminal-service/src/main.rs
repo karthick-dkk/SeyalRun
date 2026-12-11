@@ -8,6 +8,7 @@
 #[allow(dead_code)]
 mod fapi;
 mod db;
+mod docs_routes;
 mod expiry;
 mod log;
 mod pyjwt;
@@ -179,10 +180,23 @@ pub enum R {
     SftpMkdir,
     SftpRename,
     SftpRm,
+    OpenApi,
+    Docs,
+    DocsRedirect,
+    Redoc,
 }
 
 /// In registration order (the first path match with another method answers 405, as Starlette).
 const ROUTES: &[(&str, &str, R)] = &[
+    // FastAPI's docs routes (docs_routes.rs): registered first, GET and HEAD.
+    ("GET", "/openapi.json", R::OpenApi),
+    ("HEAD", "/openapi.json", R::OpenApi),
+    ("GET", "/docs", R::Docs),
+    ("HEAD", "/docs", R::Docs),
+    ("GET", "/docs/oauth2-redirect", R::DocsRedirect),
+    ("HEAD", "/docs/oauth2-redirect", R::DocsRedirect),
+    ("GET", "/redoc", R::Redoc),
+    ("HEAD", "/redoc", R::Redoc),
     ("GET", "/api/v1/ssh/hosts", R::Hosts),
     ("GET", "/api/v1/ssh/credentials", R::Creds),
     ("POST", "/api/v1/ssh/sessions", R::CreateSess),
@@ -394,6 +408,7 @@ async fn dispatch(
         params,
     };
     let res: Res<Response> = match r {
+        R::OpenApi | R::Docs | R::DocsRedirect | R::Redoc => Ok(docs_routes::serve(r)),
         R::Health => Ok(rest::health(s).await),
         R::Metrics => Ok(rest::metrics(s)),
         R::Plugins => rest::plugins(s, &req),

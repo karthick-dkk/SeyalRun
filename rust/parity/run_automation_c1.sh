@@ -10,6 +10,9 @@
 set -euo pipefail
 export DOCKER_CONTEXT=colima
 cd "$(dirname "$0")/../.."
+# The Python side is the image's interpreter and dependencies running the WORKING TREE's service code
+# (app/ and libs/ mounted read-only over the image's copy), so an uncommitted change is what gets compared.
+PYSRC="-v $PWD/core/services/automation-service/app:/app/app:ro -v $PWD/core/libs:/app/libs:ro"
 VOL=${C1_VOL:-sr-automation-c1-cache}
 BIN=${C1_BIN:-/cache/target-dev/debug/automation-service}
 P=sr-automation-c1
@@ -61,8 +64,8 @@ common() { # $1 side (py|rs) $2 db suffix $3 redis db
    -e AUTOMATION_SIGNING_KEY=$(k AUTOMATION_PRIV) -e INVENTORY_SERVICE_URL=http://$P-stub-$1:8000
    -e IDENTITY_SERVICE_URL=http://$P-stub-$1:8000 -e REDIS_URL=redis://$P-redis:6379/$3 -e LOG_PATH=/tmp/automation.jsonl"
 }
-docker run -d --name $P-py $(common py py 1) $ALLPUBS $IMG >/dev/null
-docker run -d --name $P-pyb $(common py pyb 2) $ONEPUB $IMG >/dev/null
+docker run -d --name $P-py $(common py py 1) $ALLPUBS $PYSRC $IMG >/dev/null
+docker run -d --name $P-pyb $(common py pyb 2) $ONEPUB $PYSRC $IMG >/dev/null
 docker run -d --name $P-rs $(common rs rs 3) $ALLPUBS -e BIND=0.0.0.0:8105 -v $VOL:/cache seyalrun-rust-dev $BIN >/dev/null
 docker run -d --name $P-rsb $(common rs rsb 4) $ONEPUB -e BIND=0.0.0.0:8105 -v $VOL:/cache seyalrun-rust-dev $BIN >/dev/null
 for i in $(seq 60); do

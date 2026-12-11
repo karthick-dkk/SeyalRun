@@ -2,11 +2,17 @@
 # is the source of truth for the ansible / salt toolchain the executors shell out to):
 #   docker build -f rust/crates/automation-service/Dockerfile \
 #     --build-context automation=core/services/automation-service -t seyalrun-automation-service-rs ./rust
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p automation-service
+# Parallel codegen jobs; lower it on a small build host (the linker is the memory peak).
+ARG CARGO_BUILD_JOBS=2
+ENV CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS
+# Cache mounts keep the registry and compiled dependencies between builds (shared by all services).
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=sr-target-bookworm,target=/src/target \
+    cargo build --release --locked -p automation-service \
+    && mkdir -p /out/bin && cp target/release/automation-service /out/bin/automation-service
 
 # The executors run ansible-playbook / ansible-vault / salt-ssh / ssh / ssh-agent / ssh-add /
 # sshpass / bash as subprocesses, exactly like the Python service, so the runtime image carries
@@ -22,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
 RUN useradd -r -u 10001 -m appuser
 COPY --from=tools /deps /usr/local/lib/python3.12/site-packages
 COPY --from=tools /deps/bin /usr/local/bin
-COPY --from=build /src/target/release/automation-service /usr/local/bin/automation-service
+COPY --from=build /out/bin/automation-service /usr/local/bin/automation-service
 RUN mkdir -p /var/log/seyalrun && chown appuser:appuser /var/log/seyalrun
 USER 10001:10001
 WORKDIR /home/appuser

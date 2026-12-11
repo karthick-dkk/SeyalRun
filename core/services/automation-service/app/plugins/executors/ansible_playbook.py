@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
+import shlex
 import signal
 import stat
 import tempfile
@@ -16,6 +18,9 @@ from typing import Callable
 import yaml
 
 from libs.pluginbase import ActionExecutor, RunRequest, RunResult
+
+logger = logging.getLogger(__name__)
+_warned_no_hostkey = False
 
 _TASK_RE = re.compile(r"^TASK \[(.*)\] \*+$")
 _RESULT_RE = re.compile(r"^(changed|ok|failed|fatal|skipping): \[([^\]\s]+)")
@@ -75,7 +80,34 @@ def _kill_process_group(pid: int, sig: int) -> None:
         pass
 
 
-def build_inventory(hosts: list, agent_sock_path: str) -> tuple[dict, dict[str, dict], list[tuple[str, str]]]:
+def host_key_ssh_args(known_hosts: str = "") -> str:
+    """ssh options for host-key verification: strict against ``known_hosts`` when a
+    file is configured (SSH_KNOWN_HOSTS_PATH), otherwise none — there is nothing to
+    check a key against, and prompting would hang a job nobody is watching."""
+    if known_hosts:
+        return f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(known_hosts)}"
+    return "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+
+
+def _known_hosts_path() -> str:
+    """The configured known_hosts file, or "" (no verification) with a one-time warning."""
+    global _warned_no_hostkey
+    from app.config import get_settings
+
+    path = (get_settings().ssh_known_hosts_path or "").strip()
+    if not path and not _warned_no_hostkey:
+        logger.warning("Ansible SSH host-key verification disabled (SSH_KNOWN_HOSTS_PATH unset) — MITM risk")
+        _warned_no_hostkey = True
+    return path
+
+
+def _markup_keys(extra_vars: dict | None) -> list[str]:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app._params import markup_keys
+    return markup_keys(extra_vars)
+
+
+def build_inventory(hosts: list, agent_sock_path: str, known_hosts: str = "") -> tuple[dict, dict[str, dict], list[tuple[str, str]]]:
     """Build a YAML-safe Ansible inventory from (host, cred, sudo_pw) triples.
 
     Host address / username are attacker-or-vault-influenced strings. They are
@@ -120,8 +152,7 @@ def build_inventory(hosts: list, agent_sock_path: str) -> tuple[dict, dict[str, 
                 # globally — an inventory-level ansible_ssh_common_args REPLACES,
                 # not appends to, the CLI value.
                 hvars["ansible_ssh_common_args"] = (
-                    "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-                    f"-o IdentityAgent={agent_sock_path}"
+                    host_key_ssh_args(known_hosts) + f" -o IdentityAgent={agent_sock_path}"
                 )
         if sudo_pw is not None:
             hvars["ansible_become"] = True
@@ -306,8 +337,13 @@ async def run_ansible_playbook(
     output via publish_line. Extracted from AnsiblePlaybookExecutor.execute()
     (pure move, same behavior) so the standalone connectivity-test endpoint
     (app/api/test_connection.py) can reuse this exact dispatch — tempdir
-    scoping, read-only-rootfs-safe env vars, StrictHostKeyChecking=no — rather
+    scoping, read-only-rootfs-safe env vars, host-key options — rather
     than re-implementing it a second time.
+
+    Extra vars are data: Ansible templates them on the controller, so a value (or a
+    key, at any depth) holding "{{", "{%" or "{#" would be code chosen by whoever
+    supplied the parameter. Such a run is refused before anything is written or
+    started. Host keys are verified against SSH_KNOWN_HOSTS_PATH when it is set.
 
     PCI DSS Phase C: no login password, become password, or SSH private key is
     ever written to disk in plaintext during a run. Passwords go into a per-host
@@ -317,6 +353,13 @@ async def run_ansible_playbook(
     a `ps` on the host could read. SSH keys are loaded into a per-run ssh-agent
     (ssh-add -, from stdin) instead of a key_<id> file.
     """
+    markup = _markup_keys(extra_vars)
+    if markup:
+        message = "extra vars: template markup ({{, {% or {#) is not allowed in: " + ", ".join(markup)
+        await publish_line(f"[error] {message}")
+        return RunResult(ok=False, output=message, exit_code=1)
+    known_hosts = _known_hosts_path()
+
     with tempfile.TemporaryDirectory() as tmpdir:
         needs_agent = any(cred and cred.get("secret_type") == "ssh_key" for _, cred, _ in hosts)
         agent_proc = None
@@ -326,7 +369,7 @@ async def run_ansible_playbook(
             if agent_proc is None:
                 await publish_line("[warn] ssh-agent failed to start — key-based hosts may fail to connect")
 
-        inventory, vault_vars, agent_keys = build_inventory(hosts, agent_sock)
+        inventory, vault_vars, agent_keys = build_inventory(hosts, agent_sock, known_hosts)
 
         if agent_proc:
             for _host_key, priv_key in agent_keys:
@@ -346,14 +389,10 @@ async def run_ansible_playbook(
         with open(pb_path, "w") as f:
             f.write(playbook_content)
 
-        cmd = [
-            "ansible-playbook",
-            "-i", inv_path,
-            pb_path,
-            # UserKnownHostsFile=/dev/null avoids writing ~/.ssh on the read-only
-            # container FS. No BatchMode — it would disable sshpass password auth.
-            "--ssh-common-args=-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null",
-        ]
+        # Without a known_hosts file, UserKnownHostsFile=/dev/null avoids writing
+        # ~/.ssh on the read-only container FS. No BatchMode — it would disable
+        # sshpass password auth.
+        cmd = ["ansible-playbook", "-i", inv_path, pb_path, "--ssh-common-args=" + host_key_ssh_args(known_hosts)]
         read_fd: int | None = None
         if vault_vars:
             read_fd, write_fd = os.pipe()
@@ -388,7 +427,7 @@ async def run_ansible_playbook(
             "PYTHONUNBUFFERED": "1",
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_STDOUT_CALLBACK": "default",
-            "ANSIBLE_HOST_KEY_CHECKING": "False",
+            "ANSIBLE_HOST_KEY_CHECKING": "True" if known_hosts else "False",
             "ANSIBLE_HOME": ansible_home,
             "ANSIBLE_LOCAL_TEMP": os.path.join(ansible_home, "tmp"),
             "ANSIBLE_PERSISTENT_CONTROL_PATH_DIR": os.path.join(ansible_home, "pc"),

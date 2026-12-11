@@ -214,6 +214,7 @@ class Phase:
         tpl("tpl-hook-off", "it's off", "bash_script", enabled=False, script="x")
         tpl("tpl-hook-q", "a'b\"c", "bash_script", script="x", updated="2026-02-02T00:00:00+00:00")
         tpl("tpl-salt", "Salt", "salt_ssh")
+        tpl("tpl-ans", "Vars", "ansible_playbook", allowed=["msg"], playbook="site.yml")
         posture = self.q("SELECT id FROM za_job_templates WHERE action_type='posture_facts' ORDER BY created_at LIMIT 1")[0]["id"]
         pkg = self.q("SELECT id FROM za_job_templates WHERE action_type='package_ops' ORDER BY created_at LIMIT 1")[0]["id"]
 
@@ -345,6 +346,29 @@ def scenario(p: Phase):
     R("run patching only", "POST", R_RUN, zbx, {"job_template_id": "tpl-pkg", "triggered_by": "zabbix:1"})
     R("run reserved param", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:1",
                                                 "params": {"script_content": "rm -rf /", "playbook_path": "x"}})
+    # A caller cannot move a bash template onto the service host, nor put Jinja markup in a playbook's vars.
+    R("run caller run_local", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:1",
+                                                  "params": {"foo": "v", "run_local": True}})
+    R("run caller inline_script", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:1",
+                                                      "params": {"inline_script": "id"}})
+    R("run playbook markup", "POST", R_RUN, zbx, {"job_template_id": "tpl-ans", "triggered_by": "zabbix:1",
+                                                 "params": {"msg": {"k": ["{{ lookup('pipe','id') }}"]}}})
+    for n in ("run caller run_local", "run caller inline_script", "run playbook markup"):
+        MUST[n] = (400, [], ['"new"', "<dispatched>"])
+    # A disabled template does not run; a template that requires approval is gated on any host.
+    R("run disabled template", "POST", R_RUN, zbx, {"job_template_id": "tpl-hook-off", "triggered_by": "zabbix:1"})
+    MUST["run disabled template"] = (400, ["template is disabled"], ["<dispatched>", "pending_approval"])
+    R("run requires approval gated", "POST", R_RUN, zbx, {"job_template_id": "tpl-hook-appr", "triggered_by": "zabbix_event:2",
+                                                         "target_host_ids": ["h2"], "accountable_user_ids": ["user-1"]})
+    MUST["run requires approval gated"] = (202, ["pending_approval"], ["<dispatched>"])
+    R("run requires approval no hosts gated", "POST", R_RUN, inv, {"job_template_id": "tpl-hook-appr", "triggered_by": "system:rotation"})
+    MUST["run requires approval no hosts gated"] = (202, ["pending_approval"], ["<dispatched>"])
+    R("run requires approval admin waived", "POST", R_RUN, zbx, {"job_template_id": "tpl-hook-appr", "triggered_by": "user:admin-1",
+                                                                "target_host_ids": ["h2"]})
+    MUST["run requires approval admin waived"] = (202, ["_approval_waived", "template requires approval"], ["pending_approval", "production host"])
+    R("run requires approval admin waived prod", "POST", R_RUN, zbx, {"job_template_id": "tpl-hook-appr",
+                                                                     "triggered_by": "user:admin-1", "target_host_ids": ["prod-1"]})
+    MUST["run requires approval admin waived prod"] = (202, ["_approval_waived", "template requires approval", "production host"], ["pending_approval"])
     R("run control param", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:1", "params": {"_z": 1, "_a": 2}})
     R("run unknown params", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:1", "params": {"zz": 1, "nope": 2}})
     R("run ok template hosts", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix_event:9",
@@ -498,6 +522,30 @@ def scenario(p: Phase):
     hk("hook audit down", host="prod-hk5", approval={"reference": "RO-9", "approved_by": "noaudit-3"})
 
 
+# Absolute outcomes: name -> (status, texts the recorded case must contain, texts it must not).
+# Both sides must meet them, so two sides agreeing on the wrong answer still fail.
+MUST = {}
+
+
+def must_fails(results):
+    bad = 0
+    for name, (status, has, hasnt) in MUST.items():
+        for side in ("py", "rs"):
+            e = results[side].get(name)
+            if e is None:
+                continue
+            blob = json.dumps(e)
+            why = []
+            if e["status"] != status:
+                why.append(f"status {e['status']} (wanted {status})")
+            why += [f"missing {t!r}" for t in has if t not in blob]
+            why += [f"has {t!r}" for t in hasnt if t in blob]
+            if why:
+                bad += 1
+                print(f"--- MUST {name} [{side}]: {'; '.join(why)}\n  {blob[:900]}")
+    return bad
+
+
 def main():
     results = {}
     for side in ("py", "rs"):
@@ -521,6 +569,7 @@ def main():
         for k in sorted(set(a or {}) | set(b or {})):
             if (a or {}).get(k) != (b or {}).get(k):
                 print(f"  {k}\n    py: {json.dumps((a or {}).get(k))[:1500]}\n    rs: {json.dumps((b or {}).get(k))[:1500]}")
+    fails += must_fails(results)
     print(f"cases: {len(names)}, known differences: {known}")
     print(f"FAILS: {fails}")
 

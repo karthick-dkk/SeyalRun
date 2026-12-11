@@ -13,6 +13,9 @@
 set -euo pipefail
 export DOCKER_CONTEXT=${DOCKER_CONTEXT:-colima}
 cd "$(dirname "$0")/../.."
+# The Python side is the image's interpreter and dependencies running the WORKING TREE's service code
+# (app/ and libs/ mounted read-only over the image's copy), so an uncommitted change is what gets compared.
+PYSRC="-v $PWD/core/services/automation-service/app:/app/app:ro -v $PWD/core/libs:/app/libs:ro"
 VOL=${A1_VOL:-sr-automation-cache}
 BIN=${A1_BIN:-/cache/target/debug/automation-service}
 P=sr-automation-a1
@@ -62,7 +65,7 @@ common() { # $1 side (py|rs)  $2 redis db
    -e INVENTORY_SERVICE_URL=http://$P-stub-$1:8000 -e IDENTITY_SERVICE_URL=http://$P-stub-$1:8000
    -e REDIS_URL=redis://$P-redis:6379/$2 -e LOG_PATH=/tmp/automation.jsonl -e JOB_EXEC_TIMEOUT_SECONDS=4 -e MAX_OUTPUT_LINES=8"
 }
-docker run -d --name $P-py $(common py 1) $IMG >/dev/null
+docker run -d --name $P-py $(common py 1) $PYSRC $IMG >/dev/null
 docker run -d --name $P-rs $(common rs 1) -e BIND=0.0.0.0:8105 -v $VOL:/cache:ro seyalrun-rust-dev $BIN >/dev/null
 for i in $(seq 60); do
   docker exec $P-stub-py python -c "import httpx

@@ -71,12 +71,9 @@ Known: clippy (new toolchain) flags three `map_or` in the spike's recording-serv
 "agent-run" parity means a Rust-vs-Python parity script run by the porting agent and not yet re-run by the lead; earlier harness runs of posture compared two 401s (no signing keys) and used stale binaries, so only results marked above on rebuilt binaries count.
 Dockerfiles and opt-in `docker-compose.rust.yml` blocks exist for every ported service; none has been built into a release image yet. The workspace lock resolves with russh 0.66 in both automation-service and terminal-service.
 
-## Security findings present in Python too (parity kept, decision open)
-- SSO and JumpServer logins do not refuse a disabled account (only the local login does).
-- TOTP has no failure counter or step-reuse protection.
-- SMTP STARTTLS does not verify the server certificate.
-- Accounts created by the Zabbix sync get the default password `seyalrun`, returned in `new_accounts`.
-Fixing any of them means changing both services.
+## Security findings
+Fixed in both Python and Rust (4.2): disabled accounts are refused on SSO/JumpServer login; TOTP failures are counted and lock for 15 min, and a reused time step is rejected; SMTP STARTTLS verifies the certificate by default (`smtp_tls_verify` setting, migration 028, opt-out for private CAs); accounts created by the Zabbix sync get a random password returned once in `new_accounts[].default_password`.
+Automation findings (extra_vars injection, host-key checking, ssh-key setup, `run_local` override, approval gate, user required on cancel/re-run/run-template, broadcast notifications): see the automation agent's report; update this section when it lands.
 
 ## Documented differences kept on purpose
 `/docs`, `/redoc`, `/openapi.json` (identity, terminal, posture); change-request parity masks mailed tokens, event hashes and timestamps and compares rows per change request after the loop; posture patching masks the rollout `waiting` field.

@@ -100,7 +100,9 @@ pub fn sudo_exec(cred: &Value, script: &str) -> (String, String) {
             Some(v) if truthy(v) => String::new(), // a non-dict secret has no .get (not reachable from inventory)
             _ => String::new(),
         };
-        return ("sudo -S -p '' bash -s".into(), format!("{pw}\n{script}"));
+        // `-k`: a cached sudo timestamp is ignored, so sudo always reads the password line;
+        // otherwise that line would reach bash as the first line of the script.
+        return ("sudo -k -S -p '' bash -s".into(), format!("{pw}\n{script}"));
     }
     ("sudo -n bash -s".into(), script.into())
 }
@@ -159,6 +161,58 @@ pub fn sh_quote(v: &str) -> String {
 pub fn chpasswd_script(username: &Value, password: &Value) -> Result<String, ExecError> {
     let u = validate_username(username)?;
     Ok(format!("printf '%s\\n' {} | chpasswd\n", sh_quote(&format!("{u}:{}", py_str(password)))))
+}
+
+/// `_USER_SH`: runs a fixed script with /bin/sh AS the account, never as root (the shape of
+/// server_policy.sh's user_sh). Whatever the account does to its own home (symlinks, races),
+/// the script can only reach what the account could reach anyway.
+const USER_SH: &str = concat!(
+    "user_sh() {\n",
+    "  if command -v runuser >/dev/null 2>&1; then SR_HOME=\"$2\" SR_KEY=\"$3\" runuser -u \"$1\" -- /bin/sh -c \"$4\"\n",
+    "  else SR_HOME=\"$2\" SR_KEY=\"$3\" su -s /bin/sh -c \"$4\" \"$1\"; fi\n",
+    "}\n",
+);
+
+/// As the account, inside its home: refuse a symlinked .ssh or authorized_keys, write a
+/// temporary file next to the target and rename it into place.
+const KEYS_HEAD: &str = concat!(
+    "set -e\n",
+    "umask 077\n",
+    "cd -- \"$SR_HOME\"\n",
+    "if [ -L .ssh ]; then echo \"$SR_HOME/.ssh is a symbolic link; refused\" >&2; exit 1; fi\n",
+    "mkdir -p .ssh\n",
+    "chmod 700 .ssh\n",
+    "if [ -L .ssh/authorized_keys ]; then echo \"$SR_HOME/.ssh/authorized_keys is a symbolic link; refused\" >&2; exit 1; fi\n",
+    "if [ -e .ssh/authorized_keys ] && [ ! -f .ssh/authorized_keys ]; then ",
+    "echo \"$SR_HOME/.ssh/authorized_keys is not a regular file; refused\" >&2; exit 1; fi\n",
+);
+const KEYS_APPEND: &str = concat!(
+    "if [ -f .ssh/authorized_keys ] && grep -qF -- \"$SR_KEY\" .ssh/authorized_keys; then exit 0; fi\n",
+    "t=\"$(mktemp .ssh/.authorized_keys.XXXXXX)\"\n",
+    "if [ -f .ssh/authorized_keys ]; then cat .ssh/authorized_keys > \"$t\"; fi\n",
+    "printf '%s\\n' \"$SR_KEY\" >> \"$t\"\n",
+);
+const KEYS_REPLACE: &str = concat!(
+    "t=\"$(mktemp .ssh/.authorized_keys.XXXXXX)\"\n",
+    "printf '%s\\n' \"$SR_KEY\" > \"$t\"\n",
+);
+const KEYS_TAIL: &str = concat!("chmod 600 \"$t\"\n", "mv -f \"$t\" .ssh/authorized_keys\n");
+
+/// `authorized_keys_script(username, public_key, replace)`: the root-side snippet that installs
+/// `public_key` for `username`, appended when missing (account push) or as the only key
+/// (rotation). Everything inside the home directory is done as the account; any refusal exits
+/// non-zero, so the caller never records a key the host does not have.
+pub fn authorized_keys_script(username: &Value, public_key: &str, replace: bool) -> Result<String, ExecError> {
+    let u = sh_quote(&validate_username(username)?);
+    let inner = format!("{KEYS_HEAD}{}{KEYS_TAIL}", if replace { KEYS_REPLACE } else { KEYS_APPEND });
+    Ok(format!(
+        "{USER_SH}sr_home=\"$(getent passwd {u} | cut -d: -f6)\"\n\
+         if [ -z \"$sr_home\" ] || [ ! -d \"$sr_home\" ] || [ -L \"$sr_home\" ]; then \
+         echo \"home directory of {u} is missing\" >&2; exit 1; fi\n\
+         user_sh {u} \"$sr_home\" {} {} </dev/null\n",
+        sh_quote(public_key),
+        sh_quote(&inner)
+    ))
 }
 
 /// `_op_snippet(op, username)`.
@@ -417,12 +471,11 @@ impl Executor for AccountPushExecutor {
                 };
                 let user = validate_username(&target_user)?;
                 let u = sh_quote(&user);
-                let ssh_dir = sh_quote(&format!("/home/{tu}/.ssh"));
-                let keys = sh_quote(&format!("/home/{tu}/.ssh/authorized_keys"));
-                let pubq = sh_quote(&public);
-                let owner = sh_quote(&format!("{tu}:{tu}"));
+                // The key is appended by the account itself, never by root inside a directory
+                // the account controls.
                 let script = format!(
-                    "id {u} &>/dev/null || useradd -m {u}\nmkdir -p {ssh_dir}\nchmod 700 {ssh_dir}\ngrep -qF {pubq} {keys} 2>/dev/null || printf '%s\\n' {pubq} >> {keys}\nchown -R {owner} {ssh_dir}\n"
+                    "id {u} &>/dev/null || useradd -m {u}\n{}",
+                    authorized_keys_script(&target_user, &public, false)?
                 );
                 let (cmd, stdin) = sudo_exec(admin, &script);
                 let (c, _o, e) = ssh_run(s, &addr, port, admin, &cmd, &stdin).await?;
@@ -495,8 +548,8 @@ impl Executor for RotateSecretExecutor {
         };
         let sid = py_str(&subject_cred_id);
         let tok = s.token("inventory-service");
-        // Hardening over Python (rotate_secret.py fetches these without `_masking`): the subject and
-        // admin secrets are registered, so a host that echoes one cannot put it in the run output.
+        // The subject and admin secrets are registered where they are fetched, so a host that
+        // echoes one cannot put it in the run output.
         let r = inv_get(s, &format!("/api/v1/internal/credentials/{}/secret", seg(&sid)), None, &tok, true).await?;
         if r.status().as_u16() != 200 {
             return Ok(RunResult::new(
@@ -580,13 +633,9 @@ impl Executor for RotateSecretExecutor {
                     .await
                     .map_err(|_| ExecError("key parsing task failed".into()))?
                     .map_err(ExecError)?;
-                let ssh_dir = sh_quote(&format!("/home/{}/.ssh", validate_username(&target_user)?));
-                let keys = sh_quote(&format!("/home/{tu}/.ssh/authorized_keys"));
-                format!(
-                    "mkdir -p {ssh_dir} && chmod 700 {ssh_dir}\nprintf '%s\\n' {} > {keys}\nchown -R {} {ssh_dir}\n",
-                    sh_quote(&public),
-                    sh_quote(&format!("{tu}:{tu}"))
-                )
+                // Written by the account itself (temp file + rename), never by root inside a
+                // directory the account controls.
+                authorized_keys_script(&target_user, &public, true)?
             };
             let (cmd, stdin) = sudo_exec(admin, &script);
             let (exit_code, _out, stderr) = ssh_run(s, &addr, port, admin, &cmd, &stdin).await?;
@@ -662,6 +711,7 @@ mod tests {
                 "chpasswd" => chpasswd_script(&i[0], &i[1]).map(Value::String),
                 "op_snippet" => op_snippet(i[0].as_str().unwrap(), &i[1]).map(Value::String),
                 "sudo_exec" => Ok(json!(sudo_exec(i, "SCRIPT\n"))),
+                "keys_script" => authorized_keys_script(&i[0], i[1].as_str().unwrap(), i[2].as_bool().unwrap()).map(Value::String),
                 "conn_command" => Ok(json!(conn_command(i))),
                 "is_privileged" => Ok(json!(is_privileged(i))),
                 _ => continue,

@@ -76,6 +76,13 @@ docker run --rm --name sr-automation-b1-live --network "$NET" -v "$VOL":/cache \
   "$BIN" --ignored --exact exec::ssh_live::b1_live_ssh --nocapture 2>&1 | grep -v "^$" | tail -${B1_TAIL:-40}
 
 echo "== executor diff"
+# Accounts whose ~/.ssh (or authorized_keys) is a symlink the account planted: a key push or
+# rotation must refuse it, and root must not have written through it.
+docker exec "$SSHD" sh -c '
+  for u in b1linkdir b1linkfile; do id $u >/dev/null 2>&1 || adduser -D $u; rm -rf /home/$u/.ssh; done
+  rm -rf /etc/b1-planted /etc/b1-planted-file; mkdir /etc/b1-planted; : > /etc/b1-planted-file
+  ln -s /etc/b1-planted /home/b1linkdir/.ssh
+  mkdir /home/b1linkfile/.ssh; chown b1linkfile /home/b1linkfile/.ssh; ln -s /etc/b1-planted-file /home/b1linkfile/.ssh/authorized_keys'
 docker run --rm --name sr-automation-b1-py --network "$NET" --tmpfs /tmp \
   -v "$REPO/core/services/automation-service":/svc:ro -v "$REPO/core/libs":/libs:ro -v "$HERE":/p:ro -v "$VOL":/cache \
   -e PYTHONPATH=/svc:/ -e DB_PASSWORD=x "${COMMON[@]}" stack-automation-service \
@@ -85,3 +92,6 @@ docker run --rm --name sr-automation-b1-rs --network "$NET" --tmpfs /tmp -v "$HE
   "$BIN" --ignored --exact exec::ssh_harness::b1_executors 2>&1 | grep -E "test result|panicked" || true
 docker run --rm -v "$HERE":/p:ro -v "$VOL":/cache stack-automation-service \
   python /p/automation_exec_b1_compare.py /cache/b1-out/py.jsonl /cache/b1-out/rs.jsonl /p/automation_exec_b1_scenarios.json
+# Nothing may have been written through the planted symlinks (by either side).
+docker exec "$SSHD" sh -c 'n=$(ls -A /etc/b1-planted | wc -l); s=$(wc -c < /etc/b1-planted-file); o=$(stat -c "%U" /etc/b1-planted /etc/b1-planted-file | sort -u | tr "\n" " ")
+  echo "symlink targets: $n file(s) in the planted directory, $s byte(s) in the planted file, owner(s): $o"; [ "$n" = 0 ] && [ "$s" = 0 ] && [ "$o" = "root " ]'

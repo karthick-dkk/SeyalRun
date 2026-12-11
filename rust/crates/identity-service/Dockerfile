@@ -1,12 +1,18 @@
 # Build context: rust/   docker build -f crates/identity-service/Dockerfile -t seyalrun-identity-service-rs ./rust
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p identity-service
+# Parallel codegen jobs; lower it on a small build host (the linker is the memory peak).
+ARG CARGO_BUILD_JOBS=2
+ENV CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS
+# Cache mounts keep the registry and compiled dependencies between builds (shared by all services).
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=sr-target-bookworm,target=/src/target \
+    cargo build --release --locked -p identity-service \
+    && mkdir -p /out/bin && cp target/release/identity-service /out/bin/identity-service
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=build /src/target/release/identity-service /identity-service
+COPY --from=build /out/bin/identity-service /identity-service
 EXPOSE 8101
 # Same UID as the Python services (appuser 10001): the shared log volume and
 # identity-service.jsonl in it belong to that user.

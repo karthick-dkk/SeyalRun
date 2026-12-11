@@ -7,6 +7,7 @@ disabled by tenant policy; Graph works regardless of that policy.
 from __future__ import annotations
 
 import smtplib
+import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -14,6 +15,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ._smtptls import tls_context, tls_verify_error
 from .models import ZAMailSettings
 from .vault import VaultSealed, VaultUnavailable, open_field
 
@@ -92,13 +94,15 @@ async def _send_smtp(cfg: ZAMailSettings, to: str, subject: str, body: str,
         msg["To"] = to
         with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as smtp:
             if cfg.smtp_use_tls:
-                smtp.starttls()
+                smtp.starttls(context=tls_context(cfg.smtp_tls_verify))
             if cfg.smtp_username:
                 smtp.login(cfg.smtp_username, password)
             smtp.sendmail(cfg.from_address, [to], msg.as_string())
 
     try:
         await asyncio.to_thread(_do_send)
+    except ssl.SSLCertVerificationError as exc:
+        raise MailError(f"SMTP send failed: {tls_verify_error(exc.verify_code)}") from exc
     except Exception as exc:  # noqa: BLE001
         raise MailError(f"SMTP send failed: {exc}") from exc
 

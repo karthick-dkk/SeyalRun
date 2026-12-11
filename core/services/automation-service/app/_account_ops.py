@@ -71,9 +71,11 @@ def sudo_exec(cred: dict, script: str) -> tuple[str, str]:
     """Return (command, stdin_data) that runs ``script`` as root over a single SSH exec.
 
     - root login (or non-sudo cred): run the script directly with ``bash -s``.
-    - sudo + password credential: ``sudo -S -p '' bash -s`` — the password is supplied as
+    - sudo + password credential: ``sudo -k -S -p '' bash -s`` — the password is supplied as
       the first stdin line (sudo consumes it, bash reads the rest as the script), so a
-      password-protected sudo works without host-side NOPASSWD.
+      password-protected sudo works without host-side NOPASSWD. ``-k`` ignores a cached
+      sudo timestamp: with one, sudo would not ask, and the password line would reach
+      bash as the first line of the script.
     - sudo + key credential: ``sudo -n bash -s`` (no password available — needs NOPASSWD).
 
     The password travels only over the already-encrypted SSH channel and is never logged.
@@ -82,7 +84,7 @@ def sudo_exec(cred: dict, script: str) -> tuple[str, str]:
         return "bash -s", script
     if cred.get("secret_type") == "password":
         pw = (cred.get("secret") or {}).get("password", "")
-        return "sudo -S -p '' bash -s", f"{pw}\n{script}"
+        return "sudo -k -S -p '' bash -s", f"{pw}\n{script}"
     return "sudo -n bash -s", script
 
 
@@ -143,6 +145,63 @@ def chpasswd_script(username: str, password: str) -> str:
     """
     validate_username(username)
     return f"printf '%s\\n' {sh_quote(f'{username}:{password}')} | chpasswd\n"
+
+
+# Runs a fixed script with /bin/sh AS the account, never as root (the same shape as
+# server_policy.sh's user_sh): whatever the account does to its own home (symlinks,
+# races), the script can only reach what the account could reach anyway. Root used to
+# write "$HOME/.ssh/authorized_keys" and `chown -R` the directory itself, so a
+# symlink planted there pointed root at any file on the host.
+_USER_SH = (
+    "user_sh() {\n"
+    '  if command -v runuser >/dev/null 2>&1; then SR_HOME="$2" SR_KEY="$3" runuser -u "$1" -- /bin/sh -c "$4"\n'
+    '  else SR_HOME="$2" SR_KEY="$3" su -s /bin/sh -c "$4" "$1"; fi\n'
+    "}\n"
+)
+
+# As the account, inside its home: refuse a symlinked .ssh or authorized_keys, write a
+# temporary file next to the target and rename it into place.
+_KEYS_HEAD = (
+    "set -e\n"
+    "umask 077\n"
+    'cd -- "$SR_HOME"\n'
+    'if [ -L .ssh ]; then echo "$SR_HOME/.ssh is a symbolic link; refused" >&2; exit 1; fi\n'
+    "mkdir -p .ssh\n"
+    "chmod 700 .ssh\n"
+    'if [ -L .ssh/authorized_keys ]; then echo "$SR_HOME/.ssh/authorized_keys is a symbolic link; refused" >&2; exit 1; fi\n'
+    'if [ -e .ssh/authorized_keys ] && [ ! -f .ssh/authorized_keys ]; then '
+    'echo "$SR_HOME/.ssh/authorized_keys is not a regular file; refused" >&2; exit 1; fi\n'
+)
+_KEYS_APPEND = (
+    'if [ -f .ssh/authorized_keys ] && grep -qF -- "$SR_KEY" .ssh/authorized_keys; then exit 0; fi\n'
+    't="$(mktemp .ssh/.authorized_keys.XXXXXX)"\n'
+    'if [ -f .ssh/authorized_keys ]; then cat .ssh/authorized_keys > "$t"; fi\n'
+    "printf '%s\\n' \"$SR_KEY\" >> \"$t\"\n"
+)
+_KEYS_REPLACE = (
+    't="$(mktemp .ssh/.authorized_keys.XXXXXX)"\n'
+    "printf '%s\\n' \"$SR_KEY\" > \"$t\"\n"
+)
+_KEYS_TAIL = (
+    'chmod 600 "$t"\n'
+    'mv -f "$t" .ssh/authorized_keys\n'
+)
+
+
+def authorized_keys_script(username: str, public_key: str, replace: bool) -> str:
+    """Root-side snippet that installs ``public_key`` for ``username``: appended when
+    missing (account push) or as the only key (rotation). Everything inside the home
+    directory is done as the account; root only looks the home up. Any refusal exits
+    non-zero, so the caller never records a key the host does not have."""
+    u = sh_quote(validate_username(username))
+    inner = _KEYS_HEAD + (_KEYS_REPLACE if replace else _KEYS_APPEND) + _KEYS_TAIL
+    return (
+        _USER_SH
+        + f'sr_home="$(getent passwd {u} | cut -d: -f6)"\n'
+        + 'if [ -z "$sr_home" ] || [ ! -d "$sr_home" ] || [ -L "$sr_home" ]; then '
+        + f'echo "home directory of {u} is missing" >&2; exit 1; fi\n'
+        + f'user_sh {u} "$sr_home" {sh_quote(public_key)} {sh_quote(inner)} </dev/null\n'
+    )
 
 
 # op -> shell snippet builder (Linux). Every interpolation is quoted.

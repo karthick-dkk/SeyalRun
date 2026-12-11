@@ -745,7 +745,7 @@ async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
     Group membership sync is additive only, mirroring host-group sync: it never removes a
     membership an admin set up by hand.
     """
-    from .._pwpolicy import DEFAULT_SEED_PASSWORD
+    from .._pwpolicy import generate_initial_password
     from .settings import get_integration_value
 
     integration = await get_integration_value(session)
@@ -819,16 +819,20 @@ async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
             if user:
                 user.zabbix_userid = zu["userid"]
             else:
+                # One random password per account, returned once in this response. A
+                # shared literal here meant every synced account could be taken over by
+                # anyone who knew the default, until its owner first logged in.
+                initial_password = generate_initial_password()
                 user = ZAUser(
                     username=zu["username"],
                     display_name=zu["username"],
                     zabbix_userid=zu["userid"],
-                    password_hash=hash_password(DEFAULT_SEED_PASSWORD),
+                    password_hash=hash_password(initial_password),
                     must_change_password=True,
                     is_active=True,
                 )
                 session.add(user)
-                new_accounts.append({"username": zu["username"], "default_password": DEFAULT_SEED_PASSWORD})
+                new_accounts.append({"username": zu["username"], "default_password": initial_password})
             await session.flush()
 
         # 3. Group membership — additive only.

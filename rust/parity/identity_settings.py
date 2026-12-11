@@ -13,10 +13,11 @@ ROLES = ("user", "admin", "superadmin")
 class Sink:
     """Behaviour per port: ok (EHLO advertises STARTTLS+AUTH PLAIN LOGIN), badauth, badrcpt, badfrom, greet554, drop."""
     CAPTURE = []
-    CERT = None
+    CERTS = {}   # mode -> (cert, key); every other mode serves CERTS["ok"]
 
     def __init__(self, port, mode, host):
         self.port, self.mode = port, mode
+        self.cert = Sink.CERTS.get(mode, Sink.CERTS["ok"])
         self.srv = socket.socket(); self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("0.0.0.0", port)); self.srv.listen(16)
         threading.Thread(target=self.loop, daemon=True).start()
@@ -52,8 +53,12 @@ class Sink:
                     for e in ext: w(e)
                 elif u == "STARTTLS":
                     rec["cmds"].append("STARTTLS"); w("220 go")
-                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(*Sink.CERT)
-                    c = ctx.wrap_socket(c, server_side=True); f = c.makefile("rwb", buffering=0); tls = True
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(*self.cert)
+                    try:
+                        c = ctx.wrap_socket(c, server_side=True)
+                    except Exception:   # the client refused the certificate (how it says so differs by TLS library)
+                        rec["cmds"].append("TLS-HANDSHAKE-REFUSED"); break
+                    f = c.makefile("rwb", buffering=0); tls = True
                 elif u.startswith("AUTH PLAIN"):
                     tok = line.split(" ", 2)[2]
                     rec["cmds"].append("AUTH PLAIN " + base64.b64decode(tok).decode().replace("\0", "|"))
@@ -87,22 +92,44 @@ class Sink:
 
 
 def start_sinks():
+    """Certificates for the STARTTLS cases. The harness CA (PARITY_CA_PEM_B64 / PARITY_CA_KEY_B64, made by
+    run_identity_parity.sh) is in both services' trust store through SSL_CERT_FILE. Each bad certificate breaks
+    exactly ONE property, because OpenSSL and rustls check them in different orders:
+      ok          issued by the CA for the sink's host name
+      untrusted   self-signed, right name
+      wrongname   issued by the CA for another name
+      expired     issued by the CA for the right name, expired an hour ago"""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.asymmetric import ec
     import datetime
-    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "sink")])
-    now = datetime.datetime.utcnow()
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key())
-            .serial_number(1).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=2))
-            .sign(k, hashes.SHA256()))
+    ca = x509.load_pem_x509_certificate(base64.b64decode(os.environ["PARITY_CA_PEM_B64"]))
+    ca_key = serialization.load_pem_private_key(base64.b64decode(os.environ["PARITY_CA_KEY_B64"]), None)
+    now = datetime.datetime.now(datetime.timezone.utc)
     d = tempfile.mkdtemp()
-    cp, kp = d + "/c.pem", d + "/k.pem"
-    open(cp, "wb").write(cert.public_bytes(serialization.Encoding.PEM))
-    open(kp, "wb").write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
-    Sink.CERT = (cp, kp)
-    ports = {2601: "ok", 2602: "badauth", 2603: "badrcpt", 2604: "badfrom", 2605: "greet554", 2606: "drop", 2607: "nostarttls"}
+
+    def leaf(tag, san, signer=None, expired=False):
+        k = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "sink-" + tag)])
+        b = (x509.CertificateBuilder().subject_name(name).issuer_name(ca.subject if signer else name).public_key(k.public_key())
+             .serial_number(x509.random_serial_number())
+             .not_valid_before(now - datetime.timedelta(days=2))
+             .not_valid_after(now - datetime.timedelta(hours=1) if expired else now + datetime.timedelta(days=2))
+             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+             .add_extension(x509.SubjectAlternativeName([x509.DNSName(san)]), critical=False)
+             .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()), critical=False))
+        if signer:
+            b = b.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.public_key()), critical=False)
+        cert = b.sign(signer or k, hashes.SHA256())
+        cp, kp = f"{d}/{tag}.pem", f"{d}/{tag}.key"
+        open(cp, "wb").write(cert.public_bytes(serialization.Encoding.PEM))
+        open(kp, "wb").write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        return cp, kp
+    host = sink_host()
+    Sink.CERTS = {"ok": leaf("ok", host, ca_key), "untrusted": leaf("untrusted", host),
+                  "wrongname": leaf("wrongname", "another-host.parity.example", ca_key), "expired": leaf("expired", host, ca_key, expired=True)}
+    ports = {2601: "ok", 2602: "badauth", 2603: "badrcpt", 2604: "badfrom", 2605: "greet554", 2606: "drop", 2607: "nostarttls",
+             2608: "untrusted", 2609: "wrongname", 2610: "expired"}
     for p, m in ports.items():
         Sink(p, m, "")
     return ports
@@ -155,13 +182,13 @@ def mkuser(side, role="superadmin", pw="pt-Passw0rd!"):
 
 def reset_mail():
     pg("update za_mail_settings set provider='',enabled=false,from_address='',from_name='',smtp_host='',smtp_port=587,"
-       "smtp_username='',smtp_password='',smtp_password_dek=null,smtp_use_tls=true,graph_tenant_id='',graph_client_id='',"
+       "smtp_username='',smtp_password='',smtp_password_dek=null,smtp_use_tls=true,smtp_tls_verify=true,graph_tenant_id='',graph_client_id='',"
        "graph_client_secret='',graph_client_secret_dek=null,graph_sender_upn=''", write=True)
 
 
 def mail_row(n):
     r = pg("select provider,enabled,from_address,from_name,smtp_host,smtp_port,smtp_username,smtp_password='' as nopw,"
-           "smtp_password_dek is null as nodek,smtp_use_tls,graph_tenant_id,graph_client_id,graph_client_secret='' as nosecret,"
+           "smtp_password_dek is null as nodek,smtp_use_tls,smtp_tls_verify,graph_tenant_id,graph_client_id,graph_client_secret='' as nosecret,"
            "graph_sender_upn from za_mail_settings limit 1")
     return n.o(r[0]) if r else None
 
@@ -301,6 +328,18 @@ def run(h):
         out += [P({"provider": "smtp", "smtp_password": "••••••••", "graph_client_secret": "••••••••", "smtp_port": "587"}), mail_row(n), G()]
         out += [P({"smtp_password": None}), mail_row(n), P({"smtp_password": ""}), mail_row(n), G()]
         out += [P({"provider": "x" * 11}), P({"smtp_port": "abc"}), P({"smtp_port": 10**12}), P({"enabled": "perhaps"}), P({"smtp_password": 5}), G()]
+        # smtp_tls_verify: on unless switched off explicitly; a PUT without it puts it back on (like every other field)
+        reset_mail()
+        d0 = side.req("GET", "/api/v1/settings/mail", user=U(side), role="admin").json()
+        off = side.req("PUT", "/api/v1/settings/mail", json={"provider": "smtp", "smtp_tls_verify": False}, user=U(side), role="superadmin").json()
+        row_off = mail_row(n)
+        on = side.req("PUT", "/api/v1/settings/mail", json={"provider": "smtp"}, user=U(side), role="superadmin").json()
+        out += [d0.get("smtp_tls_verify"), off.get("smtp_tls_verify"), row_off, on.get("smtp_tls_verify"), mail_row(n),
+                list(d0).index("smtp_tls_verify") - list(d0).index("smtp_use_tls"),
+                P({"smtp_tls_verify": "perhaps"}), P({"smtp_tls_verify": None}), P({"smtp_use_tls": "x", "smtp_tls_verify": "y", "graph_tenant_id": 5})]
+        h.check(f"smtp_tls_verify defaults to true, can be switched off, and comes back on when left out ({side.name})",
+                d0.get("smtp_tls_verify") is True and off.get("smtp_tls_verify") is False and row_off["smtp_tls_verify"] is False and on.get("smtp_tls_verify") is True,
+                f"{d0.get('smtp_tls_verify')} {off.get('smtp_tls_verify')} {row_off} {on.get('smtp_tls_verify')}")
         reset_mail()
         return out
     h.scenario("settings mail flow", mail)
@@ -319,12 +358,29 @@ def run(h):
     for label, kw in {
         "plain": {}, "tls": dict(use_tls=True), "badauth": dict(mode_port=2602), "badrcpt": dict(mode_port=2603), "badfrom": dict(mode_port=2604),
         "greet554": dict(mode_port=2605), "dropped": dict(mode_port=2606), "nostarttls": dict(mode_port=2607, use_tls=True),
+        "tls-untrusted": dict(mode_port=2608, use_tls=True), "tls-wrongname": dict(mode_port=2609, use_tls=True),
+        "tls-expired": dict(mode_port=2610, use_tls=True),
+        "tls-untrusted-verify-off": dict(mode_port=2608, use_tls=True, extra={"smtp_tls_verify": False}),
+        "tls-wrongname-verify-off": dict(mode_port=2609, use_tls=True, extra={"smtp_tls_verify": False}),
         "refused": dict(mode_port=2699), "noauth": dict(user=""), "unicode-name": dict(subject_from=("Zoë Çelik", "z@example.org")),
         "long-unicode-name": dict(subject_from=("Zoë " + "very long display name " * 6, "z@example.org")),
         "unicode-to": dict(to="é@example.org"), "newline-to": dict(to="a@b.c\nBcc: x@y.z"), "dotline": dict(to="a@b.c"),
         "pw-unicode": dict(extra={"smtp_password": "pässwörd✓"}), "pw-plain": dict(extra={"smtp_password": "plainpw"}),
     }.items():
-        h.scenario(f"mail test smtp {label}", lambda side, n, kw=kw: mail_test(side, n, **kw))
+        o = h.scenario(f"mail test smtp {label}", lambda side, n, kw=kw: mail_test(side, n, **kw))
+        # STARTTLS: absolute outcomes, not just "both sides alike"
+        why = {"tls-untrusted": "the certificate is not issued by a trusted authority", "tls-wrongname": "the certificate does not match the server name",
+               "tls-expired": "the certificate has expired"}.get(label)
+        for name, (status, j, recs) in zip(("python", "rust"), o):
+            cmds = [c for r in recs for c in r["cmds"]]
+            after = cmds[cmds.index("STARTTLS") + 1:] if "STARTTLS" in cmds else None
+            if why:
+                h.check(f"STARTTLS {label}: {name} refuses the server and sends nothing after STARTTLS",
+                        status == 200 and j.get("ok") is False and j.get("error") == f"SMTP send failed: server certificate verification failed: {why}"
+                        and after == ["TLS-HANDSHAKE-REFUSED"] and not any(r["data"] for r in recs), f"{status} {j} {cmds}")
+            elif label in ("tls", "tls-untrusted-verify-off", "tls-wrongname-verify-off"):
+                h.check(f"STARTTLS {label}: {name} delivers over TLS",
+                        status == 200 and j.get("ok") is True and after and any(c.startswith("AUTH PLAIN") for c in after) and any(r["data"] for r in recs), f"{status} {j} {cmds}")
 
     # cross-open: Python-sealed value opened by Rust and vice versa
     from app.vault import encrypt

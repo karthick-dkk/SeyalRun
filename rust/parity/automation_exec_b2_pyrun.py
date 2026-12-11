@@ -18,6 +18,7 @@ import urllib.request
 from libs.pluginbase import RunRequest
 
 from app import _masking
+from app.config import get_settings
 from app.plugins.executors.ansible_playbook import AnsiblePlaybookExecutor, run_ansible_playbook
 from app.plugins.executors.salt_ssh import SaltSshCommandExecutor, SaltSshStateExecutor
 
@@ -78,6 +79,11 @@ async def run_one(sc):
     http("POST", "/__scenario", sc.get("inventory", {}))
     open(LOG, "w").close()
     os.environ["PATH"] = sc.get("path", BASE_PATH)
+    # The scenario's own setting, read once into the cached settings and kept out of the children's environment.
+    os.environ["SSH_KNOWN_HOSTS_PATH"] = sc.get("known_hosts", "")
+    get_settings.cache_clear()
+    get_settings()
+    del os.environ["SSH_KNOWN_HOSTS_PATH"]
     lines = []
     direct = sc["executor"] == "run_ansible_playbook"
     if direct:

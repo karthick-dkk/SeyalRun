@@ -32,7 +32,6 @@ from app.main import app  # noqa: E402
 RS = os.environ.get("RS_URL", "")
 SRC = os.environ.get("RS_SRC", "/rs-src")
 PRIV = os.environ.get("GATEWAY_TEST_PRIV", "")
-DOCS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 
 def norm(path):
@@ -42,8 +41,6 @@ def norm(path):
 py_http, py_ws = set(), set()
 for r in app.routes:
     path = getattr(r, "path", "")
-    if path in DOCS:
-        continue
     methods = getattr(r, "methods", None)
     if methods:
         for m in methods - {"HEAD"}:
@@ -57,7 +54,8 @@ for r in app.routes:
 main_rs = open(f"{SRC}/main.rs").read()
 table = main_rs[main_rs.index("const ROUTES"):]
 table = table[:table.index("];")]
-rs_http = set(re.findall(r'\(\s*"([A-Z]+)",\s*"([^"]+)",', table))
+# HEAD rows (FastAPI's docs routes are plain Starlette routes, which serve HEAD) are left out on both sides
+rs_http = {(m, p) for m, p in re.findall(r'\(\s*"([A-Z]+)",\s*"([^"]+)",', table) if m != "HEAD"}
 wsfn = main_rs[main_rs.index("fn ws_target"):]
 wsfn = wsfn[:wsfn.index("\n}\n")]
 rs_ws = set(re.findall(r'match_path\("([^"]+)"', wsfn))
@@ -151,7 +149,6 @@ for path in sorted(rs_ws):
     if norm(path) not in pywn:
         print(f"EXTRA   WS     {path}")
         extra.append(("WS", path))
-print("not ported by design: /openapi.json /docs /docs/oauth2-redirect /redoc (FastAPI's generated API docs)")
 fails += len(missing) + len(extra)
 print(f"routes: {len(py_http) + len(py_ws)}  missing: {len(missing)}  extra: {len(extra)}  FAILS: {fails}")
 sys.exit(1 if fails else 0)

@@ -309,7 +309,8 @@ pub async fn import_playbook(c: &Ctx, raw: &[u8]) -> Res<Response> {
         Ok(r) => r,
         Err(e) => {
             // Python chains the httpx error (`from exc`); the cause is kept for the operator here too.
-            eprintln!("import-playbook: GitHub request failed: {e:?}");
+            // The URL (and any query string) stays out of the log.
+            eprintln!("import-playbook: GitHub request failed: {:?}", e.without_url());
             return http(502, "could not reach GitHub");
         }
     };
@@ -558,12 +559,10 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     let body = read_body(&c.headers, raw)?;
     let mut d = Deps::new(c);
     d.service_token()?;
+    // A signed-in person must be behind a run (the route's own dependency, so it runs before
+    // the handler's parameters are resolved).
+    d.require_user()?;
     let user_id = d.user_id();
-    // Hardening beyond Python (which only requires the X-User-Id header to be present): an
-    // empty identity is refused.
-    if d.errs.is_empty() {
-        d.require_user()?;
-    }
     let parsed = parse_run(&body, &mut d.errs);
     d.finish()?;
     let payload = parsed.ok_or(Fail::Unhandled)?;
