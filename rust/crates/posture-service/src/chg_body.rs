@@ -165,8 +165,8 @@ impl<'a> F<'a> {
     }
 }
 
-fn model_type(loc: Loc, v: &Value, class: &str) -> VErr {
-    VErr::new("model_type", loc, format!("Input should be a valid dictionary or instance of {class}"), v.clone()).with_ctx(json!({"class_name": class}))
+fn model_type(loc: Loc, v: &Value, _class: &str) -> VErr {
+    VErr::new("model_attributes_type", loc, "Input should be a valid dictionary or object to extract fields from", v.clone())
 }
 
 /// PeopleSpec / StepSpec at `loc`; returns `model_dump()`.

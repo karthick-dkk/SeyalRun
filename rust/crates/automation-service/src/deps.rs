@@ -86,7 +86,7 @@ impl<'a> Deps<'a> {
             uid.as_deref(),
             tok.as_deref(),
         )
-        .map_err(|r| Fail::Http(r.status, r.detail))
+        .map_err(|r| Fail::Http(r.status, py_issuer_repr(&r.detail)))
     }
 
     /// `internal_caller(*allowed)`: an X-Caller-Token signed with the calling service's OWN key.
@@ -116,7 +116,7 @@ impl<'a> Deps<'a> {
             allowed,
         ) {
             Ok(_) => Ok(()),
-            Err(e) => http(403, format!("caller not accepted: {e}")),
+            Err(e) => http(403, py_issuer_repr(&format!("caller not accepted: {e}"))),
         }
     }
 
@@ -128,4 +128,20 @@ impl<'a> Deps<'a> {
             Err(Fail::Validation(self.errs))
         }
     }
+}
+
+/// sr-servicetoken renders the refused issuer as JSON (`"x" may not call this route`); Python's
+/// verify_signed uses repr (`'x' may not call this route`). Rewritten here until the shared crate
+/// is fixed.
+fn py_issuer_repr(msg: &str) -> String {
+    const PRE: &str = "caller not accepted: ";
+    const POST: &str = " may not call this route";
+    if let Some(mid) = msg.strip_prefix(PRE).and_then(|m| m.strip_suffix(POST)) {
+        if mid != "None" {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(mid) {
+                return format!("{PRE}{}{POST}", crate::pyval::py_repr(&v));
+            }
+        }
+    }
+    msg.to_string()
 }

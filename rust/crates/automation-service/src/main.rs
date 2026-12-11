@@ -269,12 +269,15 @@ async fn plugins(c: &Ctx) -> Res<Response> {
         .iter()
         .map(|(_, e)| {
             json!({
-                "kind": "executor",
+                "axis": "executors",
+                "axis_label": "Automation executors",
                 "name": e.name(),
+                "service": SERVICE,
                 "module": e.module(),
                 "class": e.class(),
-                "service": SERVICE,
                 "summary": e.summary(),
+                "togglable": true,
+                "locked_reason": "",
             })
         })
         .collect();

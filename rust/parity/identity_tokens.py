@@ -91,7 +91,12 @@ def run(h):
         # the stored hash is the peppered token: the Python verifier accepts what either side stored
         from app.security import verify_pat
         o.append(["python verify_pat accepts every stored hash", all(verify_pat(m["token"], pg("select token_hash from za_api_tokens where id=$1", m["id"])[0]["token_hash"]) for m in made)])
-        lst = lambda who: (lambda ob: (ob.update(body=sorted(ob["body"], key=lambda r: r["name"])) if isinstance(ob["body"], list) else None, ob)[1])(tok_obs(h, side, n, side.req("GET", P, **who)))
+        lst = lambda who: (lambda ob: (ob.update(body=sorted(ob["body"], key=lambda r: r["name"])) if isinstance(ob["body"], list) else None, ob)[1])(tok_obs(h, side, n, _by_age(side.req("GET", P, **who))))
+        def _by_age(r):   # the list has no ORDER BY (heap order): put it in creation order before ids are numbered
+            j = r.json()
+            if isinstance(j, list):
+                r.text = json.dumps(sorted(j, key=lambda x: (x.get("created_at") or "", x.get("name") or "")))
+            return r
         o.append(lst(U)); o.append(lst(O))
         other = mk({"name": f"pt-other-{t}", "scopes": names[:1]}, O).json()
         o.append(go(h, side, n, "DELETE", f"{P}/{other['id']}", **U))            # someone else's token: not found

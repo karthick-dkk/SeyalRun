@@ -112,6 +112,23 @@ fn pw(p: &str) -> Value {
 /// relative to the reader, or whether output leaves before the session is killed).
 const TIMING: &[&str] = &["rc-killed", "killed-session", "hs-killed", "hs-argv", "hs-exit", "hs-blank", "hs-signal"];
 
+/// A host-session case that differs from the record only by empty line(s) at the very end: the
+/// "" asyncssh's reader yields when the EOF is not there yet (see `HostSession::run_in`), which
+/// is timing on both sides.
+fn only_trailing_blank(case: &str, got: &Value, want: &serde_json::Map<String, Value>) -> bool {
+    fn trimmed(v: Option<&Value>) -> Option<Vec<Value>> {
+        let mut a = v?.as_array()?.clone();
+        while a.last() == Some(&json!("")) {
+            a.pop();
+        }
+        Some(a)
+    }
+    case.starts_with("hs-")
+        && want.iter().all(|(k, wv)| k == "case" || k == "lines" || got.get(k) == Some(wv))
+        && trimmed(got.get("lines")).is_some()
+        && trimmed(got.get("lines")) == trimmed(want.get("lines"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore]
 async fn b1_live_ssh() {
@@ -228,7 +245,7 @@ async fn b1_live_ssh() {
     let hashed = |name: &str| {
         use hmac::{Hmac, Mac};
         let mut salt = [0u8; 20];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut salt);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut salt);
         let mut m = Hmac::<sha1::Sha1>::new_from_slice(&salt).unwrap();
         m.update(name.as_bytes());
         let b = base64::engine::general_purpose::STANDARD;
@@ -290,7 +307,7 @@ async fn b1_live_ssh() {
         }
         if diff.is_empty() {
             same += 1;
-        } else if TIMING.contains(&case.as_str()) {
+        } else if TIMING.contains(&case.as_str()) || only_trailing_blank(case, &g, w) {
             timing.push(format!("{case}: {}", diff.join("; ")));
         } else {
             bad.push(format!("{case}: {}", diff.join("; ")));

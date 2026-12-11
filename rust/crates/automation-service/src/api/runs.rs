@@ -155,8 +155,7 @@ pub async fn get_run_route(c: &Ctx, id: &str) -> Res<Response> {
 pub async fn cancel_run(c: &Ctx, id: &str) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
-    // Hardening beyond Python: a signed-in person must be behind a cancel.
-    d.require_user()?;
+    // Like Python (job_runs.py cancel_run): no user is required, only the service token.
     d.finish()?;
     let Some(run) = get_run(&c.s.db, id).await? else {
         return http(404, "Not Found");
@@ -219,10 +218,6 @@ pub async fn rerun(c: &Ctx, id: &str) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
     let user_id = d.user_id();
-    // Hardening beyond Python: a signed-in person must be behind a re-run.
-    if d.errs.is_empty() {
-        d.require_user()?;
-    }
     d.finish()?;
     let Some(orig) = get_run(&c.s.db, id).await? else {
         return http(404, "Not Found");

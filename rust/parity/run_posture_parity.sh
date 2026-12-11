@@ -93,6 +93,6 @@ if diff -q <(sort "$T/routes.py") <(sort "$T/routes.rs") >/dev/null; then echo "
 docker exec sr-pos-p-rs /bin/sh -c "$RS_BIN --healthcheck" && echo "rust --healthcheck: exit 0" >&2 || { echo "FAIL rust --healthcheck" >&2; RC=1; }
 run_diff "" main || RC=1
 [ -n "$PHASES" ] || run_diff -nk nokey || RC=1
-echo "TOTAL CHECKS: $(cat "$T"/out.* | grep -c '^\(PASS\|FAIL\)')  FAIL LINES: $(cat "$T"/out.* | grep -c '^FAIL')  UNPORTED: $(cat "$T"/out.* | grep -c '^UNPORTED')  KNOWN-DIFF: $(cat "$T"/out.* | grep -c '^KNOWN-DIFF')"
+echo "TOTAL CHECKS: $(cat "$T"/out.* | grep -c '^\(PASS\|FAIL\) ')  FAIL LINES: $(cat "$T"/out.* | grep -c '^FAIL ')  UNPORTED: $(cat "$T"/out.* | grep -c '^UNPORTED')  KNOWN-DIFF: $(cat "$T"/out.* | grep -c '^KNOWN-DIFF')"
 echo "FAILS: $RC"
 exit $RC

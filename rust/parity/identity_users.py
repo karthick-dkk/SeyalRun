@@ -113,6 +113,7 @@ def run(h):
                 if isinstance(j, list):   # global lists: the other side's fixtures are not this side's business
                     other = TAGRE["rs" if side.tag == "py" else "py"]
                     j = [x for x in j if not other.search(json.dumps(x))]
+                    j.sort(key=lambda x: json.dumps([x.get("username"), x.get("name")]) if isinstance(x, dict) else "")   # no ORDER BY in either service
                 o = h.obs(side, r, n, body=False)
                 o["body"] = n.o(j) if j is not None else n.s(r.text)
                 if p.endswith("/") or "/users/" == p[-7:]:

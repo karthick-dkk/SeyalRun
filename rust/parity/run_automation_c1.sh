@@ -21,6 +21,7 @@ T=$(mktemp -d)
 CONTAINERS="$P-py $P-rs $P-pyb $P-rsb $P-stub-py $P-stub-rs $P-redis"
 psql() { docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -q -U "$DBU" -d postgres "$@"; }
 cleanup() {
+  [ -n "${C1_LOGS:-}" ] && docker logs $P-rs > "$C1_LOGS" 2>&1 || true
   docker rm -f $CONTAINERS >/dev/null 2>&1 || true
   for d in $DBS; do psql -c "DROP DATABASE IF EXISTS $d WITH (FORCE)" >/dev/null 2>&1 || true; done
   rm -rf "$T"

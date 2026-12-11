@@ -154,6 +154,11 @@ pub async fn delete_project(c: &Ctx, id: &str) -> Res<Response> {
 pub fn no_content() -> Response {
     let mut r = Response::new(Body::empty());
     *r.status_mut() = axum::http::StatusCode::NO_CONTENT;
+    // FastAPI answers a 204 route with an empty JSONResponse: the media type is still sent.
+    r.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
     r
 }
 

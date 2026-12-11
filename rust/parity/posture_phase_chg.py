@@ -35,6 +35,9 @@ def _iso(delta_h, tz="+05:30"):
 
 def _mask_s(v, hm):
     v = _TOKRX.sub("token=<TOK>", v)
+    v = TS.sub("<TS>", v)
+    v = _re.sub(r"\b[0-9a-f]{64}\b", "<H64>", v)
+    v = _re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "<LT>", v)
     return _HMRX.sub("<HM>", v) if hm else v
 
 
@@ -107,11 +110,23 @@ async def _chg_dump():
     return tabs, await dump(tabs)
 
 
-def chg_db(name):
+def _by_cr(rows):
+    """The engine walks the live CRs in heap order (its SELECT has no ORDER BY), so the global id
+    sequence of engine-written rows may interleave differently: compare per CR, in id order."""
+    if not rows or "change_id" not in rows[0]:
+        return rows
+    return [{k: v for k, v in r.items() if k != "id"} for r in sorted(rows, key=lambda r: (r["change_id"], r.get("id") or 0))]
+
+
+def chg_db(name, per_cr=False):
     tabs, d = asyncio.run(_chg_dump())
     for t, _ in tabs:
-        a, b = ordered(_mask(d["py"][t])), ordered(_mask(d["rs"][t]))
-        report(a == b, f"db {name}: {t}", f"\n     py={a[:3000]}\n     rs={b[:3000]}")
+        pa, pb = _mask(d["py"][t]), _mask(d["rs"][t])
+        if per_cr:
+            pa, pb = _by_cr(pa), _by_cr(pb)
+        a, b = ordered(pa), ordered(pb)
+        diff = [(i, x, y) for i, (x, y) in enumerate(zip(pa, pb)) if x != y][:4]
+        report(a == b, f"db {name}: {t}", f"rows py={len(pa)} rs={len(pb)} first diffs: {diff}")
 
 
 def _policy_ids():
@@ -379,7 +394,7 @@ INSERT INTO posture_change_requests (title,activity,change_type,status,status_re
         log = [e for e in noise(s.log()) if e["path"] != "/api/v1/internal/settings/platform"]
         calls[k] = sorted(ordered(x) for x in s.norm(_mask(log, True)))
     report(calls["py"] == calls["rs"], "chg engine: upstream calls", f"\n     py={calls['py']}\n     rs={calls['rs']}")
-    chg_db("after engine")
+    chg_db("after engine", per_cr=True)
 
 
 async def _engine_done():

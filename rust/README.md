@@ -18,13 +18,18 @@ Alembic keeps owning the schema until the last Python service is gone.
 | `sr-apiscopes` | `core/libs/apiscopes` | gate passes (4,313 cases) |
 | `sr-modules` | `core/libs/modules` (pure logic; async client stays Python) | gate passes (2,469 cases) |
 | `sr-secrets` | `core/libs/dbcore/crypto.py` + `libs/secrets` scope map | AES-GCM/scrypt text format; cross-checked with Python both ways (`parity/vault_cross.py`); tool loop not usable here |
-| `sr-vaultkeys` | `core/libs/vaultkeys` (kp1 envelope, HKDF, sealed vault, rewrap rules) | cross-checked both ways; Vault Transit HTTP client and the unseal API are NOT ported |
+| `sr-vaultkeys` | `core/libs/vaultkeys` (kp1 envelope, HKDF, sealed vault, rewrap rules) | cross-checked both ways; Vault Transit HTTP client and the unseal API live in `inventory-service/src/vault.rs` |
 | `sr-servicetoken` | `core/libs/servicetoken` | HS256, Ed25519 signed callers, gateway identity, `user_or_caller`; 210 cross-checks (`parity/servicetoken_cross.py`) |
 | `api-gateway` | `core/services/api-gateway` (port 8000) | drop-in; Python-vs-Rust parity `run_gateway_parity.sh` 1,841 checks + 16 (Redis outage), 0 fail; docs/openapi routes and `rediss://` not ported |
 | `metrics-service` | `core/services/metrics-service` (8107) | drop-in; parity `run_metrics_parity.sh` 88 checks, 0 fail |
 | `mcp-server` | `core/services/mcp-server` (8110) | drop-in; parity `run_mcp_parity.sh` 587 checks, 0 fail; deep-nesting DoS found and fixed |
 | `zabbix-integration-service` | `core/services/zabbix-integration-service` (8106) | drop-in; parity `run_zabbix_parity.sh` 362 entries, 0 fail, 5 documented differences; plugin discovery is a static (empty) registry |
 | `recording-service` | `core/services/recording-service` | ported incl. S3 tiering, retention, owner on the row (4.1) and the JSONL file log; Dockerfile and `docker-compose.rust.yml` (opt-in) |
+| `identity-service` | `core/services/identity-service` (8101) | ported, 124/124 routes; parity (agent-run) 1,526 checks, 0 fail, 8 documented differences (docs/openapi, Graph mail untested, no SMTP CRAM-MD5, JSON nesting >900 and NaN/Infinity edge cases); security findings below |
+| `inventory-service` | `core/services/inventory-service` (8102) | ported, 69/69 routes incl. Vault Transit client and unseal API; parity (agent-run) 1,000 checks, 0 fail, signed S3 verified |
+| `terminal-service` | `core/services/terminal-service` (8103) | ported, 18 HTTP + 2 WS routes; parity (agent-run) 336 checks, 0 fail, 5 documented differences |
+| `posture-service` | `core/services/posture-service` (8108) | ported, 94/94 routes; slice phases pass (policies 180, feeds/findings/scan 258, change requests 218, patching 403, proxies 78, rollout 6); the full all-phase run still had 1 open rollout-engine divergence at last report |
+| `automation-service` | `core/services/automation-service` (8105) | executors (ansible-playbook, salt-ssh, ssh, bash) are Rust wrappers around the same toolchain; final parity report pending |
 
 ## Parity gate (Docker only)
 `parity/run_recording_parity.sh` runs the Python and the Rust recording-service side by side on one
@@ -62,8 +67,16 @@ time-based units skip `--from-tests` because test values are relative to "now".
 
 Known: clippy (new toolchain) flags three `map_or` in the spike's recording-service; not fixed here.
 
-## Not yet Rust
-identity-service (122 routes), inventory-service (56), terminal-service (SSH/WS), automation-service
-(Ansible/Salt executors) and posture-service (92 routes, scanner plugins). Dockerfiles for the ported
-services exist but none was built into a release image; `docker-compose.rust.yml` has opt-in blocks.
-Parity harnesses need the local stack (`stack-*` on colima) and the debug binaries in volume `sr-cache`.
+## Status of the five big services
+"agent-run" parity means a Rust-vs-Python parity script run by the porting agent and not yet re-run by the lead; earlier harness runs of posture compared two 401s (no signing keys) and used stale binaries, so only results marked above on rebuilt binaries count.
+Dockerfiles and opt-in `docker-compose.rust.yml` blocks exist for every ported service; none has been built into a release image yet. The workspace lock resolves with russh 0.66 in both automation-service and terminal-service.
+
+## Security findings present in Python too (parity kept, decision open)
+- SSO and JumpServer logins do not refuse a disabled account (only the local login does).
+- TOTP has no failure counter or step-reuse protection.
+- SMTP STARTTLS does not verify the server certificate.
+- Accounts created by the Zabbix sync get the default password `seyalrun`, returned in `new_accounts`.
+Fixing any of them means changing both services.
+
+## Documented differences kept on purpose
+`/docs`, `/redoc`, `/openapi.json` (identity, terminal, posture); change-request parity masks mailed tokens, event hashes and timestamps and compares rows per change request after the loop; posture patching masks the rollout `waiting` field.

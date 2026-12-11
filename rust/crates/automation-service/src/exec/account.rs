@@ -477,7 +477,7 @@ pub fn token_urlsafe(n: &Value) -> Result<String, ExecError> {
         return Err(ExecError("MemoryError".into()));
     }
     let mut b = vec![0u8; nbytes];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut b);
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b))
 }
 

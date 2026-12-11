@@ -1083,23 +1083,34 @@ async fn step_release(x: &mut Sess, r: &Row, rh: &mut Row) -> R<bool> {
 }
 
 async fn step_rollback(x: &mut Sess, r: &Row, rh: &mut Row) -> R<bool> {
-    let changes: Vec<Value> = match rh.data("changes") {
-        Value::Array(a) => a.iter().filter(|c| truthy(g(c, "old")) && truthy(g(c, "new"))).cloned().collect(),
-        _ => vec![],
-    };
+    // Python indexes c["old"], c["new"], c["name"], c["arch"]: a missing key is a KeyError, which
+    // aborts the host step uncommitted (the host stays running), not a StepFailed.
+    fn key(c: &Value, k: &str) -> R<Value> {
+        match c.get(k) {
+            Some(v) => Ok(v.clone()),
+            None => other(format!("KeyError: '{k}'")),
+        }
+    }
+    let mut changes: Vec<Value> = vec![];
+    if let Value::Array(a) = rh.data("changes") {
+        for c in a.iter() {
+            if truthy(&key(c, "old")?) && truthy(&key(c, "new")?) {
+                changes.push(c.clone());
+            }
+        }
+    }
     if changes.is_empty() {
         return failed("there is no recorded package change to roll back");
     }
     let plan = host_plan(r, &rh.s("host_id"))?;
     let mode = if truthy(g(&plan, "repos")) { "managed" } else { "host" };
-    let pk: Vec<Value> = changes
-        .iter()
-        .map(|c| {
-            let arch = g(c, "arch");
-            let a = if matches!(arch.as_str(), Some("all") | Some("noarch")) { json!("") } else { arch.clone() };
-            json!({"name": g(c, "name"), "arch": a, "version": g(c, "old")})
-        })
-        .collect();
+    let mut pk: Vec<Value> = vec![];
+    for c in changes.iter() {
+        let name = key(c, "name")?;
+        let arch = key(c, "arch")?;
+        let a = if matches!(arch.as_str(), Some("all") | Some("noarch")) { json!("") } else { arch.clone() };
+        pk.push(json!({"name": name, "arch": a, "version": key(c, "old")?}));
+    }
     let Some(run) = host_job(x, r, rh, "rollback", "package_ops", "rollback", json!({"repo_mode": mode, "packages": pk})).await? else { return Ok(false) };
     if status_of(&run) != "success" {
         return failed(format!("the rollback failed: {}", tail(&run, 3)));

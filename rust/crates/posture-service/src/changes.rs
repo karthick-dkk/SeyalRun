@@ -1055,13 +1055,18 @@ async fn email_action(c: &Ctx) -> Res<Response> {
     Ok(page(&title, &format!("{vb}: {}. Check the details, then confirm.", core::status_or(&cr.s("status"))), &format!("<table>{rows}</table>{form}")))
 }
 
-fn form_of(c: &Ctx, raw: &[u8]) -> Vec<(String, String)> {
-    let ct = crate::fapi::header_str(&c.headers, "content-type").unwrap_or_default();
-    let main = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if main == "application/x-www-form-urlencoded" {
-        return form_urlencoded::parse(raw).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    }
-    vec![]
+/// `await request.form()`: urlencoded or multipart (Starlette's parser, shared with the scan upload).
+/// A file part reads as its filename (KNOWN-DIFF: Python would str() the UploadFile).
+fn form_of(c: &Ctx, raw: &[u8]) -> Res<Vec<(String, String)>> {
+    use crate::scanning::multipart::{read_form, FormVal};
+    let f = read_form(&c.headers, raw)?;
+    Ok(f.items
+        .into_iter()
+        .map(|(k, v)| match v {
+            FormVal::Text(t) => (k, t),
+            FormVal::File { filename, .. } => (k, filename),
+        })
+        .collect())
 }
 
 async fn email_action_confirm(c: &Ctx, raw: &[u8]) -> Res<Response> {
@@ -1071,7 +1076,13 @@ async fn email_action_confirm(c: &Ctx, raw: &[u8]) -> Res<Response> {
         Valid::Page(p) => return Ok(p),
         Valid::Ok(t, cr, u) => (t, cr, u),
     };
-    let form = form_of(c, raw);
+    let form = match form_of(c, raw) {
+        Ok(f) => f,
+        Err(e) => {
+            drop(tx);
+            return Err(e);
+        }
+    };
     let get = |k: &str| form.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
     let note = clip(py_strip(&get("note")), 2000);
     let action = crate::db::s(&tok, "action");

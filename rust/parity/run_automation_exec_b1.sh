@@ -34,6 +34,13 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$SSHD"; then
     -e USER_NAME=tester -e USER_PASSWORD="$PASS" -e SUDO_ACCESS=true lscr.io/linuxserver/openssh-server >/dev/null
   for _ in $(seq 60); do docker exec "$SSHD" sh -c 'nc -z 127.0.0.1 2222' 2>/dev/null && break; sleep 1; done
   docker exec "$SSHD" sh -c 'apk add --no-cache bash shadow >/dev/null 2>&1 || true'
+  # sudo prints its lecture once per user: without this only the side that runs first sees it.
+  docker exec "$SSHD" sh -c 'echo "Defaults lecture=never" > /etc/sudoers.d/00-nolecture; chmod 440 /etc/sudoers.d/00-nolecture'
+  # OpenSSH >= 9.8 penalises a source after failed logins / aborted handshakes and then drops its
+  # connections; the replay makes many of both from one address.
+  docker exec "$SSHD" sh -c 'printf "PerSourcePenalties no\nMaxStartups 200:30:400\n" >> /config/sshd/sshd_config; kill $(pgrep -o sshd.pam)'
+  sleep 2
+  for _ in $(seq 60); do docker exec "$SSHD" sh -c 'nc -z 127.0.0.1 2222' 2>/dev/null && break; sleep 1; done
 fi
 HOSTKEY=$(docker exec "$SSHD" sh -c 'cut -d" " -f1-2 /config/ssh_host_keys/ssh_host_ed25519_key.pub')
 docker rm -f sr-automation-b1-redis sr-automation-b1-inv >/dev/null 2>&1 || true
@@ -54,8 +61,7 @@ import asyncssh, base64, os
 os.makedirs("/cache/b1-out", exist_ok=True)
 open("/cache/b1-out/key.pem", "w").write(asyncssh.generate_private_key("ssh-ed25519").export_private_key().decode())
 der = bytes.fromhex("302e020100300506032b657004220420") + bytes(range(1, 33))
-open("/cache/b1-out/signing", "w").write(base64.b64encode(der).decode())
-os.chmod("/cache/b1-out", 0o777)'
+open("/cache/b1-out/signing", "w").write(base64.b64encode(der).decode())'
 SIGN=$(docker run --rm -v "$VOL":/cache alpine cat /cache/b1-out/signing 2>/dev/null)
 COMMON=(-e SERVICE_JWT_SECRET=b1-jwt-secret-0123456789abcdef -e AUTOMATION_SIGNING_KEY="$SIGN"
         -e INVENTORY_SERVICE_URL=http://sr-automation-b1-inv:8099 -e REDIS_URL=redis://sr-automation-b1-redis:6379/0
@@ -67,7 +73,7 @@ echo "== live SSH replay (Rust vs recorded asyncssh)"
 docker run --rm --name sr-automation-b1-live --network "$NET" -v "$VOL":/cache \
   -e B1_SSHD_HOST="$SSHD" -e B1_SSH_USER=tester -e B1_SSH_PASS="$PASS" -e B1_HOSTKEY="$HOSTKEY" \
   -e B1_BLACKHOLE="${B1_BLACKHOLE:-}" seyalrun-rust-dev \
-  "$BIN" --ignored --exact exec::ssh_live::b1_live_ssh --nocapture 2>&1 | grep -v "^$" | tail -15
+  "$BIN" --ignored --exact exec::ssh_live::b1_live_ssh --nocapture 2>&1 | grep -v "^$" | tail -${B1_TAIL:-40}
 
 echo "== executor diff"
 docker run --rm --name sr-automation-b1-py --network "$NET" --tmpfs /tmp \

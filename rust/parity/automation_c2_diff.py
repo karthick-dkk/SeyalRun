@@ -15,6 +15,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -126,7 +127,10 @@ async def http_case(name, method, path, headers=None, body=None, raw=None, ctype
             h["content-type"] = ctype
         async with httpx.AsyncClient(base_url=os.environ[side.upper() + "_URL"], timeout=30) as c:
             r = await c.request(method, path, headers=h, content=content)
-        res = (r.status_code, r.headers.get("content-type"), r.headers.get("allow"), r.content.decode("utf-8", "replace"))
+        btxt = r.content.decode("utf-8", "replace")
+        if path.startswith("/api/v1/housekeeping/"):  # rows are seeded per database with random ids
+            btxt = re.sub(r'"id":"[0-9a-f]{8}-[0-9a-f-]{27}"', '"id":"<ID>"', btxt)
+        res = (r.status_code, r.headers.get("content-type"), r.headers.get("allow"), btxt)
         if after:
             res = res + (strip_upd(await after(side), before),)
         out.append(res)
@@ -717,6 +721,7 @@ async def py_tick(kind):
     if kind == "scheduler":
         from libs.pluginbase import ActionExecutor, discover_plugins
         from app import scheduler
+        import app._template_version  # noqa: F401  the before_insert stamp every real process has loaded
         from app.config import get_settings
         ex = discover_plugins("app.plugins.executors", ActionExecutor)
         try:

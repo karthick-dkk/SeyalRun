@@ -9,7 +9,7 @@
 import hashlib as _hl
 import json as _json
 
-_VERBOSE = True
+_VERBOSE = False  # True: print the Python status of each case
 _ENGINE_PATHS = ("/api/v1/internal/posture/hook-runs", "/api/v1/internal/notifications", "/api/v1/internal/posture/facts-runs")
 _base_noise = noise
 
@@ -30,6 +30,10 @@ def _unwait(b):
     if isinstance(b, dict):
         if "waiting" in b:
             b = {**b, "waiting": "<engine>"}
+        # `counts` comes from GROUP BY rollout_id, status with no ORDER BY (both sides), so its
+        # key order follows each database's physical row order; compare it sorted.
+        if isinstance(b.get("counts"), dict):
+            b = {**b, "counts": dict(sorted(b["counts"].items()))}
         if isinstance(b.get("items"), list):
             b = {**b, "items": [_unwait(x) for x in b["items"]]}
     return b
@@ -395,7 +399,8 @@ def _rollouts():
 
     lst = P + "/patches"
     case("list rollouts with legacy seed plans is 500", "GET", lst, headers=ADMIN)
-    exec_sql("UPDATE posture_rollouts SET plan = $1 WHERE id IN ('r-0001','r-0002')", _json.dumps({"config": {"scope": "security"}, "hosts": [PH["h-0001"]], "waves": [["h-0001"]]}))
+    # r-0002 halted: with a usable plan the Python engine would start working on the running seed
+    exec_sql("UPDATE posture_rollouts SET status = CASE WHEN id = 'r-0002' THEN 'halted' ELSE status END, plan = $1 WHERE id IN ('r-0001','r-0002')", _json.dumps({"config": {"scope": "security"}, "hosts": [PH["h-0001"]], "waves": [["h-0001"]]}))
     auth_cases(lst)
     for nm, h in (("admin", ADMIN), ("support", SUPPORT), ("limited", LIMITED), ("nobody", NOBODY), ("kiosk", KIOSK)):
         case(f"list rollouts as {nm}", "GET", lst, headers=h, mask=_unwait)

@@ -292,7 +292,9 @@ pub async fn seed_default_templates(s: &S) -> Res<()> {
             .bind(name)
             .bind("")
             .bind(action)
-            .bind(t)
+            // The ORM default `_now` runs per row: later templates are newer, which the
+            // list's `ORDER BY created_at DESC` shows.
+            .bind(now())
             .execute(&s.db)
             .await
             .map_err(db_err)?;

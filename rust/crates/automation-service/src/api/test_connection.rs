@@ -168,7 +168,10 @@ pub async fn test_connection(c: &Ctx, raw: &[u8]) -> Res<Response> {
     match tokio::time::timeout(TIMEOUT, run).await {
         Ok(Ok(r)) => result(r.ok, publish.collected().join("\n"), r.exit_code),
         // Python lets an exception of run_ansible_playbook escape: a plain 500.
-        Ok(Err(_)) => Err(Fail::Unhandled),
+        Ok(Err(e)) => {
+            eprintln!("test-connection: run_ansible_playbook failed: {e}");
+            Err(Fail::Unhandled)
+        }
         Err(_) => result(
             false,
             format!(

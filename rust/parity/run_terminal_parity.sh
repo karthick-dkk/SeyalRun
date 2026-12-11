@@ -96,7 +96,7 @@ BOBKEYS=$(fxcat /fx/bob_ed25519.pub /fx/bob_rsa.pub /fx/bob_rsa_pem.pub); CAROLK
 for n in sshd1 sshd2 sshd3 sshd4; do
   docker exec -e K="$BOBKEYS" $PFX-$n sh -c 'echo "$K" > /home/bob/.ssh/authorized_keys && chown bob /home/bob/.ssh/authorized_keys && chmod 600 /home/bob/.ssh/authorized_keys'
   docker exec -e K="$CAROLKEY" $PFX-$n sh -c 'echo "$K" > /home/carol/.ssh/authorized_keys && chown carol /home/carol/.ssh/authorized_keys && chmod 600 /home/carol/.ssh/authorized_keys'
-  docker exec $PFX-$n sh -c 'echo hello-from-target > /tmp/hello.txt; chmod 644 /tmp/hello.txt; mkdir -p /tmp/dir1 && chmod 777 /tmp/dir1; echo inner > /tmp/dir1/inner.txt; chmod 644 /tmp/dir1/inner.txt; ln -sfn /etc /tmp/escape; ln -sfn /tmp/dir1 /tmp/inlink; chmod 1777 /tmp'
+  docker exec $PFX-$n sh -c 'echo hello-from-target > /tmp/hello.txt; chmod 644 /tmp/hello.txt; mkdir -p /tmp/dir1 && chmod 777 /tmp/dir1; echo inner > /tmp/dir1/inner.txt; chmod 644 /tmp/dir1/inner.txt; ln -sfn /etc /tmp/escape; ln -sfn /tmp/dir1 /tmp/inlink; truncate -s 1100M /tmp/huge.bin; chmod 644 /tmp/huge.bin; chmod 1777 /tmp'
 done
 for n in sshd1 sshd2 sshd3 sshd4; do docker inspect $PFX-$n --format '{{(index .NetworkSettings.Networks "'$NET'").IPAddress}}'; done > "$T/ips.txt"
 docker run --rm -v $FXV:/fx -e IPS="$(cat "$T/ips.txt")" $PFX-sshd sh -c 'echo "$IPS" > /fx/ips.txt'

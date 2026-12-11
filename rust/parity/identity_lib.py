@@ -27,7 +27,7 @@ ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?")
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
 # the side tag as a token of its own ("pt-user-rs", "a-rs@x", "pt.sum.rs"), never inside a word ("parsing")
 TAGRE = {t: re.compile(rf"(?<![A-Za-z0-9]){t}(?![A-Za-z0-9])") for t in ("py", "rs")}
-TOK = re.compile(r"\b(sr_[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{43})\b")
+TOK = re.compile(r"(?<![A-Za-z0-9_-])(sr_[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])")
 
 
 def service_token(aud="identity-service", secret=None, **kw):
@@ -380,11 +380,14 @@ def audit_since(mark, n, prefix=None):
 
 def mail_view(m, n):
     """A received mail, decoded: envelope, the headers that matter and each text part."""
-    import email
+    import email, email.header
     msg = email.message_from_string(m["data"])
     parts = [p for p in msg.walk() if not p.is_multipart()]
     return n.o({"from": m["from"], "to": m["to"],
-                "headers": {k: msg.get(k) for k in ("Subject", "From", "To", "Reply-To", "MIME-Version") if msg.get(k) is not None},
+                # decoded text (it may carry the side's tag) plus how each header was encoded on the wire
+                "headers": {k: [str(email.header.make_header(email.header.decode_header(msg.get(k)))),
+                                [w.lower() for w in re.findall(r"=\?[^?]+\?[bqBQ]\?", msg.get(k))], len(msg.get(k).splitlines())]
+                            for k in ("Subject", "From", "To", "Reply-To", "MIME-Version") if msg.get(k) is not None},
                 "type": msg.get_content_type(),
                 "parts": [[p.get_content_type(), p.get_content_charset(), p.get("Content-Transfer-Encoding"),
                            (p.get_payload(decode=True) or b"").decode("utf-8", "replace")] for p in parts]})

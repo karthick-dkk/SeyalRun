@@ -44,6 +44,24 @@ def run(h):
     for p in ["/api/v1/auth/login", "/api/v1/auth/mfa/enable", "/api/v1/auth/link-token"]:
         h.same(f"deep nesting 850 {p}", "POST", p, content=deep.encode(), headers={"content-type": "application/json"})
         h.same(f"deep nesting 5000 {p}", "POST", p, content=("[" * 5000).encode(), headers={"content-type": "application/json"})
+    # Documented differences in JSON bodies, observed here so the note stays true.
+    def st(side, body):
+        try:
+            return side.req("POST", "/api/v1/auth/login", content=body, headers={"content-type": "application/json"}, ip="10.77.0.9").status
+        except Exception as e:
+            return "ERR " + type(e).__name__
+    probes = [("valid top-level array nested 950 deep", b"[" * 950 + b"]" * 950),
+              ("valid top-level array nested 2000 deep", b"[" * 2000 + b"]" * 2000),
+              ("valid object with a field nested 2000 deep", b'{"username":"x","password":"y","extra":' + b"[" * 2000 + b"]" * 2000 + b"}"),
+              ("NaN literal", b'{"username":NaN,"password":"y"}'), ("Infinity literal", b'{"username":"x","password":"y","extra":-Infinity}')]
+    for label, body in probes:
+        a, b = st(h.py, body), st(h.rs, body)
+        if a == b:
+            print("NOTE json probe agrees:", label, a)
+        else:
+            h.known_diff(f"JSON body: {label}", f"python={a} rust={b} - Rust refuses valid documents nested deeper than 900 with 400 and has no NaN/Infinity literals "
+                                                "(serde_json values); Python's answer depends on the route (422, an unhandled 500, or accepted)")
+        h.check(f"json probe leaves both services up: {label}", h.py.req("GET", "/health", token=False).status == 200 and h.rs.req("GET", "/health", token=False).status == 200)
     h.same("large body", "POST", "/api/v1/auth/login", json={"username": "u" * 2_000_000, "password": "x"}, ip="10.77.0.1")
     h.same("non-json content type", "POST", "/api/v1/auth/login", content=b"username=a&password=b", headers={"content-type": "application/x-www-form-urlencoded"})
     h.same("utf-16 body", "POST", "/api/v1/auth/login", content='{"username":"a","password":"b"}'.encode("utf-16"), headers={"content-type": "application/json"})

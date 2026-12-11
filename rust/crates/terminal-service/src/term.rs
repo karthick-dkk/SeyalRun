@@ -901,9 +901,22 @@ async fn connect_hop(
         if !safe_path_id(&cid) {
             return Err("invalid credential id".into());
         }
-        let d = inventory_get(s, &format!("/internal/credentials/{cid}/secret"), Some(user_id))
-            .await
-            .map_err(|e| format!("{e:?}"))?;
+        let path = format!("/internal/credentials/{cid}/secret");
+        let d = inventory_get(s, &path, Some(user_id)).await.map_err(|e| match e {
+            // str() of the httpx.HTTPStatusError that raise_for_status() raises
+            up::UpErr::Status(code, _) => {
+                let reason = axum::http::StatusCode::from_u16(code)
+                    .ok()
+                    .and_then(|c| c.canonical_reason())
+                    .unwrap_or("");
+                let kind = if code >= 500 { "Server error" } else { "Client error" };
+                format!(
+                    "{kind} '{code} {reason}' for url '{}/api/v1{path}'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/{code}",
+                    s.cfg.inventory_url
+                )
+            }
+            up::UpErr::Transport(t) => t,
+        })?;
         let user = d
             .get("username")
             .map(py_str)

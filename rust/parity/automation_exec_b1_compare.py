@@ -14,6 +14,9 @@ meta = {s["name"]: s for s in json.load(open(sys.argv[3]))["scenarios"]}
 B64 = re.compile(r"^[A-Za-z0-9+/=]{20,}$")
 
 
+TRAIL = re.compile(r"^\[host:[^\]]*\] $")
+
+
 def norm(rec, sc):
     tok = rec.pop("token")
     rec = json.loads(json.dumps(rec).replace(tok, "@TOKEN@"))
@@ -27,6 +30,10 @@ def norm(rec, sc):
                     sec[k] = f"<{len(v)} chars>"
                 elif k == "private_key":
                     sec[k] = "<pem " + v.splitlines()[0] + ">"
+    # A host session's last, empty line ("[host:x] ") is there or not depending on how the final
+    # chunk and the exit status arrive (Python itself varies between runs; see ssh_live's TIMING).
+    while rec.get("lines") and TRAIL.match(rec["lines"][-1]):
+        rec["lines"].pop()
     if sc.get("loose"):
         rec["lines"] = [("<b64>" if B64.match(l.split("] ", 1)[-1]) else l.split(" ")[:2]) for l in rec["lines"]]
     return rec

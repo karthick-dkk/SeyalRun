@@ -182,7 +182,7 @@ class Side:
         return await asyncpg.connect(host=os.environ["DB_HOST"], user="postgres", password=os.environ["DB_PASSWORD"], database=self.cfg["db"])
 
 
-NOISE = ("/api/v1/internal/integration-state",)
+NOISE = ("/api/v1/internal/integration-state", "/api/v1/internal/settings/platform")  # + the changes engine zone refresh
 
 
 NOISE_GET_PREFIX = ("/api/v1/internal/job-runs/",)   # the facts poll loop (every POSTURE_POLL_INTERVAL_SECONDS)
@@ -197,6 +197,14 @@ def noise(log):
 def ordered(o):
     return json.dumps(o, ensure_ascii=False, separators=(",", ":"))
 
+
+
+def _window(a, b, n=1500):
+    """Both sides, starting a little before the first character where they differ."""
+    i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    s = max(0, i - 200)
+    pre = f" (from char {s})" if s else ""
+    return f"{pre}\n     py={a[s:s + n]}\n     rs={b[s:s + n]}"
 
 def strip_vol(o):
     """Drop what legitimately differs per process (timing)."""
@@ -232,9 +240,9 @@ def case(name, method, path, headers=None, json_body=None, content=None, params=
         if p[f] != q[f]:
             why.append(f"{f}: py={p[f]!r} rs={q[f]!r}")
     if ordered(p["body"]) != ordered(q["body"]):
-        why.append(f"body:\n     py={ordered(p['body'])[:1500]}\n     rs={ordered(q['body'])[:1500]}")
+        why.append("body:" + _window(ordered(p['body']), ordered(q['body'])))
     if calls and ordered(p["calls"]) != ordered(q["calls"]):
-        why.append(f"upstream calls:\n     py={ordered(p['calls'])[:1500]}\n     rs={ordered(q['calls'])[:1500]}")
+        why.append("upstream calls:" + _window(ordered(p['calls']), ordered(q['calls'])))
     if expect is not None and p["status"] != expect:
         why.append(f"expected status {expect}, python answered {p['status']}")
     report(not why, name, "; ".join(why))
@@ -544,13 +552,13 @@ def update_case(name, seg, key, body, headers, method="PUT", ctl=None, col="slug
     why = [f"{f}: py={p[f]!r} rs={q[f]!r}" for f in ("status", "ct") if p[f] != q[f]]
     for f in ("body", "calls"):
         if ordered(p[f]) != ordered(q[f]):
-            why.append(f"{f}:\n     py={ordered(p[f])[:1500]}\n     rs={ordered(q[f])[:1500]}")
+            why.append(f"{f}:" + _window(ordered(p[f]), ordered(q[f])))
     report(not why, name, "; ".join(why))
     return p
 
 
 # ── phases in other files ────────────────────────────────────────────────────
-# rust/parity/posture_phase_<name>.py is exec'd into this module's globals (it uses case(), S, P, ...)
+# rust/parity/posture_phase_<name>.py is exec'd with a copy of this module's globals (case(), S, P, ...)
 # and registers its phases with phase(); PHASES (space separated) picks which run, default all.
 PHASE_LIST = [("basic", phase_basic), ("hosts", phase_hosts), ("repos", phase_repos)]
 
@@ -566,7 +574,8 @@ def load_phases(want):
         name = os.path.basename(f)[len("posture_phase_"):-3]
         if want and name not in want:
             continue
-        exec(compile(open(f).read(), f, "exec"), globals())
+        # own namespace per file (a copy of this module's globals): two phases may both define pcase()
+        exec(compile(open(f).read(), f, "exec"), dict(globals()))
 
 
 def template_rx(t):
@@ -598,10 +607,10 @@ def main():
     else:
         want = set(os.environ.get("PHASES", "").split())
         load_phases(want)
-        wipe_and_seed()
         for name, fn in PHASE_LIST:
             if not want or name in want:
                 print(f"-- phase {name}", file=sys.stderr)
+                wipe_and_seed()   # every phase starts from the SEED (as each was written and checked alone)
                 fn()
         if not want:
             coverage()

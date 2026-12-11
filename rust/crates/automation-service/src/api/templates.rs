@@ -555,11 +555,6 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
     let user_id = d.user_id();
-    // Hardening beyond Python (which only requires the X-User-Id header to be present): an
-    // empty identity is refused.
-    if d.errs.is_empty() {
-        d.require_user()?;
-    }
     let parsed = parse_run(&body, &mut d.errs);
     d.finish()?;
     let payload = parsed.ok_or(Fail::Unhandled)?;

@@ -300,6 +300,8 @@ class Norm:
             frac = f".{len(m.group(1)) - 1}" if m.group(1) else ""
             return f"<ts{frac}{m.group(2) or ''}>"
 
+        # each side talks to its own stub: its name shows up in upstream error texts
+        text = re.sub(re.escape(PFX) + r"-stub-(py|rs)", f"{PFX}-stub", text)
         return TS_RE.sub(ts, UUID_RE.sub(rep, text))
 
     def v(self, x):
@@ -549,7 +551,9 @@ async def dbsnap(side: Side, sid: str) -> dict:
         return {"row": None}
     r = rows[0]
     cmds = await side.sql("select command_text, matched_filter_id, action from za_session_commands "
-                          "where session_id=$1 order by executed_at, command_text", sid)
+                          "where session_id=$1 order by command_text, action", sid)   # rows are written by background
+    # tasks on both sides: which insert lands first is a race, so they are compared as a set (the order the
+    # /commands endpoint returns is checked with explicit timestamps in rest_sessions)
     return {"row": {**{c: r[c] for c in SESSION_COLS}, "started": r["started_at"] is not None,
                     "ended": r["ended_at"] is not None, "reviewed": r["reviewed_at"] is not None},
             "commands": [[c["command_text"], c["matched_filter_id"], c["action"]] for c in cmds]}
@@ -1101,6 +1105,7 @@ async def ws_frames():
         await t.inp("\r")
         await t.until_out("MARK_42")
         await t.inp("echo \x1b[Dx  \t y\r")
+        await t.quiet(0.4)                  # audit rows are written by background tasks: keep their order unambiguous
         await t.inp("  \r")
         await t.inp("echo ünï → 💡\n")
         await t.quiet(1.0)
@@ -1604,7 +1609,8 @@ async def sftp_all():
             out[f"list {n}"] = lst(await sf(s, sid, "GET", "list", params={"path": p} if p is not None else None))
         for n, p in {"file": "/tmp/hello.txt", "relative": "dir1/inner.txt", "through inside symlink": "/tmp/inlink/inner.txt",
                      "directory": "/tmp/dir1", "missing": "/tmp/nope.txt", "outside": "/etc/passwd",
-                     "through escaping symlink": "/tmp/escape/passwd", "dot dot": "/tmp/../etc/hostname"}.items():
+                     "through escaping symlink": "/tmp/escape/passwd", "dot dot": "/tmp/../etc/hostname",
+                     "over the 1 GiB limit (sparse 1100 MiB file)": "/tmp/huge.bin"}.items():
             out[f"download {n}"] = await sf(s, sid, "GET", "download", params={"path": p})
         out["log"] = await slog(s, 0.3)
         out["operator"] = (await live.end("exit"))["close"]
@@ -1613,7 +1619,8 @@ async def sftp_all():
     await check("sftp: browse and download, confinement to the root", browse, seq=True,
                 expect=lambda r: r["list default"]["status"] == 200 and r["download file"]["body"] == "hello-from-target\n"
                 and r["list symlink out of the root"]["status"] == 403 and r["download outside"]["status"] == 403
-                and r["download through escaping symlink"]["status"] == 403)
+                and r["download through escaping symlink"]["status"] == 403
+                and r["download over the 1 GiB limit (sparse 1100 MiB file)"]["status"] == 413)
 
     async def writes(s):
         await setup(s)

@@ -166,7 +166,7 @@ pub async fn any_production_hosts(s: &S, host_ids: &[Value]) -> Res<bool> {
         .post(url)
         .header("X-Service-Token", s.token("inventory-service"))
         .header("content-type", "application/json")
-        .body(crate::pyval::dumps_response(&Value::Array(host_ids.to_vec())))
+        .body(crate::pyval::dumps_db(&Value::Array(host_ids.to_vec())))
         .timeout(Duration::from_secs(10))
         .send()
         .await;
@@ -216,7 +216,7 @@ pub async fn log_action(s: &S, e: AuditEntry<'_>) -> Result<(), AuditWriteError>
         .post(format!("{}/api/v1/internal/audit", s.cfg.identity_service_url))
         .header("X-Service-Token", s.token("identity-service"))
         .header("content-type", "application/json")
-        .body(crate::pyval::dumps_response(&payload))
+        .body(crate::pyval::dumps_db(&payload))
         .timeout(Duration::from_secs(3))
         .send()
         .await;

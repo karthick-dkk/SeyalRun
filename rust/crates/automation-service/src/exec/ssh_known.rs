@@ -315,7 +315,7 @@ impl KnownHosts {
 mod tests {
     use super::*;
     fn k() -> String {
-        russh::keys::PrivateKey::random(&mut rand::rngs::OsRng, russh::keys::Algorithm::Ed25519)
+        russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
             .unwrap()
             .public_key()
             .to_openssh()

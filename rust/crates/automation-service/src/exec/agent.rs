@@ -330,10 +330,10 @@ fn abspath(p: &Path) -> PathBuf {
 
 /// tempfile._RandomNameSequence: 8 of `abcdefghijklmnopqrstuvwxyz0123456789_`.
 fn rand_name() -> String {
-    use rand::Rng;
+    use rand::RngExt;
     const CH: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
-    let mut r = rand::thread_rng();
-    (0..8).map(|_| CH[r.gen_range(0..CH.len())] as char).collect()
+    let mut r = rand::rng();
+    (0..8).map(|_| CH[r.random_range(0..CH.len())] as char).collect()
 }
 
 /// `tempfile.TemporaryDirectory()`: `<tmp>/tmpXXXXXXXX`, mode 0700, removed (recursively) on drop.

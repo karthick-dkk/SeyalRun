@@ -199,7 +199,7 @@ class Phase:
               "created_by, editor_ids, timeout_seconds, retry_count, retry_delay_seconds, max_parallel, requires_approval, "
               "chain_steps, created_at, updated_at, credential_id) VALUES ($1,'prj-c1',$2,'', $3, $4, $5, 'hosts', $6::json, "
               "'{}'::json, $7::json, $8::json, false, $9, $10, $11::json, $12, 0, 30, 1, $13, '[]'::json, "
-              "$14::timestamptz, $15::timestamptz, $16)",
+              "$14::text::timestamptz, $15::text::timestamptz, $16)",
               tid, name, action, playbook, script, json.dumps(hosts or []), json.dumps(default_params or {}),
               json.dumps(allowed or []), enabled, created_by, None if editors is None else json.dumps(editors),
               timeout, requires_approval, created, updated, cred)
@@ -220,7 +220,7 @@ class Phase:
         def run(rid, tid, status, params, triggered="user:seed", lines=None, exit_code=None,
                 started="2026-01-03T00:00:00+00:00", ended=None, lines_raw=None):
             x("INSERT INTO za_job_runs (id, job_template_id, triggered_by, status, params, output_lines, host_results, "
-              "exit_code, started_at, ended_at) VALUES ($1,$2,$3,$4,$5::json,$6::json,'{}'::json,$7,$8::timestamptz,$9::timestamptz)",
+              "exit_code, started_at, ended_at) VALUES ($1,$2,$3,$4,$5::json,$6::json,'{}'::json,$7,$8::text::timestamptz,$9::text::timestamptz)",
               rid, tid, triggered, status, json.dumps(params), lines_raw or json.dumps(lines or []), exit_code, started, ended)
 
         run("run-pa-1", posture, "pending_approval", {"_target_host_ids": ["pa-1"]})
@@ -272,9 +272,9 @@ def scenario(p: Phase):
     R("tc secret junk", "POST", R_TC, U(), {"host_id": "h-ok-cjunk"}, tc=True)
     R("tc given cred 404", "POST", R_TC, U(), {"host_id": "h-ok", "credential_id": "c-404"}, tc=True)
     R("tc empty cred falls back", "POST", R_TC, U(), {"host_id": "h-ok-c404", "credential_id": ""}, tc=True)
-    R("KNOWN: tc ansible leg (b2 helper not ported in this build)", "POST", R_TC, U(), {"host_id": "h-ok"}, tc=True)
-    R("KNOWN: tc ansible leg int id", "POST", R_TC, U(), {"host_id": "h-ok-intid"}, tc=True)
-    R("KNOWN: tc ansible leg null secret", "POST", R_TC, U(), {"host_id": "h-ok-cnull"}, tc=True)
+    R("tc ansible leg, secret without the secret key (500 on both)", "POST", R_TC, U(), {"host_id": "h-ok"}, tc=True)
+    R("tc ansible leg int id", "POST", R_TC, U(), {"host_id": "h-ok-intid"}, tc=True)
+    R("KNOWN: tc ansible leg null secret (no ansible-playbook in this harness's rust container; b2 t01/t02 cover the leg)", "POST", R_TC, U(), {"host_id": "h-ok-cnull"}, tc=True)
     R("KNOWN: tc host id with ? is one path segment in rust", "POST", R_TC, U(), {"host_id": "h-ok-none?x=1"}, tc=True)
     R("tc host id with slash", "POST", R_TC, U(), {"host_id": "a/b"}, tc=True)
     # Python puts the raw id into inventory's internal path (httpx resolves dot segments): the
@@ -438,6 +438,12 @@ def scenario(p: Phase):
     hr("hr prod admin waived", "prod-hr1b", "tok-prod-0002", who="admin-1")
     hr("hr prod read-only gated too", "prod-hr1c", "tok-prod-0003", op="plan")
     hr("hr earlier approver", "prod-hr2", "tok-appr-0001")
+    # The first prod-hr2 run must have ended on both sides: while it is live the same token is reused.
+    for _ in range(100):
+        if not p.q("SELECT 1 FROM za_job_runs WHERE status IN ('pending','running') AND params::text LIKE '%prod-hr2%'"):
+            break
+        time.sleep(0.1)
+    time.sleep(0.3)  # LIVE_RUNS is cleared just after the final status is written
     hr("hr earlier approver other args", "prod-hr2", "tok-appr-0001", args={"packages": [{"name": "emacs"}]})
     hr("hr approver accountable rolls back", "prod-hr4", "tok-new-0004",
        approval={"reference": "REF-4", "approved_by": "user-1"})

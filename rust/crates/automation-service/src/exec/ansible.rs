@@ -193,9 +193,9 @@ pub(crate) fn build_inventory(
 
 /// `secrets.token_hex(32)`.
 fn token_hex32() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut b = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut b);
+    rand::rng().fill_bytes(&mut b);
     hex::encode(b)
 }
 

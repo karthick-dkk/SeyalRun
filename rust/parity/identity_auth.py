@@ -222,9 +222,13 @@ def run(h):
         r = side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip="10.9.6.1" if side.tag == "py" else "10.9.6.2")
         out.append(h.obs(side, r, n)); out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
         # verify-login: bad, +-1 window, far window, fullwidth digits (NFKC), whitespace, non-digit
-        for label, code in [("bad", "123456"), ("prev", totp_now(secret, -1)), ("next", totp_now(secret, 1)), ("far", totp_now(secret, 3)),
-                            ("fullwidth", totp_now(secret).translate({ord(c): ord(c) + 0xFEE0 for c in "0123456789"})),
-                            ("spaced", " " + totp_now(secret)), ("empty", ""), ("long", totp_now(secret) + "0")]:
+        def settle():   # a code is computed and then sent: never straddle a 30 s step
+            if time.time() % 30 > 24:
+                time.sleep(30 - time.time() % 30 + 0.2)
+        for label, mk in [("bad", lambda: "123456"), ("prev", lambda: totp_now(secret, -1)), ("next", lambda: totp_now(secret, 1)), ("far", lambda: totp_now(secret, 3)),
+                          ("fullwidth", lambda: totp_now(secret).translate({ord(c): ord(c) + 0xFEE0 for c in "0123456789"})),
+                          ("spaced", lambda: " " + totp_now(secret)), ("empty", lambda: ""), ("long", lambda: totp_now(secret) + "0")]:
+            settle(); code = mk()
             r = side.req("POST", A + "/mfa/verify-login", json={"code": code}, **H)
             out.append((label, r.status, (r.json() or {}).get("detail") if r.status != 200 else "ok"))
         # reveal token: needs credential_id; JWT claims + exact header

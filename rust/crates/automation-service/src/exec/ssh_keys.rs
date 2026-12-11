@@ -564,7 +564,7 @@ pub fn generate_private_key(key_type: &Value) -> Result<(String, String), String
             return Err(format!("'{}' object has no attribute 'encode'", py_type(other)));
         }
     };
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = rand::rng();
     let data: KeypairData = match alg {
         "ssh-ed25519" => KeypairData::from(ssh_key::private::Ed25519Keypair::random(&mut rng)),
         "ssh-rsa" => KeypairData::from(RsaKeypair::random(&mut rng, 2048).map_err(|e| format!("{e}"))?),

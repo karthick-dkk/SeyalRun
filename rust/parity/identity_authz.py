@@ -45,6 +45,10 @@ class Actors:
         self.id = {"usr": mk("usr", ("user",)), "adm": mk("adm", ("admin",)), "adm2": mk("adm2", ("admin",)),
                    "sup": mk("sup", ("superadmin",)), "sprt": mk("sprt", ("support",)), "usr2": mk("usr2", ("user",), False)}
         self.key = key
+        self.grp = {}
+        for g in ("g1", "g9"):   # principals must exist: user_id / user_group_id are foreign keys
+            self.grp[g] = str(uuid.uuid4())
+            pg("insert into za_user_groups (id,name,description,policies,created_at) values ($1,$2,'','{}'::json,now())", self.grp[g], f"pt-{key}-{g}-{t}", write=True)
 
     def __call__(self, who, role=None, real=None, kiosk=None, name=True):
         """kwargs for side.req: identity `who` with gateway role `role` (default: its own)."""
@@ -181,6 +185,7 @@ def _run(h, set_platform):
 
     # ---------------------------------------------------------------- command groups + filters
     def commands(side, n):
+        _A = acts[side.name]; U1, U2, U9, G1, G9 = _A.id["usr"], _A.id["usr2"], _A.id["adm2"], _A.grp["g1"], _A.grp["g9"]
         t = side.tag; o = []; A = acts[side.name]; mark = audit_mark()
         adm, usr = A("adm"), A("usr")
         r = side.req("POST", f"{V}/command-groups", json={"name": f"pt-cg-{t}", "description": "d é", "patterns": ["^rm -rf", "é☃", ""], "match_type": "glob", "extra": 1}, **adm)
@@ -198,13 +203,19 @@ def _run(h, set_platform):
         # filters
         o.append(go(h, side, n, "POST", f"{V}/command-filters", json={"name": f"pt-f-{t}", "command_group_id": "nope"}, **adm))
         r = side.req("POST", f"{V}/command-filters", json={"name": f"pt-f-{t}", "command_group_id": gid}, **adm); o.append(h.obs(side, r, n)); fid = (r.json() or {}).get("id")
-        r = side.req("POST", f"{V}/command-filters", json={"name": f"pt-f2-{t}", "command_group_id": gid2, "user_id": "u1", "user_group_id": "g1", "host_id": "h1", "host_group_id": "hg1",
+        r = side.req("POST", f"{V}/command-filters", json={"name": f"pt-f2-{t}", "command_group_id": gid2, "user_id": U1, "user_group_id": G1, "host_id": "h1", "host_group_id": "hg1",
                                                              "action": "weird", "priority": -5, "enabled": False}, **A("adm", name=False)); o.append(h.obs(side, r, n))
         o.append(go(h, side, n, "POST", f"{V}/command-filters", json={"name": f"pt-f3-{t}", "command_group_id": gid, "priority": "7", "enabled": "yes"}, **adm))
         o.append(mine(go(h, side, n, "GET", f"{V}/command-filters", **usr), side))
         o.append(go(h, side, n, "PUT", f"{V}/command-filters/{fid}", json={"name": f"pt-f-upd-{t}", "command_group_id": "does-not-exist", "action": "allow", "priority": 2**31 - 1}, **adm))
         o.append(go(h, side, n, "PUT", f"{V}/command-filters/{fid}", json={"name": f"pt-f-upd-{t}", "command_group_id": gid, "priority": 2**31}, **adm))
         o.append(go(h, side, n, "PUT", f"{V}/command-filters/nope", json={"name": "x", "command_group_id": gid}, **adm))
+        o.append(go(h, side, n, "PUT", f"{V}/command-filters/{fid}", json={"name": f"pt-f-ok-{t}", "command_group_id": gid, "user_id": U1, "user_group_id": G1, "host_id": "h7",
+                                                                             "host_group_id": "hg7", "action": "deny", "priority": 5, "enabled": False}, **adm))
+        o.append(n.o(pg("select name, command_group_id, user_id, user_group_id, host_id, host_group_id, action, priority, enabled from za_command_filters where id=$1", fid)))
+        r = side.req("POST", f"{V}/command-filters", json={"name": f"pt-f-del-{t}", "command_group_id": gid}, **adm); o.append(h.obs(side, r, n))
+        o.append(go(h, side, n, "DELETE", f"{V}/command-filters/{(r.json() or {}).get('id')}", **adm))
+        o.append(pg("select count(*) c from za_command_filters where name=$1", f"pt-f-del-{t}"))
         o.append(go(h, side, n, "DELETE", f"{V}/command-groups/{gid}", **adm))  # group in use by a filter
         o.append(go(h, side, n, "DELETE", f"{V}/command-filters/{fid}", **adm))
         o.append(go(h, side, n, "DELETE", f"{V}/command-filters/{fid}", **adm))
@@ -219,17 +230,18 @@ def _run(h, set_platform):
 
     # ---------------------------------------------------------------- login ACLs
     def acls(side, n):
+        _A = acts[side.name]; U1, U2, U9, G1, G9 = _A.id["usr"], _A.id["usr2"], _A.id["adm2"], _A.grp["g1"], _A.grp["g9"]
         t = side.tag; o = []; A = acts[side.name]; mark = audit_mark(); adm, usr = A("adm"), A("usr")
         o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl-{t}"}, **adm))
         o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl-{t}", "user_id": "", "user_group_id": ""}, **adm))
-        r = side.req("POST", f"{V}/login-acls", json={"name": f"pt-acl-{t}", "user_id": "u1"}, **adm); o.append(h.obs(side, r, n)); aid = (r.json() or {}).get("id")
-        o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl2-{t}", "user_group_id": "g1", "ip_cidr": "not-a-cidr", "time_start": "25:99", "time_end": "",
+        r = side.req("POST", f"{V}/login-acls", json={"name": f"pt-acl-{t}", "user_id": U1}, **adm); o.append(h.obs(side, r, n)); aid = (r.json() or {}).get("id")
+        o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl2-{t}", "user_group_id": G1, "ip_cidr": "not-a-cidr", "time_start": "25:99", "time_end": "",
                                                                     "days_of_week": [6, 6, 9, -1], "action": "deny", "priority": 0, "enabled": False}, **A("adm", name=False)))
-        o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl3-{t}", "user_id": "u", "days_of_week": []}, **adm))
-        o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl4-{t}", "user_id": "u", "days_of_week": ["1", 2.0, True]}, **adm))
+        o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl3-{t}", "user_id": U1, "days_of_week": []}, **adm))
+        o.append(go(h, side, n, "POST", f"{V}/login-acls", json={"name": f"pt-acl4-{t}", "user_id": U1, "days_of_week": ["1", 2.0, True]}, **adm))
         o.append(mine(go(h, side, n, "GET", f"{V}/login-acls", **usr), side))
         o.append(go(h, side, n, "PUT", f"{V}/login-acls/{aid}", json={"name": f"pt-acl-upd-{t}"}, **adm))  # no principal: allowed on update
-        o.append(go(h, side, n, "PUT", f"{V}/login-acls/{aid}", json={"name": f"pt-acl-upd-{t}", "user_id": "u2", "ip_cidr": "10.0.0.0/8", "time_start": "08:00", "time_end": "18:00",
+        o.append(go(h, side, n, "PUT", f"{V}/login-acls/{aid}", json={"name": f"pt-acl-upd-{t}", "user_id": U2, "ip_cidr": "10.0.0.0/8", "time_start": "08:00", "time_end": "18:00",
                                                                         "days_of_week": [0, 1], "action": "deny", "priority": 99}, **adm))
         o.append(go(h, side, n, "PUT", f"{V}/login-acls/nope", json={"name": "x"}, **adm))
         o.append(go(h, side, n, "PUT", f"{V}/login-acls/{aid}", json={"name": "x"}, **usr))
@@ -244,6 +256,7 @@ def _run(h, set_platform):
 
     # ---------------------------------------------------------------- authorizations: create / update / approve / reject / delete
     def authz(side, n):
+        _A = acts[side.name]; U1, U2, U9, G1, G9 = _A.id["usr"], _A.id["usr2"], _A.id["adm2"], _A.grp["g1"], _A.grp["g9"]
         t = side.tag; o = []; A = acts[side.name]; mark = audit_mark()
         adm, adm2, sup, sprt = A("adm", real="admin"), A("adm2", real="admin"), A("sup", real="superadmin"), A("sprt", "admin", "support")
         P = f"{V}/authorizations"
@@ -252,8 +265,8 @@ def _run(h, set_platform):
             j = r.json() if isinstance(r.json(), dict) else {}
             o.append([label, h.obs(side, r, n), authz_row(j.get("id"), n) if j.get("id") else None])
             return j.get("id")
-        base = {"name": f"pt-az-{t}", "user_ids": ["u1"], "host_ids": ["h1"]}
-        for label, body in [("no principal", {"name": f"pt-az-{t}", "host_ids": ["h"]}), ("no scope", {"name": f"pt-az-{t}", "user_ids": ["u"]}),
+        base = {"name": f"pt-az-{t}", "user_ids": [U1], "host_ids": ["h1"]}
+        for label, body in [("no principal", {"name": f"pt-az-{t}", "host_ids": ["h"]}), ("no scope", {"name": f"pt-az-{t}", "user_ids": [U1]}),
                             ("empty strings", {"name": f"pt-az-{t}", "user_id": "", "user_ids": [""], "host_id": "", "host_ids": []}),
                             ("bad selector", {**base, "host_ids": [], "host_tag_selectors": ["no-equals"]}),
                             ("bad selector 2", {**base, "host_tag_selectors": ["a=b,,c=d"]}), ("bad selector 3", {**base, "host_tag_selectors": ["=v"]}),
@@ -262,12 +275,12 @@ def _run(h, set_platform):
             create(body, adm, label)
         a1 = create(base, adm, "admin: active at once")
         create({**base, "name": f"pt-az-sup-{t}"}, sup, "superadmin: active at once")
-        create({"name": f"pt-az-merge-{t}", "user_id": "u9", "user_ids": ["u1", "u9", "u1"], "user_group_id": "g9", "user_group_ids": ["g1"], "host_id": "h9",
+        create({"name": f"pt-az-merge-{t}", "user_id": U9, "user_ids": [U1, U9, U1], "user_group_id": G9, "user_group_ids": [G1], "host_id": "h9",
                 "host_ids": ["h1", "h1"], "host_group_id": "hg9", "host_group_ids": [], "credential_id": "c9", "credential_ids": ["c1", "c2"],
                 "actions": ["sftp", "ssh", "sftp"], "host_tag_selectors": [" Env = Prod , app=pay ", "app=pay,env=prod", "z=1"],
                 "date_start": "2026-01-01T00:00:00Z", "date_expired": "2030-06-01T12:30:00+05:30", "enabled": False, "status": "active", "approved_by": "x"}, adm, "merge legacy + arrays, client lifecycle fields ignored")
-        create({"name": f"pt-az-groups-{t}", "user_group_id": "g1", "host_group_id": "hg1", "actions": []}, adm, "groups only, empty actions")
-        create({"name": f"pt-az-tags-{t}", "user_ids": ["u"], "host_tag_selectors": ["env=prod"]}, adm, "tags only")
+        create({"name": f"pt-az-groups-{t}", "user_group_id": G1, "host_group_id": "hg1", "actions": []}, adm, "groups only, empty actions")
+        create({"name": f"pt-az-tags-{t}", "user_ids": [U1], "host_tag_selectors": ["env=prod"]}, adm, "tags only")
         create({**base, "name": f"pt-az-naive-{t}", "date_start": "2026-01-01T00:00:00", "date_expired": "2031-01-01"}, adm, "naive datetimes")
         create({**base, "name": f"pt-az-past-{t}", "date_expired": "2020-01-01T00:00:00Z"}, adm, "already expired")
         create({**base, "name": f"pt-az-noreal-{t}"}, A("adm"), "admin without X-User-Real-Role: pending")
@@ -314,6 +327,7 @@ def _run(h, set_platform):
 
     # ---------------------------------------------------------------- approval e-mails + one-click links
     def emails(side, n):
+        _A = acts[side.name]; U1, U2, U9, G1, G9 = _A.id["usr"], _A.id["usr2"], _A.id["adm2"], _A.grp["g1"], _A.grp["g9"]
         t = side.tag; o = []; A = acts[side.name]; mark = audit_mark()
         sprt, adm = A("sprt", "admin", "support"), A("adm", real="admin")
         P = f"{V}/authorizations"
@@ -323,7 +337,7 @@ def _run(h, set_platform):
                                            for r in pg("select t.action, u.username approver, t.used_at is not null used, t.expires_at, t.token_hash from za_authz_approval_tokens t "
                                                        "join za_users u on u.id=t.approver_user_id where t.authorization_id=$1 and u.username like $2", aid, f"%-{t}")))
         links = lambda mails, who: _links(mails, who, t)
-        base = {"name": f"pt-em <b>&'\"é-{t}", "user_ids": ["u1"], "host_ids": ["h1", "h2"], "actions": ["ssh", "sftp"], "date_expired": "2031-02-03T04:05:06Z"}
+        base = {"name": f"pt-em <b>&'\"é-{t}", "user_ids": [U1], "host_ids": ["h1", "h2"], "actions": ["ssh", "sftp"], "date_expired": "2031-02-03T04:05:06Z"}
         # without an app public URL: mail explains, no links
         set_platform({"app_public_url": ""})
         r = side.req("POST", P, json=base, **sprt); a0 = r.json()["id"]
@@ -481,7 +495,7 @@ def _run(h, set_platform):
         o.append(["cancel", go(h, side, n, "POST", f"{P}/{r2}/cancel", **usr), authz_row(r2, n)])
         o.append(["cancel again", go(h, side, n, "POST", f"{P}/{r2}/cancel", **A("usr", name=False))])
         o.append(["approve cancelled", go(h, side, n, "POST", f"{AP}/{r2}/approve", **adm)])
-        o.append(["edit a request", go(h, side, n, "PUT", f"{AP}/{r1}", json={"name": "x", "user_ids": ["u"], "host_ids": ["h"]}, **adm)])
+        o.append(["edit a request", go(h, side, n, "PUT", f"{AP}/{r1}", json={"name": "x", "user_ids": [A.id["usr"]], "host_ids": ["h"]}, **adm)])
         o.append(["admin approves own request", go(h, side, n, "POST", f"{AP}/{r4}/approve", **adm)])
         o.append(["admin rejects own request", go(h, side, n, "POST", f"{AP}/{r4}/reject", **adm)])
         pg("update za_authorizations set requested_by=$2 where id=$1", r4, A.id["adm2"], write=True)   # beneficiary is still adm

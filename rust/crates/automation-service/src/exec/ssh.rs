@@ -515,7 +515,24 @@ fn map_russh(e: &russh::Error) -> SshError {
 impl client::Handler for Handler {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, key: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        // A certificate host key is checked as "no trusted key" (asyncssh would check it against
+        // @cert-authority entries; residual difference, fails closed).
+        let key: &PublicKey = match key {
+            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
+            _ => {
+                if self.verify.is_none() {
+                    return Ok(true);
+                }
+                if let Ok(mut g) = self.shared.lock() {
+                    g.hostkey = Some(SshError::new(
+                        "HostKeyNotVerifiable",
+                        format!("Host key is not trusted for host {}", self.host),
+                    ));
+                }
+                return Ok(false);
+            }
+        };
         let Some(v) = &self.verify else { return Ok(true) };
         let why = if v.revoked.iter().any(|k| k.key_data() == key.key_data()) {
             "Host key is revoked"

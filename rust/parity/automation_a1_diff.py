@@ -24,6 +24,7 @@ SERVICE_JWT_SECRET, DB_*; A1_ONLY=substring keeps only matching cases in the com
 import asyncio
 import json
 import os
+import sys
 import re
 import time
 
@@ -83,6 +84,7 @@ TS = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(\+00:00|Z|\+00)")
 SEEDED_TS = "2026-01-02T03:04:05.123456+00:00"
 TMPFILE = re.compile(r"/tmp/tmp[A-Za-z0-9_]+\.sh|/tmp/\.tmp[A-Za-z0-9_]+(\.sh)?")
 LIVE = ("pending", "running")
+T0 = time.time()
 
 
 class Norm:
@@ -103,6 +105,7 @@ class Phase:
         self.url, self.stub = self.cfg["url"], self.cfg["stub"]
         self.norm = Norm()
         self.out = {}
+        self.stuck = set()
         self.client = httpx.Client(timeout=60)
         self.loop = asyncio.new_event_loop()
         self.conn = self.loop.run_until_complete(asyncpg.connect(
@@ -135,11 +138,18 @@ class Phase:
         end = time.time() + secs
         seen_live = False
         while time.time() < end:
-            n = self.q("SELECT count(*) AS c FROM za_job_runs WHERE status = ANY($1::text[]) AND id NOT LIKE 'seed-%'", list(LIVE))[0]["c"]
+            n = self.q("SELECT count(*) AS c FROM za_job_runs WHERE status = ANY($1::text[]) AND id NOT LIKE 'seed-%' "
+                       "AND id <> ALL($2::text[])", list(LIVE), sorted(self.stuck))[0]["c"]
             if n == 0:
                 break
             seen_live = True
             time.sleep(0.2)
+        else:
+            stuck = self.q("SELECT id, job_template_id, status FROM za_job_runs WHERE status = ANY($1::text[]) AND id NOT LIKE 'seed-%'", list(LIVE))
+            print(f"   settle gave up after {secs}s: {[tuple(r) for r in stuck]}", file=sys.stderr, flush=True)
+            # A run nothing will ever finish (e.g. no executor for its action) is waited for once only;
+            # its row is still compared, so both sides must leave it the same way.
+            self.stuck |= {r["id"] for r in stuck}
         time.sleep(0.9 if seen_live else 0.15)
         return seen_live
 
@@ -160,6 +170,7 @@ class Phase:
 
     def R(self, name, method, path, headers=None, body=None, content=None, ctype=None, wait=True):
         """One request; returns the parsed JSON answer (or None)."""
+        print(f"{time.time() - T0:7.1f} [{self.side}] {name}", file=sys.stderr, flush=True)  # progress: shows where a hang is
         self.client.delete(self.stub + "/_log")
         self.drain()
         before = self.snap()
@@ -175,6 +186,7 @@ class Phase:
             status, text, ct, allow = r.status_code, r.text, r.headers.get("content-type"), r.headers.get("allow")
         except httpx.HTTPError as e:
             status, text, ct, allow = f"EXC {type(e).__name__}", "", None, None
+        print(f"{time.time() - T0:7.1f}    .req", file=sys.stderr, flush=True)
         try:
             parsed = json.loads(text)
         except Exception:
@@ -184,9 +196,13 @@ class Phase:
             entry["allow"] = allow
         if wait:
             self.settle()
+        print(f"{time.time() - T0:7.1f}    .settle", file=sys.stderr, flush=True)
         after = self.snap()
         rows = {}
-        order = lambda k: (k[0], text.find(k[1]) if k[1] in text else 10**9, after.get(k) or before.get(k))  # noqa: E731
+        def order(k):  # ids are random: rows the answer does not name are ordered by time, then content
+            row = json.loads(after.get(k) or before.get(k))
+            when = str(row.get("started_at") or row.get("created_at") or "")
+            return (k[0], text.find(k[1]) if k[1] in text else 10**9, when, UUID.sub("", json.dumps(row, sort_keys=True)))
         for k in sorted(set(before) | set(after), key=order):
             a, b = before.get(k), after.get(k)
             if a == b:
@@ -200,17 +216,20 @@ class Phase:
                 ja, jb = json.loads(self.norm(a)), json.loads(self.norm(b))
                 raw_a, raw_b = json.loads(a), json.loads(b)
                 rows[label] = {"changed": {c: jb[c] for c in jb if raw_a.get(c) != raw_b.get(c)}}
-        if rows:
+        if rows and wait:
             entry["rows"] = rows
+        # (a run left moving: its ids are registered above, its state is compared by later cases)
+        print(f"{time.time() - T0:7.1f}    .snap", file=sys.stderr, flush=True)
         ups = []
         for e in self.client.get(self.stub + "/_log").json():
             if e["path"].endswith("/integration-state"):
                 continue
             ups.append({k: self.norm(v) for k, v in e.items()})
-        if ups:
+        if ups and wait:
             entry["upstream"] = ups
+        print(f"{time.time() - T0:7.1f}    .log", file=sys.stderr, flush=True)
         msgs = self.drain()
-        if msgs:
+        if msgs and wait:
             entry["redis"] = msgs
         self.out[self.key(name)] = entry
         self.last = parsed
@@ -231,7 +250,7 @@ class Phase:
               "created_by, editor_ids, timeout_seconds, retry_count, retry_delay_seconds, max_parallel, requires_approval, "
               "approver_role, chain_steps, created_at, updated_at, credential_id, subject_credential_id) "
               "VALUES ($1,'prj-a1',$2,'', $3, '', $4, 'hosts', $5::json, $6::json, $7::json, $8::json, $9, $10, $11, $12::json, "
-              "$13, $14, $15, 1, $16, $17, $18::json, $19::timestamptz, $20::timestamptz, $21, $22)",
+              "$13, $14, $15, 1, $16, $17, $18::json, $19::text::timestamptz, $20::text::timestamptz, $21, $22)",
               tid, name, action, script, json.dumps(hosts or []), json.dumps(survey or {}), json.dumps(default_params or {}),
               json.dumps(allowed or []), quick, enabled, created_by, None if editors is None else json.dumps(editors),
               timeout, retry, delay, requires_approval, approver, json.dumps(chain or []), created, SEEDED_TS, cred, subject)
@@ -283,7 +302,7 @@ class Phase:
                 started="2026-01-03T00:00:00+00:00", ended=None, parent=None):
             x("INSERT INTO za_job_runs (id, job_template_id, triggered_by, status, params, output_lines, host_results, "
               "exit_code, started_at, ended_at, parent_run_id) VALUES ($1,$2,$3,$4,$5::json,$6::json,'{}'::json,$7,"
-              "$8::timestamptz,$9::timestamptz,$10)",
+              "$8::text::timestamptz,$9::text::timestamptz,$10)",
               rid, tid, triggered, status, json.dumps(params), json.dumps(lines or []), exit_code, started, ended, parent)
 
         run("seed-done", "t-ok", "success", {"run_local": True, "_run_id": "seed-done", "_approved_by": "x",
@@ -296,8 +315,9 @@ class Phase:
         run("seed-cancelled", "t-ok", "cancelled", {}, started="2026-01-03T00:00:05+00:00")
         run("seed-off", "t-off", "failed", {}, started="2026-01-03T00:00:06+00:00")
         run("seed-hook", "t-ok", "failed", {"_hook_template": SEEDED_TS}, started="2026-01-03T00:00:07+00:00")
-        run("seed-pa-nover", "t-appr", "pending_approval", {"run_local": True}, started="2026-01-03T00:00:08+00:00")
-        run("seed-pa-hook", "t-appr", "pending_approval", {"run_local": True, "_hook_template": "2020-01-01T00:00:00+00:00"},
+        run("seed-pa-nover", "t-appr", "pending_approval", {"run_local": True, "_stall_notified": True}, started="2026-01-03T00:00:08+00:00")
+        run("seed-pa-hook", "t-appr", "pending_approval", {"run_local": True, "_hook_template": "2020-01-01T00:00:00+00:00",
+                                                           "_stall_notified": True},  # no stall alert from the scheduler mid-run
             started="2026-01-03T00:00:09+00:00")
         run("seed-timeout", "t-ok", "timeout", {"run_local": True}, started="2026-01-03T00:00:10+00:00")
         pkg = self.q("SELECT id FROM za_job_templates WHERE action_type='package_ops' ORDER BY created_at LIMIT 1")
@@ -599,8 +619,20 @@ def scenario(p: Phase):
     R("metrics", "GET", "/metrics")
 
 
+def win(a, b):
+    """Both values around their first difference."""
+    a, b = json.dumps(a), json.dumps(b)
+    k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+    lo = max(0, k - 250)
+    return f"    py: {'...' if lo else ''}{a[lo:k + 450]}\n    rs: {'...' if lo else ''}{b[lo:k + 450]}"
+
+
 def metrics_shape(text):
     """/metrics: the metric names and label sets (counts and timings differ by run)."""
+    try:
+        return sorted(json.loads(text))  # the JSON form: its keys
+    except Exception:
+        pass
     names = set()
     for line in (text or "").splitlines():
         if line.startswith("#"):
@@ -628,6 +660,11 @@ def main():
         if a == b:
             print(f"ok {n}")
             continue
+        if n.startswith("import live") and any("could not reach GitHub" in str((x or {}).get("body")) for x in (a, b)):
+            # The one case that needs the Internet: a side that got no answer from GitHub proves nothing.
+            known += 1
+            print(f"--- {n} (not counted: GitHub unreachable from one side)\n" + win(a, b))
+            continue
         if n.startswith("KNOWN:"):
             known += 1
             print(f"--- {n} (not counted)\n  py: {json.dumps(a)[:900]}\n  rs: {json.dumps(b)[:900]}")
@@ -641,15 +678,15 @@ def main():
             if isinstance(va, dict) and isinstance(vb, dict):
                 for kk in sorted(set(va) | set(vb)):
                     if va.get(kk) != vb.get(kk):
-                        print(f"  {k}.{kk}\n    py: {json.dumps(va.get(kk))[:1500]}\n    rs: {json.dumps(vb.get(kk))[:1500]}")
+                        print(f"  {k}.{kk}\n" + win(va.get(kk), vb.get(kk)))
             elif isinstance(va, list) and isinstance(vb, list):
                 print(f"  {k} (py {len(va)} entries, rs {len(vb)})")
                 for i in range(max(len(va), len(vb))):
                     ea, eb = (va[i] if i < len(va) else None), (vb[i] if i < len(vb) else None)
                     if ea != eb:
-                        print(f"    [{i}] py: {json.dumps(ea)[:900]}\n    [{i}] rs: {json.dumps(eb)[:900]}")
+                        print(f"    [{i}]\n" + win(ea, eb))
             else:
-                print(f"  {k}\n    py: {json.dumps(va)[:1500]}\n    rs: {json.dumps(vb)[:1500]}")
+                print(f"  {k}\n" + win(va, vb))
     print(f"cases: {len(names)}, known differences: {known}")
     print(f"FAILS: {fails}")
 

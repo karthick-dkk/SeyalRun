@@ -73,4 +73,4 @@ done
 docker exec -i --env-file "$T/keys.env" -e PY_URL=http://$P-py:8105 -e RS_URL=http://$P-rs:8105 \
   -e STUB_PY=http://$P-stub-py:8000 -e STUB_RS=http://$P-stub-rs:8000 -e REDIS_URL=redis://$P-redis:6379/1 \
   -e DB_PY=sr_automation_a1_py -e DB_RS=sr_automation_a1_rs ${A1_ONLY:+-e A1_ONLY=$A1_ONLY} \
-  $P-stub-py python - < rust/parity/automation_a1_diff.py | tee "${A1_OUT:-/dev/stderr}" | tail -1 | grep -q "FAILS: 0"
+  $P-stub-py python -u - < rust/parity/automation_a1_diff.py | tee "${A1_OUT:-/dev/stderr}" | tail -1 | grep -q "FAILS: 0"

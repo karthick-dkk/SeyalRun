@@ -1,0 +1,14 @@
+# Build context: rust/   docker build -f crates/inventory-service/Dockerfile -t seyalrun-inventory-service-rs ./rust
+FROM rust:1-slim AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo build --release --locked -p inventory-service
+
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=build /src/target/release/inventory-service /inventory-service
+EXPOSE 8102
+# Same UID as the Python services (appuser 10001): the shared log volume (and the
+# inventory-service.jsonl in it) belongs to that user.
+USER 10001:10001
+ENTRYPOINT ["/inventory-service"]

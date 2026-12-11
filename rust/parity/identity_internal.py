@@ -209,7 +209,7 @@ def run(h):
                       pg("select name, enabled, status from za_authorizations where id = any($1::text[]) order by name", ids)]))
         rows = pg("select user_id, username, action, resource_type, resource_id, details::text d, result, ip_address from za_audit_logs "
                   "where action='authorization.auto_expired' and resource_id = any($1::text[])", ids)
-        o.append(sorted(json.dumps(n.o({**r, "d": json.loads(r["d"])}), sort_keys=True) for r in rows))
+        o.append([json.dumps(n.o({**r, "d": json.loads(r["d"])}), sort_keys=True) for r in sorted(rows, key=lambda r: r["d"])])   # sweep order = heap order
         cleanup(side)
         return o
     h.scenario("authorizations sweep-expired", sweep)

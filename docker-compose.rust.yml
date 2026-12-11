@@ -115,3 +115,49 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+
+# ---------------------------------------------------------------------------
+# inventory-service (Rust). Opt-in, same port 8102, routes, database (Alembic still owns the
+# schema), KMS providers (env, sealed, vault_transit) and environment as the Python service:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build inventory-service
+# ---------------------------------------------------------------------------
+  inventory-service:
+    build:
+      context: ./rust
+      dockerfile: crates/inventory-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "/inventory-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+# ---------------------------------------------------------------------------
+# terminal-service (Rust). Opt-in, same port 8103, REST + WebSocket + SFTP routes, database
+# and environment as the Python service. SSH is in-process (russh), no ssh client needed:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build terminal-service
+# ---------------------------------------------------------------------------
+  terminal-service:
+    build:
+      context: ./rust
+      dockerfile: crates/terminal-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "/terminal-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+# ---------------------------------------------------------------------------
+# posture-service (Rust). Opt-in, same port 8108, routes, database, background engines
+# (rollout, policy, change-request, native scan) and environment as the Python service.
+# Keep the seyalrun_posture_data volume mounted at /var/lib/seyalrun/posture:
+#   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build posture-service
+# ---------------------------------------------------------------------------
+  posture-service:
+    build:
+      context: ./rust
+      dockerfile: crates/posture-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "/posture-service", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
