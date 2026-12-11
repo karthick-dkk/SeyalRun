@@ -6,6 +6,7 @@ import json, socketserver, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG, MAIL = [], []
+FAIL: list = []
 HOSTS = [{"id": "11111111-1111-1111-1111-111111111111", "zabbix_hostid": 10084, "name": "stub-host"}]
 
 
@@ -21,10 +22,18 @@ class H(BaseHTTPRequestHandler):
             out = list(LOG); LOG.clear(); return self._send(200, out)
         if path == "/_mail":
             out = list(MAIL); MAIL.clear(); return self._send(200, out)
+        # GET /_fail/<text>: every later call whose path contains <text> answers 503 (still logged); GET /_fail clears
+        if path.startswith("/_fail"):
+            FAIL.clear()
+            if path[7:]:
+                FAIL.append(path[7:])
+            return self._send(200, list(FAIL))
         keep = {k.lower(): v for k, v in self.headers.items() if k.lower() in (
             "x-service-token", "x-caller-token", "x-vault-field-token", "authorization", "content-type")}
         LOG.append({"method": self.command, "path": path, "body": body, "has_service_token": "x-service-token" in keep,
                     "has_caller_token": "x-caller-token" in keep, "authorization": keep.get("authorization", "")})
+        if any(f in path for f in FAIL):
+            return self._send(503, {"detail": "stub told to fail"})
         # Host-tree / tag expansion (inventory). The members are encoded in the id itself so a test
         # needs no stub state: group "g~<host>~<host>" holds those hosts, selector "k=<host>~<host>"
         # matches them; an id containing "fail" makes the whole call fail (500).

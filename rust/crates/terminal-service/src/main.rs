@@ -96,6 +96,10 @@ pub struct AppState {
     pub errors: AtomicU64,
     /// session id -> terminate event (DELETE /ssh/sessions/{id} sets it, the WS handler awaits it).
     pub terminate_events: Mutex<HashMap<String, Arc<Event>>>,
+    /// session id -> how many WS handlers hold its terminate event (`_event_holders`): a second
+    /// connection to the same session shares the event, and it leaves the registry with its last
+    /// holder.
+    pub terminate_holders: Mutex<HashMap<String, usize>>,
     /// session id -> spectators (each a channel into that spectator's socket task).
     pub spectators: Mutex<HashMap<String, Vec<(u64, mpsc::UnboundedSender<String>)>>>,
     /// session id -> the live SSH connection SFTP rides on.
@@ -572,6 +576,7 @@ async fn async_main() {
         requests: AtomicU64::new(0),
         errors: AtomicU64::new(0),
         terminate_events: Mutex::new(HashMap::new()),
+        terminate_holders: Mutex::new(HashMap::new()),
         spectators: Mutex::new(HashMap::new()),
         conns: Mutex::new(HashMap::new()),
         controls: Mutex::new(HashMap::new()),

@@ -252,16 +252,19 @@ def test_no_session_for_a_disabled_account_on_any_path():
     assert "user.is_active" in refuse and "HTTP_403_FORBIDDEN" in refuse
     assert 'action="login_denied_disabled"' in refuse and 'result="failure"' in refuse
     mint = _func(AUTH_PY, "_mint_session")
-    assert mint.index("await _refuse_disabled(") < mint.index("create_session(")
+    assert mint.index("await _refuse_disabled(") < mint.index("_create_session_checked(")
     # every create_session outside _mint_session comes after _require_user, which refuses
     for handler in ("mfa_enable", "mfa_verify_login"):
         body = _func(AUTH_PY, handler)
-        assert body.index("await _require_user(session, x_user_id, request)") < body.index("create_session(")
+        assert body.index("await _require_user(session, x_user_id, request)") < body.index("_create_session_checked(")
     # the delegated paths mint only through _mint_session
     for handler in ("sso_exchange", "jumpserver_login", "change_password", "login"):
         body = _func(AUTH_PY, handler)
-        assert "_mint_session(" in body and "create_session(" not in body
-    assert AUTH_PY.count("await create_session(") == 3
+        assert "_mint_session(" in body and "create_session" not in body
+    # ... and every one of them through the helper that re-reads is_active after the key is written
+    assert AUTH_PY.count("await _create_session_checked(") == 3
+    assert AUTH_PY.count("create_session(") == 1       # the helper's one real call, nothing else mints
+    assert "create_session(redis_client, still_active=still_active, **kw)" in _func(AUTH_PY, "_create_session_checked")
 
 
 def test_a_disabled_account_is_refused_wherever_the_caller_is_loaded():
@@ -278,7 +281,7 @@ def test_a_disabled_account_is_refused_wherever_the_caller_is_loaded():
         assert "await _require_user(session, x_user_id, request)" in body, handler
         # before any code is checked, any window granted, any token or session minted
         first = body.index("await _require_user(")
-        for later in ("_verify_totp(", "_consume_otp(", "_issue_otp(", "elevate(redis_client", "pyjwt.encode(", "create_session("):
+        for later in ("_verify_totp(", "_consume_otp(", "_issue_otp(", "elevate(redis_client", "pyjwt.encode(", "_create_session_checked("):
             assert later not in body or first < body.index(later), (handler, later)
     assert AUTH_PY.count("await _require_user(") == len(handlers)
     # X-User-Id is turned into a ZAUser nowhere else in this module
@@ -293,6 +296,9 @@ def test_deactivation_ends_sessions_and_elevation(load_module):
             v = self._live(key)
             return v[0] if v else None
 
+        async def incr(self, key):
+            return self._incr(key)
+
         async def scan_iter(self, match=None, count=None):
             assert match == "session:*"
             for k in list(self.data):
@@ -305,16 +311,19 @@ def test_deactivation_ends_sessions_and_elevation(load_module):
                      ("user_session:u1", "a"), ("elevated:u1", "{}"), ("user_session:u2", "c"), ("elevated:u2", "{}")):
         run(r.set(key, val, ex=600))
     assert run(sessions.revoke_user(r, "u1")) == 2
-    assert sorted(r.data) == ["elevated:u2", "revoked_before:u1", "session:bad", "session:c", "user_session:u2"]
+    assert sorted(r.data) == ["elevated:u2", "revoked_before:u1", "revoked_gen:u1", "session:bad", "session:c", "user_session:u2"]
+    assert r.data["revoked_gen:u1"] == ("1", None)       # a counter with no expiry
     # called on every way an account stops: deactivate, deprovision, delete (through the one
-    # helper that also ends the SSH sessions, see test_session_revocation.py)
+    # helper that also ends the SSH sessions, see test_session_revocation.py), each time
+    # AFTER is_active=false is committed
     users = (APP / "api/users.py").read_text()
     upd, dep, dele = (_func(users, f) for f in ("update_user", "deprovision_user", "delete_user"))
-    assert "if payload.is_active is False:\n        await _end_user_access(user.id)" in upd
+    assert "if payload.is_active is False:\n        await _end_user_access(session, user.id, **audit)" in upd
     assert upd.index("await session.commit()") < upd.index("await _end_user_access(")
-    assert dep.index("user.is_active = False") < dep.index("await session.commit()") < dep.index("await _end_user_access(user_id)")
-    assert dele.index("await session.commit()") < dele.index("await _end_user_access(user_id)")
-    assert "await revoke_user(redis_client, user_id)" in _func(users, "_end_user_access")
+    for body in (dep, dele):
+        assert body.index("user.is_active = False") < body.index("await session.commit()") < body.index("await _end_user_access(")
+    assert "await revoke_user(redis_client, user_id)" in _func(users, "_revoke_all")
+    assert "await _revoke_all(target_user_id)" in _func(users, "_end_user_access")
 
 
 def test_initial_password_is_random_and_policy_compliant(load_module):

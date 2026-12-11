@@ -47,6 +47,9 @@ def default_cfg() -> dict:
         "audit_delay": 0.0,
         "recording_status": 200,
         "force": {},          # path prefix -> status (applies before anything else)
+        "delay": {},          # path prefix -> seconds slept before answering (a slow upstream)
+        # user id -> identity's /internal/users/{id}/roles answer, or {"__status": ..}; a user not listed is active
+        "users": {},
     }
 
 
@@ -140,6 +143,9 @@ class H(BaseHTTPRequestHandler):
         with LOCK:
             LOG.append(entry)
             cfg = json.loads(json.dumps(CFG))
+        for prefix, seconds in (cfg.get("delay") or {}).items():
+            if u.path.startswith(prefix):
+                time.sleep(float(seconds))
         for prefix, status in cfg["force"].items():
             if u.path.startswith(prefix):
                 return self._send(int(status), {"detail": "forced"})
@@ -160,6 +166,13 @@ class H(BaseHTTPRequestHandler):
                 return 200, {"actions": [], "credential_ids": [], "credential_id": None}
             if "__status" in r:
                 return int(r["__status"]), {"detail": "resolve failed"}
+            return 200, r
+        if p.startswith("/api/v1/internal/users/") and p.endswith("/roles"):
+            r = (cfg.get("users") or {}).get(p.split("/")[-2])
+            if r is None:
+                return 200, {"roles": [], "known": True, "is_active": True}
+            if "__status" in r:
+                return int(r["__status"]), {"detail": "roles failed"}
             return 200, r
         if p == "/api/v1/internal/login-acls/check":
             return 200, cfg["acl"]

@@ -442,28 +442,53 @@ async def create_user(
     return await _user_out(session, user)
 
 
-async def _end_user_access(user_id: str) -> None:
-    """Everything an account still holds stops now: its web sessions, single-session
+async def _revoke_all(user_id: str) -> list[tuple[str, Exception]]:
+    """Both revocations, independently: the account's web sessions, single-session
     pointer and elevation window (Redis, see sessions.revoke_user) AND its live SSH
-    sessions (terminal-service). The one place this is done, called on every way an
-    account stops: deactivation (update_user), delete_user and deprovision_user.
-
-    The SSH kill is best-effort and must never fail the action itself if
-    terminal-service is briefly unreachable (the account is already disabled or gone
-    either way; a stray live session would still be blocked from any NEW authorized
-    action, just not forcibly disconnected)."""
-    await revoke_user(redis_client, user_id)
+    sessions (terminal-service). BOTH always run, whatever the other did; what failed is
+    returned, in order, as (which, error): Redis down, terminal-service unreachable or
+    answering an error. Never raises, so one failure cannot skip the other. Only
+    _end_user_access calls this: it is what turns a failure into an error."""
+    failed: list[tuple[str, Exception]] = []
+    try:
+        await revoke_user(redis_client, user_id)
+    except Exception as exc:  # noqa: BLE001 - reported to the caller, after the SSH kill has run
+        failed.append(("web_sessions", exc))
     settings = get_settings()
     try:
         tok = mint("identity-service", "terminal-service", settings.service_jwt_secret)
         async with httpx.AsyncClient(base_url=settings.terminal_service_url, timeout=5.0) as client:
-            await client.post(
+            resp = await client.post(
                 "/api/v1/internal/ssh/sessions/terminate-by-user",
                 params={"target_user_id": user_id},
                 headers={"X-Service-Token": tok},
             )
-    except httpx.HTTPError:
-        pass
+        if resp.status_code >= 400:
+            raise RuntimeError(f"terminal-service answered {resp.status_code} to the SSH kill")
+    except Exception as exc:  # noqa: BLE001 - reported to the caller
+        failed.append(("ssh_sessions", exc))
+    return failed
+
+
+async def _end_user_access(session: AsyncSession, target_user_id: str, /, *, finish=None, **audit) -> None:
+    """Everything an account still holds stops now (_revoke_all), and the action's audit
+    entry is written WHATEVER the outcome. The one place this is done, called on every
+    way an account stops: deactivation (update_user), delete_user and deprovision_user,
+    each AFTER it has committed is_active=false.
+
+    A revocation that did not go through is never reported as done: the entry says
+    result="failure" and names what failed (details.revocation_failed), then the first
+    error is raised, after both revocations have run. The account is already disabled;
+    repeating the call runs both again. `finish` (delete_user's row removal) runs only
+    once everything is revoked, before the "success" entry."""
+    failed = await _revoke_all(target_user_id)
+    if failed:
+        details = {**(audit.get("details") or {}), "revocation_failed": [which for which, _ in failed]}
+        await log_action(session, **{**audit, "details": details}, result="failure")
+        raise failed[0][1]
+    if finish is not None:
+        await finish()
+    await log_action(session, **audit, result="success")
 
 
 @router.put("/users/{user_id}", response_model=UserOut, dependencies=[Depends(require_admin)])
@@ -516,14 +541,12 @@ async def update_user(
     await session.refresh(user)
     # Deactivated: what the account already holds must stop working too — its open
     # sessions and any elevation window (api-gateway does not re-check is_active).
+    audit = dict(user_id=actor_id, username=actor_name or "", action="user.update",
+                 resource_type="user", resource_id=user.id)
     if payload.is_active is False:
-        await _end_user_access(user.id)
-
-    await log_action(
-        session, user_id=actor_id, username=actor_name or "", action="user.update",
-        resource_type="user", resource_id=user.id,
-        result="success",
-    )
+        await _end_user_access(session, user.id, **audit)
+    else:
+        await log_action(session, **audit, result="success")
     return await _user_out(session, user)
 
 
@@ -547,32 +570,39 @@ async def delete_user(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cannot delete your own account")
 
     username = user.username
+    audit = dict(user_id=actor_id, username=actor_name or "", action="user.delete",
+                 resource_type="user", resource_id=user_id, details={"username": username})
 
-    # ZAUserRole and ZAUserGroupMember are association *objects* with composite
-    # primary keys (user_id is part of the PK, not a plain FK column), so
-    # SQLAlchemy's ORM cascade tries to null out user_id instead of deleting the
-    # row and fails — same issue delete_host already works around for
-    # ZAHostGroupMember. Delete them explicitly first.
-    roles_result = await session.execute(select(ZAUserRole).where(ZAUserRole.user_id == user_id))
-    for row in roles_result.scalars().all():
-        await session.delete(row)
-    members_result = await session.execute(select(ZAUserGroupMember).where(ZAUserGroupMember.user_id == user_id))
-    for row in members_result.scalars().all():
-        await session.delete(row)
-
-    await session.delete(user)
+    # Deactivate first, and commit: from here no login can mint a session for this
+    # account (create_session re-reads is_active), so what _end_user_access revokes next
+    # is all there will ever be. Only then is the row deleted. If the revocation fails
+    # the row is still there, disabled, and the delete can simply be repeated; deleting
+    # first would leave a retry answering 404 with the account's sessions alive.
+    # A deleted (here: deactivated) user may have been someone's only path to superadmin
+    # via a group grant they were the last active member of — guard before commit, same
+    # as update_user.
+    user.is_active = False
     await session.flush()
-    # A deleted user may have been someone's only path to superadmin via a group grant
-    # they were the last active member of — guard before commit, same as update_user.
     await _guard_last_superadmin(session)
     await session.commit()
-    await _end_user_access(user_id)       # a deleted account keeps no web or SSH session either
 
-    await log_action(
-        session, user_id=actor_id, username=actor_name or "", action="user.delete",
-        resource_type="user", resource_id=user_id, details={"username": username},
-        result="success",
-    )
+    async def remove_row() -> None:
+        # ZAUserRole and ZAUserGroupMember are association *objects* with composite
+        # primary keys (user_id is part of the PK, not a plain FK column), so
+        # SQLAlchemy's ORM cascade tries to null out user_id instead of deleting the
+        # row and fails — same issue delete_host already works around for
+        # ZAHostGroupMember. Delete them explicitly first.
+        roles_result = await session.execute(select(ZAUserRole).where(ZAUserRole.user_id == user_id))
+        for row in roles_result.scalars().all():
+            await session.delete(row)
+        members_result = await session.execute(select(ZAUserGroupMember).where(ZAUserGroupMember.user_id == user_id))
+        for row in members_result.scalars().all():
+            await session.delete(row)
+        await session.delete(user)
+        await session.commit()
+
+    # a deleted account keeps no web or SSH session either
+    await _end_user_access(session, user_id, finish=remove_row, **audit)
 
 
 @router.post("/users/{user_id}/deprovision", status_code=status.HTTP_204_NO_CONTENT)
@@ -605,12 +635,11 @@ async def deprovision_user(
     await _guard_last_superadmin(session)
     await session.commit()
     # Its web sessions, any elevation window and its live SSH sessions end with it.
-    await _end_user_access(user_id)
-
-    await log_action(
-        session, user_id=actor_id or "external", username=actor_name or "deprovisioning-webhook",
+    await _end_user_access(
+        session, user_id,
+        user_id=actor_id or "external", username=actor_name or "deprovisioning-webhook",
         action="user.deprovision", resource_type="user", resource_id=user_id,
-        details={"username": user.username}, result="success",
+        details={"username": user.username},
     )
 
 

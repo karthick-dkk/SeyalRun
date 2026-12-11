@@ -213,7 +213,17 @@ def setup():
     assert r.status == 200, r.body
     admin = r.json()["access_token"]
     roles = {x["name"]: x["id"] for x in req(PY, "GET", "/api/v1/roles", bearer(admin)).json()}
-    users = {"superadmin": ("Admin", admin)}
+    users = {"superadmin": ("Admin", admin, r.json()["user"]["id"])}
+    # Users that only back crafted sessions. A crafted session needs a REAL, active account now: the gateway
+    # refuses a session whose user identity calls unknown or disabled. They never sign in: spare (role user)
+    # carries the revocation cases, multi holds two roles, off is deactivated in s_auth_edges.
+    for key, body in (("spare", {"role_id": roles["user"]}), ("off", {"role_id": roles["admin"]}),
+                      ("multi", {"role_ids": [roles["support"], roles["user"]]})):
+        name = f"gwp{RUN}{key}"
+        c = req(PY, "POST", "/api/v1/users", bearer(admin, ("Content-Type", "application/json")),
+                json.dumps({"username": name, "password": f"Gw-Parity-{RUN}-{key}!x", "email": f"{name}@example.test", **body}))
+        assert c.status in (200, 201), (key, c.status, c.body)
+        users[key] = (name, None, c.json()["id"], None)
     for role in ("admin", "support", "user"):
         name = f"gwp{RUN}{role}"
         pw = f"Gw-Parity-{RUN}-{role}!x"
@@ -322,8 +332,8 @@ def s_auth_edges(users):
         for p in ["/api/v1/zones", "/api/v1/auth/nav", "/api/v1/auth/session", "/api/v1/auth/touch", "/api/v1/auth/prefs"]:
             m = "POST" if p.endswith("touch") else "GET"
             both(f"{name} {m} {p}", m, p, h)
-    # crafted sessions
-    uid = "gwp-" + uuid.uuid4().hex[:8]
+    # crafted sessions (of the real Admin account: an unknown user's session is refused, see below)
+    uid = users["superadmin"][2]
     base = {"user_id": uid, "username": "crafted", "role": "superadmin", "roles": ["superadmin"], "created_at": now()}
     S = {}
     S["ok"] = craft_pair(base)
@@ -369,7 +379,7 @@ def s_auth_edges(users):
                                         ("float created_at before the marker", now(), float(now() - 60), False),
                                         ("unreadable marker", "junk", now(), False),
                                         ("padded marker", f" {now()} ", now() - 60, False)]:
-        ruid = "gwp-rv-" + uuid.uuid4().hex[:8]
+        ruid = users["spare"][2]
         R.set(f"revoked_before:{ruid}", str(marker), ex=600)
         toks = craft_pair({**base, "user_id": ruid, "created_at": created})
         for m, p in [("GET", "/api/v1/auth/session"), ("GET", "/api/v1/zones"), ("POST", "/api/v1/auth/touch")]:
@@ -382,6 +392,42 @@ def s_auth_edges(users):
     R.set("revoked_before:gwp-someone-else", str(now()), ex=600)
     both_tok("revoked[other user's marker] GET /api/v1/auth/session", "GET", "/api/v1/auth/session", craft_pair({**base, "created_at": now() - 60}))
     R.delete("revoked_before:gwp-someone-else")
+    # revocation generation (identity-service's revoke_user INCRements revoked_gen:<uid>): a session that carries
+    # "gen" lives only while that is the counter's value, whatever the second-resolution marker says
+    ruid = users["spare"][2]
+    for lab, gen, counter, marker, alive in [
+            ("gen 0, no counter", 0, None, None, True), ("gen = counter", 2, "2", None, True), ("padded counter", 2, " 2 ", None, True),
+            ("minted in the very second of the revocation, after it", 1, "1", now(), True),
+            ("gen behind the counter", 1, "2", None, False), ("gen behind, marker long past", 0, "1", now() - 3600, False),
+            ("gen ahead of the counter", 3, "2", None, False), ("unreadable counter", 1, "junk", None, False),
+            ("string gen", "1", "1", None, False), ("float gen", 1.0, "1", None, False), ("bool gen", True, "1", None, False),
+            ("null gen", None, None, None, False)]:
+        R.delete(f"revoked_gen:{ruid}", f"revoked_before:{ruid}")
+        if counter is not None:
+            R.set(f"revoked_gen:{ruid}", counter)
+        if marker is not None:
+            R.set(f"revoked_before:{ruid}", str(marker), ex=600)
+        toks = craft_pair({**base, "user_id": ruid, "created_at": now(), "gen": gen})
+        for m, p in [("GET", "/api/v1/auth/session"), ("GET", "/api/v1/zones"), ("POST", "/api/v1/auth/touch")]:
+            a, b = both_tok(f"generation[{lab}] {m} {p}", m, p, toks)
+            note(f"generation[{lab}] {m} {p} is {'accepted' if alive else '401'} on both", (a.status != 401) == alive and (b.status != 401) == alive, f"py={a.status} rs={b.status}")
+        left = [R.exists(f"session:{t}") for t in toks]
+        kept = [(json.loads(R.get(f"session:{t}") or "{}")).get("gen") for t in toks] if alive else None
+        note(f"generation[{lab}] session key {'kept, gen intact' if alive else 'removed'} on both",
+             left == [int(alive)] * 2 and (not alive or kept == [gen, gen]), f"{left} {kept}")
+    R.delete(f"revoked_gen:{ruid}", f"revoked_before:{ruid}")
+    # defence in depth: a session identity calls unknown (no such user) or disabled is refused even though nothing in
+    # Redis says so. Neither answer is cached: the second request is refused too.
+    ghost = craft_pair({**base, "user_id": "gwp-ghost-" + uuid.uuid4().hex[:8]})
+    off = users["off"][2]
+    d = req(PY, "PUT", f"/api/v1/users/{off}", bearer(adm, ("Content-Type", "application/json")), json.dumps({"is_active": False}))
+    R.delete(f"revoked_gen:{off}", f"revoked_before:{off}")       # so that only identity's answer can refuse it
+    disabled = craft_pair({**base, "user_id": off, "role": "admin", "roles": ["admin"]})
+    for lab, toks in (("unknown user", ghost), ("disabled user", disabled)):
+        for i in (1, 2):
+            for m, p in [("GET", "/api/v1/auth/session"), ("GET", "/api/v1/zones"), ("POST", "/api/v1/auth/touch")]:
+                a, b = both_tok(f"identity says {lab} #{i} {m} {p}", m, p, toks)
+                note(f"identity says {lab} #{i} {m} {p} is 401 on both", a.status == 401 and b.status == 401, f"deactivate={d.status} py={a.status} rs={b.status}")
     # a session deleted while requests are in flight (logout, revoke_user) is NOT written back by the sliding-expiry
     # write: after the delete and once every in-flight request has answered, the key is gone and the token is dead
     import threading
@@ -570,7 +616,7 @@ def s_hosts(users):
                 both(f"{role} GET hosts/{{id}}{suffix}", "GET", f"/api/v1/hosts/{h}{suffix}", bearer(tok))
         both(f"{role} PUT host", "PUT", f"/api/v1/hosts/{hid[0]}", bearer(tok, *ct), json.dumps({"name": f"gwp-{RUN}-0"}))
     # a kiosk session sees only its host; a granted user sees what it is granted
-    uid = "gwp-" + uuid.uuid4().hex[:8]
+    uid = users["admin"][2]
     ks = craft_session({"user_id": uid, "username": "k", "role": "admin", "roles": ["admin"], "created_at": now(), "kiosk": True, "kiosk_host_id": hid[0]})
     for p in ["/api/v1/hosts", f"/api/v1/hosts/{hid[0]}", f"/api/v1/hosts/{hid[1]}", f"/api/v1/hosts/{hid[0]}/test"]:
         both(f"kiosk GET {p}", "GET", p, bearer(ks))
@@ -921,11 +967,11 @@ def s_echo(users, tokens):
     both("upstream unreachable 502 (bindings)", "POST", "/api/v1/trigger-bindings", bearer(admin, *ct), b"{}", pair="echo")
     both("admin health with a down service", "GET", "/api/v1/admin/health", bearer(admin), pair="echo", extra=("latency_ms", "detail"))
     # service token + identity claims on elevated/kiosk/scoped callers
-    uid = "gwp-" + uuid.uuid4().hex[:8]
+    uid = users["admin"][2]
     R.set(f"elevated:{uid}", json.dumps({"until": now() + 300}), ex=300)
     es = craft_session({"user_id": uid, "username": "eve", "role": "admin", "roles": ["admin"], "created_at": now()})
     ks = craft_session({"user_id": uid, "username": "kio", "role": "admin", "roles": ["admin"], "created_at": now(), "kiosk": True, "kiosk_host_id": "h-1"})
-    ms = craft_session({"user_id": uid, "username": "multi", "role": "support", "roles": ["support", "user"], "created_at": now()})
+    ms = craft_session({"user_id": users["multi"][2], "username": "multi", "role": "support", "roles": ["support", "user"], "created_at": now()})
     # the elevated 'until' is wall-clock: compare after normalising the number
     a = req(PYE, "GET", "/api/v1/zones", bearer(es)); b = req(RSE, "GET", "/api/v1/zones", bearer(es))
     da, db = decode_echo(a), decode_echo(b)
@@ -943,6 +989,7 @@ def s_echo(users, tokens):
     # roles mutation refreshes the cache path (PUT roles on real identity) - covered through status only
     # the PAT-run allowlist on echo
     echo_both("PAT run via echo", "POST", "/api/v1/job-templates/abc/run", bearer(tokens["run"], *ct), b"{}")
+    R.delete(f"elevated:{uid}")      # the admin account is a real one: its window ends with this section
 
 
 def s_ws(users, tokens):
@@ -1023,7 +1070,7 @@ def s_ws(users, tokens):
     # gates the Python WS handler never applies (it checks RBAC only); Rust mirrors the HTTP gates
     known("WS upgrade by a pwc / MFA-pending / MFA-setup session or a PAT without the scope",
           "Python opens the terminal socket (RBAC only); Rust refuses the handshake like the HTTP catch-all would")
-    uid = "gwp-" + uuid.uuid4().hex[:8]
+    uid = users["admin"][2]
     base = {"user_id": uid, "username": "wsg", "role": "admin", "roles": ["admin"], "created_at": now()}
     gated = {"pwc": craft_session({**base, "pwc": True}), "mfa_pending": craft_session({**base, "mfa_pending": True}),
              "mfa_setup": craft_session({**base, "mfa_setup_required": True}), "pat no sessions scope": tokens["metrics"],

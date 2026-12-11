@@ -16,6 +16,10 @@ pub const ELEVATED_PREFIX: &str = "elevated:";
 /// Same string as identity-service's: the unix second at which everything a user held was
 /// revoked (deactivate / deprovision / delete). A session created at or before it is refused.
 pub const REVOKED_BEFORE_PREFIX: &str = "revoked_before:";
+/// Same string as identity-service's: a per-user counter `revoke_user` INCRements. A session
+/// carries the value it was minted under ("gen"); one whose gen is not the current value is
+/// refused. Exact where the second-resolution marker is not.
+pub const REVOKED_GEN_PREFIX: &str = "revoked_gen:";
 pub const SESSION_COOKIE_NAME: &str = "sr_session";
 const ROLE_TTL: Duration = Duration::from_secs(30);
 
@@ -78,6 +82,11 @@ async fn live_roles(app: &App, user_id: &str, fallback: &[String]) -> AResult<Ve
     if !body.is_object() {
         return Err(AuthErr::Internal);
     }
+    // Defence in depth behind the session store's own revocation: identity says the account is
+    // disabled (is_active false) or does not exist (known false). Never cached.
+    if body.get("is_active") == Some(&Value::Bool(false)) || body.get("known") == Some(&Value::Bool(false)) {
+        return Err(AuthErr::Invalid("invalid or expired session"));
+    }
     // known=true: identity answered authoritatively (even with an empty list).
     let listed = str_list(body.get("roles"));
     let roles = if body.get("known") == Some(&Value::Bool(true)) || !listed.is_empty() {
@@ -128,6 +137,20 @@ fn session_survives_marker(created_at: i64, marker: &str) -> bool {
     }
 }
 
+/// A session minted under generation `gen` is live only while the user's counter still reads
+/// that value (no counter yet = 0). `gen` must be a JSON integer (Python `type(gen) is int`:
+/// not a bool, a float or a string) and the counter a whole number (Python `int(str)`).
+fn session_is_current_gen(gen: &Value, counter: Option<&str>) -> bool {
+    let Some(gen) = gen.as_i64().filter(|_| gen.is_i64() || gen.is_u64()) else {
+        return false;
+    };
+    let current = match counter {
+        None => Some(0),
+        Some(c) => py_int(&Value::String(c.to_string())),
+    };
+    current == Some(gen)
+}
+
 pub async fn lookup_session(app: &App, token: &str) -> AResult<Identity> {
     let key = format!("{SESSION_PREFIX}{token}");
     let raw = app
@@ -153,19 +176,28 @@ pub async fn lookup_session(app: &App, token: &str) -> AResult<Identity> {
         app.redis_del(&key).await.map_err(|_| AuthErr::Internal)?;
         return Err(AuthErr::Invalid("session expired"));
     }
-    // Revoked account: identity-service stamps revoked_before:<uid> before it deletes the user's
-    // sessions. Anything minted at or before that second is void, even if its key is (still, or
-    // again) present. A marker that cannot be read as a number refuses.
+    // Revoked account: identity-service bumps revoked_gen:<uid> and stamps revoked_before:<uid>
+    // before it deletes the user's sessions, so a session it missed (or one an in-flight request
+    // re-created) is void even though its key is present. A session that carries "gen" lives only
+    // while that is the current generation; one minted before "gen" existed is void if created at
+    // or before the marker's second. Anything unreadable refuses.
     if let Some(uid) = obj.get("user_id").and_then(Value::as_str) {
-        let marker = app
-            .redis_get(&format!("{REVOKED_BEFORE_PREFIX}{uid}"))
-            .await
-            .map_err(|_| AuthErr::Internal)?;
-        if let Some(marker) = marker {
-            if !session_survives_marker(created_at, &marker) {
-                app.redis_del(&key).await.map_err(|_| AuthErr::Internal)?;
-                return Err(AuthErr::Invalid("invalid or expired session"));
-            }
+        let revoked = if let Some(gen) = obj.get("gen") {
+            let current = app
+                .redis_get(&format!("{REVOKED_GEN_PREFIX}{uid}"))
+                .await
+                .map_err(|_| AuthErr::Internal)?;
+            !session_is_current_gen(gen, current.as_deref())
+        } else {
+            let marker = app
+                .redis_get(&format!("{REVOKED_BEFORE_PREFIX}{uid}"))
+                .await
+                .map_err(|_| AuthErr::Internal)?;
+            marker.is_some_and(|m| !session_survives_marker(created_at, &m))
+        };
+        if revoked {
+            app.redis_del(&key).await.map_err(|_| AuthErr::Internal)?;
+            return Err(AuthErr::Invalid("invalid or expired session"));
         }
     }
     let new_expires_at = (now + settings::session_idle_minutes(app) * 60).min(absolute_deadline);
@@ -491,5 +523,109 @@ mod session_revocation_tests {
         assert!(session_survives_marker(11, "10") && session_survives_marker(11, " 10 "));
         assert!(!session_survives_marker(10, "10") && !session_survives_marker(9, "10"));
         assert!(!session_survives_marker(10, "") && !session_survives_marker(10, "1.5"));
+    }
+    #[tokio::test]
+    async fn a_session_lives_only_under_its_own_revocation_generation() {
+        let st: Shared = Default::default();
+        let now = crate::util::now_secs();
+        // token: (gen in the blob, counter, survives)
+        let cases: Vec<(&str, Value, Option<&str>, bool)> = vec![
+            ("g0-none", json!(0), None, true),
+            ("g0-0", json!(0), Some("0"), true),
+            ("g2-2", json!(2), Some("2"), true),
+            ("pad", json!(2), Some(" 2 "), true),
+            ("stale", json!(1), Some("2"), false),
+            ("ahead", json!(3), Some("2"), false),
+            ("g0-1", json!(0), Some("1"), false),
+            ("junk-counter", json!(1), Some("junk"), false),
+            ("str-gen", json!("1"), Some("1"), false),
+            ("float-gen", json!(1.0), Some("1"), false),
+            ("bool-gen", json!(true), Some("1"), false),
+            ("null-gen", Value::Null, None, false),
+        ];
+        {
+            let mut g = st.lock().unwrap();
+            for (tok, gen, counter, _) in &cases {
+                let uid = format!("u-{tok}");
+                let blob = json!({"user_id": uid, "username": "u", "role": "admin", "roles": ["admin"],
+                                  "created_at": now, "gen": gen});
+                g.data.insert(format!("session:{tok}"), blob.to_string());
+                if let Some(c) = counter {
+                    g.data.insert(format!("revoked_gen:{uid}"), c.to_string());
+                }
+                // ignored once a session carries gen: the same-second login is not refused by the clock
+                g.data.insert(format!("revoked_before:{uid}"), (now + 60).to_string());
+            }
+        }
+        let app = app_with(&st).await;
+        for (tok, gen, _, survives) in &cases {
+            let r = lookup_session(&app, tok).await;
+            let g = st.lock().unwrap();
+            if *survives {
+                assert!(r.is_ok(), "{tok}");
+                let kept: Value = serde_json::from_str(&g.data[&format!("session:{tok}")]).unwrap();
+                assert_eq!(&kept["gen"], gen, "{tok}: gen lost by the sliding write");
+            } else {
+                assert!(refused(&r), "{tok}");
+                assert!(!g.data.contains_key(&format!("session:{tok}")), "{tok} kept");
+            }
+        }
+        assert!(session_is_current_gen(&json!(0), None) && session_is_current_gen(&json!(5), Some("5")));
+        assert!(!session_is_current_gen(&json!(5), Some("6")) && !session_is_current_gen(&json!(5), None));
+        assert!(!session_is_current_gen(&json!(1.0), Some("1")) && !session_is_current_gen(&json!("1"), Some("1")));
+        assert_eq!(REVOKED_GEN_PREFIX, "revoked_gen:");
+    }
+
+    /// identity's roles endpoint, answering per user id (the last path segment but one).
+    async fn identity_stub() -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = l.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                    let uid = path.rsplit('/').nth(1).unwrap_or("");
+                    let body = match uid {
+                        "ok" => r#"{"roles":["admin"],"known":true,"is_active":true}"#,
+                        "legacy" => r#"{"roles":["admin"],"known":true}"#,
+                        "off" => r#"{"roles":["admin"],"known":true,"is_active":false}"#,
+                        "gone" => r#"{"roles":[],"known":false,"is_active":false}"#,
+                        _ => r#"{"roles":["admin"],"known":false}"#,
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_session_identity_calls_disabled_or_unknown_is_refused() {
+        let st: Shared = Default::default();
+        let url = serve(st.clone()).await;
+        std::env::set_var("SERVICE_JWT_SECRET", "gateway-session-test-secret-0123456789abcdef");
+        let mut cfg = Cfg::from_env().expect("cfg");
+        cfg.identity_url = identity_stub().await;
+        let app = App::new(cfg, reqwest::Client::new(), Redis::new(&url).expect("redis url"));
+        let fallback = vec!["user".to_string()];
+        for uid in ["ok", "legacy"] {
+            let r = live_roles(&app, uid, &fallback).await;
+            assert!(matches!(&r, Ok(v) if v == &vec!["admin".to_string()]), "{uid}");
+        }
+        for uid in ["off", "gone", "unknown"] {
+            let r = live_roles(&app, uid, &["admin".to_string()]).await;
+            assert!(matches!(r, Err(AuthErr::Invalid("invalid or expired session"))), "{uid}");
+            // a refusal is asked again, never cached
+            assert!(!app.role_cache.lock().unwrap().contains_key(uid), "{uid} cached");
+        }
     }
 }

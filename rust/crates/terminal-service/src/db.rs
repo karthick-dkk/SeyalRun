@@ -238,13 +238,15 @@ pub async fn terminate_many(db: &PgPool, ids: &[String]) -> Result<(), sqlx::Err
     tx.commit().await
 }
 
-/// Handler start: status -> active.
-pub async fn set_active(db: &PgPool, id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE za_ssh_sessions SET status = 'active' WHERE id = $1")
+/// Handler start: pending -> active, but only from a state a session may start in. A terminate
+/// that landed during the connect has made the row "terminated", and that must stand: `false`
+/// when no row matched.
+pub async fn activate(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query("UPDATE za_ssh_sessions SET status = 'active' WHERE id = $1 AND status IN ('pending', 'active')")
         .bind(id)
         .execute(db)
         .await?;
-    Ok(())
+    Ok(r.rows_affected() == 1)
 }
 
 /// Write back what the handler holds (the ORM flushes every attribute the handler changed).

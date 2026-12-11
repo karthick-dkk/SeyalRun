@@ -623,16 +623,21 @@ def run(h):
             out.append([[k[0], k[1].replace(uid, "<uid>"), k[2], k[3]] for k in kills])
             h.check(f"{label} terminates the account's SSH sessions on {side.name}",
                     kills == [["POST", f"/api/v1/internal/ssh/sessions/terminate-by-user?target_user_id={uid}", True, ""]], kills)
-            rd.delete(f"revoked_before:{uid}")
+            # ... and bumps the account's revocation generation: a counter with no expiry, which every session
+            # minted before this moment is now behind
+            gen = [rd.get(f"revoked_gen:{uid}"), rd.ttl(f"revoked_gen:{uid}")]
+            out.append(gen)
+            h.check(f"{label} bumps revoked_gen:<uid> to 1, no expiry on {side.name}", gen == ["1", -1], gen)
+            rd.delete(f"revoked_before:{uid}", f"revoked_gen:{uid}")
         # an edit that does not deactivate ends nothing
         uid, _ = mkuser(side, "pt-deact-keep", roles=("admin",))
         arm(uid)
         stub("/_log")
         r = side.req("PUT", f"/api/v1/users/{uid}", json={"display_name": "Kept", "is_active": True}, **ADM)
         kept = [r.status, len(sessions_of(uid)), rd.exists(f"elevated:{uid}"), rd.exists(f"revoked_before:{uid}"),
-                len([c for c in stub("/_log") if "terminate-by-user" in c["path"]])]
+                len([c for c in stub("/_log") if "terminate-by-user" in c["path"]]), rd.exists(f"revoked_gen:{uid}")]
         out.append(kept)
-        h.check(f"an update that leaves the account active keeps its sessions, stamps no marker, kills no SSH session on {side.name}", kept == [200, 3, 1, 0, 0], kept)
+        h.check(f"an update that leaves the account active keeps its sessions, stamps no marker, bumps no generation, kills no SSH session on {side.name}", kept == [200, 3, 1, 0, 0, 0], kept)
         untouched = [len(sessions_of(oid)), rd.exists(f"user_session:{oid}"), rd.exists(f"elevated:{oid}"), all(rd.exists("session:" + t) for t in other)]
         out.append(untouched)
         h.check(f"nobody else's sessions or elevation are touched on {side.name}", untouched == [3, 1, 1, True], untouched)
@@ -640,6 +645,119 @@ def run(h):
         rd.delete(f"user_session:{uid}", f"elevated:{uid}", f"user_session:{oid}", f"elevated:{oid}")
         return out
     h.scenario("deactivate / deprovision / delete: Redis sessions and the elevation window end with the account", deactivation)
+
+    # ---- the two revocations are independent: one failing never skips the other, and is never reported as done ----
+    def revocation_failures(side, n):
+        out = []; rd = rds()
+        aid, an = mkuser(side, "pt-rvf-admin", roles=("superadmin",))
+        ADM = dict(user=aid, role="superadmin", name=an)
+        def arm(uid):
+            for _ in range(2):
+                rd.set(f"session:pt-rvf-{side.tag}-{uuid.uuid4().hex}", json.dumps({"user_id": uid, "username": "x", "role": "admin", "roles": ["admin"], "created_at": int(time.time()), "gen": 0}), ex=600)
+            rd.set(f"elevated:{uid}", json.dumps({"until": int(time.time()) + 600, "reason": "mfa_reverify"}), ex=600)
+        ways = [("PUT is_active=false", "user.update", lambda uid: side.req("PUT", f"/api/v1/users/{uid}", json={"is_active": False}, **ADM), 200),
+                ("deprovision", "user.deprovision", lambda uid: side.req("POST", f"/api/v1/users/{uid}/deprovision", extra_id={"X-User-Scopes": "deprovision"}, **ADM), 204),
+                ("delete", "user.delete", lambda uid: side.req("DELETE", f"/api/v1/users/{uid}", **ADM), 204)]
+        def kills(uid):
+            return len([c for c in stub("/_log") if "terminate-by-user" in c["path"] and uid in c["path"]])
+        def state(uid):
+            row = pg("select is_active from za_users where id=$1", uid)
+            return [row[0]["is_active"] if row else "gone", len(sessions_of(uid)), rd.exists(f"elevated:{uid}"), rd.get(f"revoked_gen:{uid}")]
+        for label, action, call, want in ways:
+            # (1) the session store refuses the walk (SCAN denied): the SSH sessions are STILL terminated, the call fails,
+            #     the audit row says failure and names the half that failed, the account is disabled, nothing is deleted
+            uid, _ = mkuser(side, "pt-rvf-r-" + label.split()[0].lower(), roles=("admin",))
+            arm(uid); stub("/_log"); mark = audit_mark()
+            rd.execute_command("ACL", "SETUSER", "default", "-scan")
+            try:
+                r = call(uid)
+            finally:
+                rd.execute_command("ACL", "SETUSER", "default", "+scan")
+            aud = [(a["action"], a["result"], (a["details"] or {}).get("revocation_failed"), a["chained"]) for a in audit_since(mark, n) if a["action"] == action]
+            got = [r.status, kills(uid), aud, state(uid)]
+            out.append([label, "redis", got])
+            h.check(f"{label}, session store failing: SSH still terminated, 500, audit says failure, account disabled and kept on {side.name}",
+                    got == [500, 1, [(action, "failure", ["web_sessions"], True)], [False, 2, 1, "1"]], got)
+            # ... and the same call, repeated once the store answers, finishes the job
+            stub("/_log"); mark = audit_mark()
+            r = call(uid)
+            aud = [(a["action"], a["result"]) for a in audit_since(mark, n) if a["action"] == action]
+            got = [r.status, kills(uid), aud, state(uid)]
+            out.append([label, "redis retry", got])
+            h.check(f"{label} repeated after the failure completes on {side.name}",
+                    got == [want, 1, [(action, "success")], ["gone" if label == "delete" else False, 0, 0, "2"]], got)
+            rd.delete(f"revoked_before:{uid}", f"revoked_gen:{uid}")
+            # (2) terminal-service answers an error: the web sessions are STILL revoked, and the call fails the same way
+            uid, _ = mkuser(side, "pt-rvf-t-" + label.split()[0].lower(), roles=("admin",))
+            arm(uid); stub("/_log"); mark = audit_mark()
+            stub("/_fail/terminate-by-user")
+            try:
+                r = call(uid)
+            finally:
+                stub("/_fail")
+            aud = [(a["action"], a["result"], (a["details"] or {}).get("revocation_failed"), a["chained"]) for a in audit_since(mark, n) if a["action"] == action]
+            got = [r.status, kills(uid), aud, state(uid)]
+            out.append([label, "terminal", got])
+            h.check(f"{label}, terminal-service failing: web sessions still revoked, 500, audit says failure, account disabled and kept on {side.name}",
+                    got == [500, 1, [(action, "failure", ["ssh_sessions"], True)], [False, 0, 0, "1"]], got)
+            stub("/_log")
+            r = call(uid)
+            got = [r.status, kills(uid), state(uid)[0]]
+            out.append([label, "terminal retry", got])
+            h.check(f"{label} repeated after terminal-service recovers completes on {side.name}", got == [want, 1, "gone" if label == "delete" else False], got)
+            rd.delete(f"revoked_before:{uid}", f"revoked_gen:{uid}")
+        return out
+    h.scenario("deactivate / deprovision / delete: a failed revocation never skips the other one and is never reported as done", revocation_failures)
+
+    # ---- minting fails closed: the generation a session carries, and logins racing a deactivation --------------
+    def mint_race(side, n):
+        from concurrent.futures import ThreadPoolExecutor
+        out = []; rd = rds()
+        aid, an = mkuser(side, "pt-mint-admin", roles=("superadmin",))
+        ADM = dict(user=aid, role="superadmin", name=an)
+        ip = "10.9.9.1" if side.tag == "py" else "10.9.9.2"
+        def login(u):
+            return side.req("POST", A + "/login", json={"username": u, "password": "Passw0rd!x"}, ip=ip)
+        # a session carries the revocation generation it was minted under: 0, then 1 once the account was
+        # deactivated and re-enabled (in the same second or not: a counter, not a clock)
+        uid, u = mkuser(side, "pt-mint-gen", roles=("admin",))
+        r = login(u); b0, _ = session_blob(r.json().get("access_token", ""))
+        r1 = side.req("PUT", f"/api/v1/users/{uid}", json={"is_active": False}, **ADM)
+        dead = [len(sessions_of(uid)), login(u).status]
+        r2 = side.req("PUT", f"/api/v1/users/{uid}", json={"is_active": True}, **ADM)
+        r = login(u); b1, _ = session_blob(r.json().get("access_token", ""))
+        got = [(b0 or {}).get("gen"), r1.status, dead, r2.status, (b1 or {}).get("gen"), rd.get(f"revoked_gen:{uid}"), len(sessions_of(uid))]
+        out.append(got)
+        h.check(f"a session carries its revocation generation (0, then 1 after deactivate + re-enable) on {side.name}",
+                got == [0, 200, [0, 401], 200, 1, "1", 1], got)
+        for k in sessions_of(uid): rd.delete(k)
+        # logins in flight while the account is deactivated: whatever each one answered, once everything has
+        # settled the account holds NO session (a login that passed its is_active check before the deactivation
+        # either sees the account disabled when it re-reads after writing its key, or wrote the key before the
+        # revocation's walk)
+        N, ROUNDS = 10, 4
+        left, statuses, won = [], set(), 0
+        for rnd in range(ROUNDS):
+            uid, u = mkuser(side, f"pt-mint-race{rnd}", roles=("admin",))
+            def one(i):
+                with httpx.Client(timeout=60) as c:
+                    return c.post(side.url + A + "/login", json={"username": u, "password": "Passw0rd!x"},
+                                  headers={"X-Service-Token": service_token(), "X-Real-IP": f"10.9.{10 + rnd}.{i + 1}"}).status_code
+            with ThreadPoolExecutor(N + 1) as ex:
+                futs = [ex.submit(one, i) for i in range(N)]
+                time.sleep(0.02 * (rnd + 1))
+                d = ex.submit(lambda: side.req("PUT", f"/api/v1/users/{uid}", json={"is_active": False}, **ADM).status)
+                st = [f.result() for f in futs]; dst = d.result()
+            statuses |= set(st); won += st.count(200)
+            left.append([dst, len(sessions_of(uid)), login(u).status])
+        res = [left, sorted(statuses - {200, 401, 403}) ]
+        out.append(res)
+        h.check(f"{ROUNDS} rounds of {N} logins racing a deactivation: no session of the account survives on {side.name}",
+                res == [[[200, 0, 401]] * ROUNDS, []], f"{res} statuses={sorted(statuses)} logins that got a token first={won}")
+        # the refused logins counted as failed attempts; how many depends on the race, and the users section counts rows
+        pg("delete from za_login_attempts where key like 'pt-mint-%'", write=True)
+        return out
+    h.scenario("login racing a deactivation: minting fails closed (post-write is_active re-read, revocation generation)", mint_race)
 
     # ---- TOTP guard under concurrency: guesses sent together cannot get more than five codes compared ---------
     def totp_race(side, n):

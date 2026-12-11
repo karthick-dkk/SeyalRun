@@ -24,7 +24,7 @@ from ..plugins.idp.local import LocalIdentityProvider
 from ..plugins.idp.jumpserver import JumpServerProvider
 from ..plugins.idp.zabbix_sso import ZabbixSSOProvider
 from ..redis_client import redis_client
-from ..sessions import create_session, elevate
+from ..sessions import SessionRefused, create_session, elevate
 from .._pwpolicy import validate_new_password
 from ..schemas import (
     ChangePasswordRequest,
@@ -241,6 +241,30 @@ async def _verify_totp(session: AsyncSession, user: ZAUser, code: str, *, ip: st
     raise HTTPException(status_code=invalid_status, detail="invalid code")
 
 
+async def _create_session_checked(session: AsyncSession, user: ZAUser, ip: str = "", **kw) -> str:
+    """Every session this service mints goes through here: create_session re-reads
+    is_active from the database after it has written the session key, and refuses
+    (deleting the key) when the account was disabled or deleted meanwhile. The read is the
+    row as committed NOW: this request's transaction is ended first, so the SELECT starts
+    a new one (MySQL's REPEATABLE READ would otherwise answer from the snapshot the user
+    was loaded in), and it selects the column, never the loaded `user` object."""
+    uid, uname = user.id, user.username
+
+    async def still_active() -> bool:
+        await session.commit()
+        row = await session.execute(select(ZAUser.is_active).where(ZAUser.id == uid))
+        return row.scalar_one_or_none() is True
+
+    try:
+        return await create_session(redis_client, still_active=still_active, **kw)
+    except SessionRefused:
+        await log_action(
+            session, user_id=uid, username=uname, action="login_denied_disabled",
+            resource_type="session", ip_address=ip, result="failure",
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account is disabled")
+
+
 async def _mint_session(
     session: AsyncSession, user: ZAUser, roles: list[str], primary: str, settings,
     *, kiosk_host_id: str | None = None, pwc: bool = False, ip: str = "",
@@ -271,8 +295,8 @@ async def _mint_session(
     needs_setup_wizard = bool(policies.get("setup_wizard")) and not user.setup_completed
     single_session_enabled = bool(user.single_session_enabled) or bool(policies.get("single_session_enabled"))
 
-    token = await create_session(
-        redis_client,
+    token = await _create_session_checked(
+        session, user, ip,
         user_id=user.id, username=user.username, role=primary, roles=roles,
         idle_minutes=settings.session_idle_minutes,
         kiosk_host_id=kiosk_host_id,
@@ -724,8 +748,8 @@ async def mfa_enable(
     policies = await effective_group_policies(session, user.id)
     needs_setup_wizard = bool(policies.get("setup_wizard")) and not user.setup_completed
     single_session_enabled = bool(user.single_session_enabled) or bool(policies.get("single_session_enabled"))
-    token = await create_session(
-        redis_client,
+    token = await _create_session_checked(
+        session, user, _client_ip(request),
         user_id=user.id, username=user.username, role=primary, roles=roles,
         idle_minutes=settings.session_idle_minutes,
         single_session_enabled=single_session_enabled,
@@ -802,8 +826,8 @@ async def mfa_verify_login(
     roles, primary = await _resolve_roles(session, user.id, user.role_id)
     policies = await effective_group_policies(session, user.id)
     single_session_enabled = bool(user.single_session_enabled) or bool(policies.get("single_session_enabled"))
-    token = await create_session(
-        redis_client,
+    token = await _create_session_checked(
+        session, user, _client_ip(request),
         user_id=user.id, username=user.username, role=primary, roles=roles,
         idle_minutes=settings.session_idle_minutes,
         single_session_enabled=single_session_enabled,

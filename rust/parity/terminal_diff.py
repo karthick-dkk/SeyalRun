@@ -485,6 +485,8 @@ def base_cfg() -> dict:
         "audit_delay": 0.0,
         "recording_status": 200,
         "force": {},
+        "delay": {},
+        "users": {},
     }
 
 
@@ -1146,8 +1148,9 @@ async def ws_frames():
 
 
 def mask_bad_cols(r):
-    known_diff("?cols=<not a number>: Python parses it AFTER connecting and dies there, leaving the row 'active' and the SSH "
-               "connection registered; the port rejects it before connecting (row stays 'pending', nothing to leak). "
+    known_diff("?cols=<not a number>: Python parses it AFTER connecting and dies there, leaving the SSH connection "
+               "registered (the row stays 'pending' since activation moved under the handler's teardown; it was left 'active' "
+               "before); the port rejects it before connecting (row stays 'pending', nothing to leak). "
                "Client view (no terminal, socket dropped) is compared")
     r["db"]["row"]["status"] = "<active|pending>"
     r["log"] = "<calls up to the failure differ>"
@@ -1352,6 +1355,71 @@ async def ws_lifecycle():
         first = await live.end("exit")
         return {"second socket on the active session": second, "first": first["close"], "db": await dbsnap(s, sid)}
     await check("lifecycle: a second socket on an active session", two_sockets, expect=lambda r: r["second socket on the active session"]["out"]["MARK_42"])
+
+
+async def ws_revocation():
+    """An account that stops while one of its SSH sessions is still CONNECTING gets no shell: the terminate event
+    exists from the first moment of the handler, the row is activated only from pending/active, and the account
+    is asked about once more just before the shell starts."""
+    @script
+    async def shell_or_closed(t: T):
+        await t.prompt()            # ConnectionClosed when the handler refuses: recorded as "CLOSED" + the close frame
+        await t.run("echo MARK_$((6*7))", "MARK_42")
+        return "SHELL"
+
+    def refused(code, message):
+        def ok(r):
+            return (r["ws"]["script"] == "CLOSED" and r["ws"]["close"] == [code, ""] and not r["ws"]["out"]["MARK_42"]
+                    and r["ws"]["control"] == [json.dumps({"type": "error", "message": message})]
+                    and r["db"]["row"]["status"] == "terminated" and r["db"]["row"]["ended"])
+        return ok
+
+    def roles_asked(r):
+        return [e["path"] for e in r["log"] if e["path"].endswith("/roles")] == ["/api/v1/internal/users/u1/roles"]
+
+    # the account is asked about just before the shell, and only an explicit yes starts one
+    await check("revocation: an active account gets its shell, identity asked once (GET /internal/users/{id}/roles)",
+                lambda s: term(s, script=s_basic), expect=lambda r: _connected(r) and roles_asked(r))
+    for label, users in (("disabled", {"u1": {"roles": ["admin"], "known": True, "is_active": False}}),
+                         ("unknown to identity", {"u1": {"roles": [], "known": False, "is_active": False}}),
+                         ("identity does not say (no is_active)", {"u1": {"roles": ["admin"], "known": True}}),
+                         ("identity answers 500", {"u1": {"__status": 500}}),
+                         ("identity answers 404", {"u1": {"__status": 404}})):
+        await check(f"revocation: account {label} -> no shell, 4403, row terminated",
+                    lambda s, users=users: term(s, script=shell_or_closed, cfg={"users": users}),
+                    expect=lambda r: refused(4403, "account is disabled")(r) and roles_asked(r))
+    await check("revocation: identity unreachable for the account check -> no shell (fails closed)",
+                lambda s: term(s, script=shell_or_closed, cfg={"force": {"/api/v1/internal/users/": 503}}),
+                expect=refused(4403, "account is disabled"))
+
+    async def killed_while_connecting(s, slow, wait, how):
+        """`slow`: the upstream call the handler is held in when the kill lands."""
+        await setup(s, delay={slow: 4.0})
+        sid = await mk(s)
+        sock = asyncio.create_task(ws_session(s, f"/ws/ssh/{sid}", hdrs=headers(), script=shell_or_closed, timeout=30))
+        await asyncio.sleep(wait)
+        before = (await dbsnap(s, sid))["row"]["status"]
+        if how == "terminate-by-user":
+            resp = await rest(s, "POST", "/api/v1/internal/ssh/sessions/terminate-by-user?target_user_id=u1", hdrs=svc_token())
+            resp = [resp["status"], resp["body"]]
+        else:
+            resp = [(await rest(s, "DELETE", f"/api/v1/ssh/sessions/{sid}", hdrs=headers()))["status"]]
+        o = await sock
+        await asyncio.sleep(0.7)
+        again = wsum(await ws_session(s, f"/ws/ssh/{sid}", hdrs=headers()))
+        return {"status when killed": before, "kill": resp, "ws": wsum(o), "db": await dbsnap(s, sid), "reconnect": again["close"]}
+    for how in ("terminate-by-user", "delete"):
+        # (1) the kill lands before the SSH connection exists (the handler is fetching the command filters): the row
+        #     is still "pending". The old handler had no event registered yet and wrote "active" over "terminated".
+        await check(f"revocation: {how} while the session is still connecting (row pending) -> no shell, row stays terminated",
+                    lambda s, how=how: killed_while_connecting(s, "/api/v1/internal/command-filters", 1.5, how),
+                    expect=lambda r: r["status when killed"] == "pending" and refused(4400, "session is terminated")(r)
+                    and r["reconnect"] == [4400, ""])
+        # (2) ... and after the row went "active", while identity is being asked about the account
+        await check(f"revocation: {how} while the account is being re-checked (row active) -> no shell, row stays terminated",
+                    lambda s, how=how: killed_while_connecting(s, "/api/v1/internal/users/", 2.5, how),
+                    expect=lambda r: r["status when killed"] == "active" and refused(4400, "session is terminated")(r)
+                    and r["reconnect"] == [4400, ""])
 
 
 async def ws_expiry():
@@ -1827,7 +1895,7 @@ async def main():
         SIDES.append(Side("rs"))
     t0 = time.time()
     await reaper_seed()
-    for group in (http_matrix, rest_sessions, ws_handshake, ws_connect, ws_frames, ws_policy, ws_lifecycle, ws_expiry,
+    for group in (http_matrix, rest_sessions, ws_handshake, ws_connect, ws_frames, ws_policy, ws_lifecycle, ws_revocation, ws_expiry,
                   spectating, sftp_all, strict_hostkeys, ssh_wording):
         try:
             await group()

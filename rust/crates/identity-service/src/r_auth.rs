@@ -497,6 +497,7 @@ async fn mint_session(
         },
     )
     .await?;
+    let token = minted_or_refused(s, user, ip, token).await?;
     if mfa_pending && user.mfa_method.as_deref() == Some("email") {
         issue_otp(s, user, "login").await?;
     }
@@ -504,7 +505,7 @@ async fn mint_session(
 }
 
 /// A clean session re-mint (no mfa/pwc claims) used after MFA enable / verify-login.
-async fn clean_session(s: &S, user: &UserRow, roles: &[String], primary: &str) -> Res<(String, bool)> {
+async fn clean_session(s: &S, user: &UserRow, roles: &[String], primary: &str, ip: &str) -> Res<(String, bool)> {
     let pol = rbac::effective_group_policies(s, &user.id).await?;
     let needs_setup_wizard = pol.setup_wizard && !user.setup_completed;
     let single = user.single_session_enabled || pol.single_session_enabled;
@@ -523,7 +524,30 @@ async fn clean_session(s: &S, user: &UserRow, roles: &[String], primary: &str) -
         },
     )
     .await?;
+    let token = minted_or_refused(s, user, ip, token).await?;
     Ok((token, needs_setup_wizard))
+}
+
+/// `_create_session_checked`'s refusal: `create_session` minted nothing because the account was
+/// disabled or deleted by the time the session key was written. Same answer as `refuse_disabled`.
+async fn minted_or_refused(s: &S, user: &UserRow, ip: &str, token: Option<String>) -> Res<String> {
+    if let Some(t) = token {
+        return Ok(t);
+    }
+    audit::log_action(
+        s,
+        &audit::Entry {
+            user_id: Some(&user.id),
+            username: &user.username,
+            action: "login_denied_disabled",
+            resource_type: "session",
+            ip_address: ip,
+            result: Some("failure"),
+            ..Default::default()
+        },
+    )
+    .await?;
+    fapi::http(403, "account is disabled")
 }
 
 async fn reload_user(s: &S, id: &str) -> Res<UserRow> {
@@ -1177,7 +1201,7 @@ async fn mfa_enable(s: S, r: Req) -> HResult {
     .await?;
     let user = reload_user(&s, &user.id).await?;
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
-    let (token, wizard) = clean_session(&s, &user, &roles, &primary).await?;
+    let (token, wizard) = clean_session(&s, &user, &roles, &primary, &client_ip(&r)).await?;
     let uo = user_out(&s, &user, None).await?;
     util::ok(200, &token_response(&token, uo, false, None, false, wizard))
 }
@@ -1242,7 +1266,7 @@ async fn mfa_verify_login(s: S, r: Req) -> HResult {
         consume_otp(&s, &user.id, &code, "login").await?;
     }
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
-    let (token, wizard) = clean_session(&s, &user, &roles, &primary).await?;
+    let (token, wizard) = clean_session(&s, &user, &roles, &primary, &client_ip(&r)).await?;
     audit::log_action(
         &s,
         &audit::Entry {
@@ -1604,5 +1628,18 @@ mod tests {
                 assert!(b.find(later).map_or(true, |p| first < p), "{h}: {later}");
             }
         }
+    }
+
+    #[test]
+    fn every_minted_session_goes_through_the_post_write_is_active_check() {
+        let src = include_str!("r_auth.rs");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        // create_session is called twice (login mint, clean re-mint) and both results pass through
+        // minted_or_refused: a refused mint is 403 + audit row, never a token
+        assert_eq!(src.matches("sessions::create_session(").count(), 2);
+        assert_eq!(src.matches("let token = minted_or_refused(s, user, ip, token).await?;").count(), 2);
+        let m = &src[src.find("async fn minted_or_refused(").unwrap()..];
+        let m = &m[..m.find("\n}\n").unwrap()];
+        assert!(m.contains("\"login_denied_disabled\"") && m.contains("fapi::http(403, \"account is disabled\")"));
     }
 }

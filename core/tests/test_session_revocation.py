@@ -7,7 +7,19 @@ Three properties:
   2. revoke_user stamps revoked_before:<uid> BEFORE it walks the sessions, and the gateway
      refuses any session created at or before that second (a key the walk never saw).
   3. Deactivating, deleting and deprovisioning an account all go through one helper that
-     revokes the Redis sessions AND terminates the live SSH sessions.
+     revokes the Redis sessions AND terminates the live SSH sessions. The two are independent:
+     both always run, a failure of either is raised after the other has run, and the audit
+     entry is written whatever the outcome. delete_user deactivates and revokes BEFORE it
+     deletes the row.
+  4. Minting fails closed: create_session re-reads is_active after it has written the key and
+     deletes it when the account is disabled or gone. Sessions carry the user's revocation
+     generation ("gen", a counter, not a clock): a session minted before a revocation is dead
+     at the gateway, one minted after it in the very same second is not.
+  5. The gateway refuses a session when identity's roles endpoint says the account is
+     disabled or unknown.
+  6. terminal-service registers a session's terminate event before it reads the row, activates
+     the row with a conditional UPDATE and asks identity whether the account is active just
+     before the shell starts.
 
 The gateway half runs its real security module against a fake Redis (needs the
 gateway's own dependencies, so it is skipped in the minimal CI environment); the
@@ -62,6 +74,11 @@ class FakeRedis:
     async def delete(self, *keys):
         self.calls.append(("delete", *keys))
         return sum(1 for k in keys if self.data.pop(k, None) is not None)
+
+    async def incr(self, key):
+        self.calls.append(("incr", key))
+        self.data[key] = str(int(self.data.get(key, "0")) + 1)
+        return int(self.data[key])
 
     async def scan_iter(self, match=None, count=None):
         self.calls.append(("scan", match))
@@ -166,7 +183,9 @@ def test_revoke_user_stamps_the_marker_before_it_walks_the_sessions(load_module)
     t1 = int(time.time())
     # first Redis call of all: the marker, with the longest configurable absolute lifetime
     assert r.calls[0] == ("set", "revoked_before:u1", 168 * 3600, False)
-    assert [c[0] for c in r.calls].index("scan") > 0
+    # ... then the generation bump, and only then the walk
+    assert r.calls[1] == ("incr", "revoked_gen:u1") and r.data["revoked_gen:u1"] == "1" and "revoked_gen:u1" not in r.ttl
+    assert [c[0] for c in r.calls].index("scan") == 2
     assert t0 <= int(r.data["revoked_before:u1"]) <= t1
     assert "revoked_before:u2" not in r.data and "session:b" in r.data and "session:a" not in r.data
     # 168 h is the ceiling api/settings.py clamps session_absolute_hours to
@@ -189,10 +208,179 @@ def test_a_session_minted_during_the_walk_is_dead_at_the_gateway(security, load_
     assert "session:missed" not in r.data
 
 
+# ───────────────────────── minting fails closed; the generation counter ─────────────────────────
+
+def _mint(sessions, r, uid="u1", active=True, single=False, on_check=None):
+    async def still_active():
+        if on_check:
+            await on_check()
+        return active() if callable(active) else active
+    return asyncio.run(sessions.create_session(
+        r, user_id=uid, username="u", role="admin", roles=["admin"], idle_minutes=30,
+        single_session_enabled=single, still_active=still_active))
+
+
+def test_create_session_refuses_and_deletes_when_the_account_is_disabled_by_then(load_module):
+    sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_mint")
+    r = FakeRedis()
+    tok = _mint(sessions, r)
+    blob = json.loads(r.data[f"session:{tok}"])
+    assert blob["gen"] == 0 and blob["user_id"] == "u1"
+    # the re-read runs AFTER the session key is written (a check before it is the race itself)
+    seen = []
+
+    async def on_check():
+        seen.append(sorted(k for k in r.data if k.startswith("session:")))
+    tok2 = _mint(sessions, r, on_check=on_check)
+    assert seen == [sorted([f"session:{tok}", f"session:{tok2}"])]
+    # disabled (or deleted: the callable answers False for a missing row) by the time it is asked
+    before = dict(r.data)
+    with pytest.raises(sessions.SessionRefused):
+        _mint(sessions, r, active=False, single=True)
+    assert r.data == before, "a refused mint left a session or a pointer behind"
+    # the question itself failing mints nothing either
+    def boom():
+        raise RuntimeError("db down")
+    with pytest.raises(RuntimeError):
+        _mint(sessions, r, active=boom)
+    assert r.data == before
+    # still_active is not optional: no caller can mint without the re-read
+    with pytest.raises(TypeError):
+        asyncio.run(sessions.create_session(r, user_id="u1", username="u", role="a", roles=[], idle_minutes=1))
+    # a counter that is not a number mints nothing
+    r.data["revoked_gen:u9"] = "junk"
+    with pytest.raises(ValueError):
+        _mint(sessions, r, uid="u9")
+    assert not [k for k in r.data if k.startswith("session:") and "u9" in r.data[k]]
+
+
+def test_the_login_that_races_a_deactivation_never_holds_a_working_session(security, load_module):
+    """Every interleaving of mint (read gen, write key, re-read is_active) with a deactivation
+    (commit is_active=false, then revoke_user: bump gen, walk). `db` is the committed row."""
+    sec, r = security
+    sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_race")
+    for land_at in ("before mint", "after the key is written", "after the mint returned"):
+        r.data.clear()
+        db = {"active": True}
+
+        def deactivate():
+            db["active"] = False                              # the commit ...
+            asyncio.run(sessions.revoke_user(r, "u1"))        # ... then the revocation
+
+        async def on_check():
+            if land_at == "after the key is written":
+                db["active"] = False
+                await sessions.revoke_user(r, "u1")
+
+        if land_at == "before mint":
+            deactivate()
+        tok = None
+        try:
+            tok = _mint(sessions, r, active=lambda: db["active"], on_check=on_check)
+        except sessions.SessionRefused:
+            pass
+        if land_at == "after the mint returned":
+            assert tok is not None
+            raw = r.data[f"session:{tok}"]
+            deactivate()
+            assert f"session:{tok}" not in r.data          # the walk saw it (written before the bump)
+            r.data[f"session:{tok}"] = raw                 # ... and even if the walk had missed it:
+        if tok is None:
+            assert not [k for k in r.data if k.startswith("session:")], land_at
+            continue
+        with pytest.raises(sec.AuthError):                 # its generation is stale at the gateway
+            asyncio.run(sec.lookup_session(tok))
+        assert f"session:{tok}" not in r.data, land_at
+
+
+def test_generation_counter_is_exact_inside_one_second(security, load_module):
+    """The time marker cannot tell a login just before a revocation from one just after it in
+    the same second. The generation can: revoke, re-enable, log in again, all at once."""
+    sec, r = security
+    sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_gen")
+    old = _mint(sessions, r)
+    raw_old = r.data[f"session:{old}"]
+    asyncio.run(sessions.revoke_user(r, "u1"))
+    new = _mint(sessions, r)                                 # same second as the revocation, account re-enabled
+    created, marker = json.loads(r.data[f"session:{new}"])["created_at"], int(r.data["revoked_before:u1"])
+    assert created <= marker + 1
+    r.data["revoked_before:u1"] = str(created)               # force the same-second case exactly
+    assert asyncio.run(sec.lookup_session(new))["user_id"] == "u1"       # not silently refused
+    r.data[f"session:{old}"] = raw_old                       # the pre-revocation session, re-appearing
+    with pytest.raises(sec.AuthError):
+        asyncio.run(sec.lookup_session(old))
+    # a second revocation kills the new one too; nobody else's counter matters
+    r.data["revoked_gen:someone-else"] = "7"
+    assert asyncio.run(sec.lookup_session(new))
+    asyncio.run(sessions.revoke_user(r, "u1"))
+    assert r.data["revoked_gen:u1"] == "2"
+    assert sec.REVOKED_GEN_PREFIX == sessions.REVOKED_GEN_PREFIX == "revoked_gen:"
+
+
+def test_gateway_reads_gen_strictly(security):
+    sec, r = security
+    now = int(time.time())
+    cases = {  # token: (gen in blob, counter, survives)
+        "g0-none": (0, None, True), "g0-0": (0, "0", True), "g2-2": (2, "2", True), "pad": (2, " 2 ", True),
+        "stale": (1, "2", False), "ahead": (3, "2", False), "g0-1": (0, "1", False),
+        "junk-counter": (1, "junk", False), "str-gen": ("1", "1", False), "float-gen": (1.0, "1", False),
+        "bool-gen": (True, "1", False), "null-gen": (None, None, False),
+    }
+    for tok, (gen, counter, _) in cases.items():
+        r.data[f"session:{tok}"] = _blob(f"u-{tok}", now, gen=gen)
+        if counter is not None:
+            r.data[f"revoked_gen:u-{tok}"] = counter
+        r.data[f"revoked_before:u-{tok}"] = str(now + 60)     # ignored once a session carries gen
+    for tok, (_, _, survives) in cases.items():
+        if survives:
+            assert asyncio.run(sec.lookup_session(tok))["user_id"] == f"u-{tok}", tok
+            assert json.loads(r.data[f"session:{tok}"])["gen"] == cases[tok][0]      # kept by the sliding write
+        else:
+            with pytest.raises(sec.AuthError):
+                asyncio.run(sec.lookup_session(tok))
+            assert f"session:{tok}" not in r.data, tok
+
+
+def test_gateway_refuses_a_session_identity_calls_disabled_or_unknown(security, monkeypatch):
+    sec, _ = security
+    answers = {
+        "ok": {"roles": ["admin"], "known": True, "is_active": True},
+        "legacy": {"roles": ["admin"], "known": True},                 # an identity that does not say
+        "off": {"roles": ["admin"], "known": True, "is_active": False},
+        "gone": {"roles": [], "known": False, "is_active": False},
+        "unknown": {"roles": ["admin"], "known": False},
+    }
+
+    class Resp:
+        status_code = 200
+
+        def __init__(self, uid):
+            self.uid = uid
+
+        def json(self):
+            return answers[self.uid]
+
+    class Client:
+        async def get(self, url, **kw):
+            return Resp(url.rsplit("/", 2)[1])
+
+    monkeypatch.setattr(sec._http, "client", Client(), raising=False)
+    monkeypatch.setattr(sec, "mint", lambda *a, **k: "tok")
+    for uid in ("ok", "legacy"):
+        assert asyncio.run(sec._live_roles(uid, ["user"])) == ["admin"]
+    for uid in ("off", "gone", "unknown"):
+        with pytest.raises(sec.AuthError):
+            asyncio.run(sec._live_roles(uid, ["admin"]))
+        assert uid not in sec._role_cache                    # a refusal is asked again, never cached
+    body = (CORE / "services/api-gateway/app/security.py").read_text()
+    # every session path goes through the live-roles call
+    assert body.count("await _with_live_roles(await lookup_session(") == 3
+
+
 # ───────────────────────── identity-service: one helper ends web AND SSH ─────────────────────────
 
 def _func(src: str, name: str) -> str:
-    m = re.search(rf"^(?:async )?def {name}\(.*?(?=^(?:@|async def |def |class |# ── ))", src, re.S | re.M)
+    m = re.search(rf"^(?:async )?def {name}\(.*?(?=^(?:@|async def |def |class |# ── |_[A-Za-z_]+ = |_[a-z_]+: )|\Z)", src, re.S | re.M)
     assert m, f"{name} not found"
     return m.group(0)
 
@@ -201,9 +389,13 @@ class _HTTPError(Exception):
     pass
 
 
-def _run_helper(post_outcome):
-    """Run users.py's _end_user_access from source with its collaborators faked."""
+def _run_helper(post_outcome=None, revoke_outcome=None, status=200, finish=None, **audit):
+    """Run users.py's _end_user_access (and the _revoke_all under it) from source with their
+    collaborators faked. Returns (log of everything that happened in order, raised error)."""
     log: list = []
+
+    class Resp:
+        status_code = status
 
     class Client:
         def __init__(self, **kw):
@@ -219,10 +411,16 @@ def _run_helper(post_outcome):
             log.append(("post", path, kw))
             if post_outcome is not None:
                 raise post_outcome
+            return Resp()
 
     async def revoke_user(client, user_id):
         log.append(("revoke_user", client, user_id))
+        if revoke_outcome is not None:
+            raise revoke_outcome
         return 1
+
+    async def log_action(session, **kw):
+        log.append(("audit", session, kw))
 
     class Settings:
         service_jwt_secret = "s3cret"
@@ -230,31 +428,175 @@ def _run_helper(post_outcome):
 
     ns = {
         "revoke_user": revoke_user, "redis_client": "REDIS", "get_settings": lambda: Settings(),
-        "mint": lambda iss, aud, secret: f"tok:{iss}>{aud}:{secret}",
+        "mint": lambda iss, aud, secret: f"tok:{iss}>{aud}:{secret}", "log_action": log_action,
         "httpx": type("httpx", (), {"AsyncClient": Client, "HTTPError": _HTTPError}),
+        "AsyncSession": object,
     }
-    exec(_func(USERS_PY, "_end_user_access"), ns)
-    asyncio.run(ns["_end_user_access"]("user-7"))
-    return log
+    exec("from __future__ import annotations\n" + _func(USERS_PY, "_revoke_all") + _func(USERS_PY, "_end_user_access"), ns)
+    raised = None
+    kw = {"finish": finish} if finish else {}
+    try:
+        asyncio.run(ns["_end_user_access"]("DB", "user-7", **kw, **audit))
+    except Exception as exc:  # noqa: BLE001
+        raised = exc
+    return log, raised
+
+
+AUDIT = dict(user_id="actor", username="root", action="user.update", resource_type="user", resource_id="user-7")
 
 
 def test_end_user_access_revokes_redis_sessions_and_terminates_ssh():
-    log = _run_helper(None)
+    log, raised = _run_helper(**AUDIT)
+    assert raised is None
     assert log[0] == ("revoke_user", "REDIS", "user-7")
     assert log[1] == ("client", {"base_url": "http://terminal:8103", "timeout": 5.0})
     assert log[2] == ("post", "/api/v1/internal/ssh/sessions/terminate-by-user",
                       {"params": {"target_user_id": "user-7"},
                        "headers": {"X-Service-Token": "tok:identity-service>terminal-service:s3cret"}})
-    # terminal-service unreachable: best effort, the account action itself still succeeds
-    assert [e[0] for e in _run_helper(_HTTPError("down"))] == ["revoke_user", "client", "post"]
+    assert log[3] == ("audit", "DB", {**AUDIT, "result": "success"}) and len(log) == 4
+
+
+def test_a_failed_revocation_never_skips_the_other_and_is_never_reported_as_done():
+    """The finding: Redis raising used to skip the SSH kill. Each half runs whatever the other
+    did, the first error comes out after both have run, and the audit entry says "failure"."""
+    redis_down, term_down = RuntimeError("redis down"), _HTTPError("terminal down")
+    steps = lambda log: [e[0] for e in log]  # noqa: E731
+    # Redis down: the SSH sessions are still terminated, then the Redis error is raised
+    log, raised = _run_helper(revoke_outcome=redis_down, **AUDIT)
+    assert steps(log) == ["revoke_user", "client", "post", "audit"] and raised is redis_down
+    assert log[-1][2] == {**AUDIT, "details": {"revocation_failed": ["web_sessions"]}, "result": "failure"}
+    # terminal-service unreachable: the Redis sessions are still revoked, and it is an error now
+    log, raised = _run_helper(post_outcome=term_down, **AUDIT)
+    assert steps(log) == ["revoke_user", "client", "post", "audit"] and raised is term_down
+    assert log[-1][2]["details"] == {"revocation_failed": ["ssh_sessions"]} and log[-1][2]["result"] == "failure"
+    # ... as is terminal-service answering an error
+    log, raised = _run_helper(status=503, **AUDIT)
+    assert steps(log) == ["revoke_user", "client", "post", "audit"] and "503" in str(raised)
+    assert log[-1][2]["result"] == "failure"
+    # both down: both were tried, the FIRST error is the one raised, the entry names both
+    log, raised = _run_helper(revoke_outcome=redis_down, post_outcome=term_down, **AUDIT)
+    assert steps(log) == ["revoke_user", "client", "post", "audit"] and raised is redis_down
+    assert log[-1][2]["details"] == {"revocation_failed": ["web_sessions", "ssh_sessions"]}
+    # the action's own details survive next to it
+    log, _ = _run_helper(revoke_outcome=redis_down, **{**AUDIT, "details": {"username": "bob"}})
+    assert log[-1][2]["details"] == {"username": "bob", "revocation_failed": ["web_sessions"]}
+    # exactly one audit entry either way, and `finish` (delete_user's row removal) runs only on success
+    done = []
+
+    async def finish():
+        done.append(1)
+    log, raised = _run_helper(revoke_outcome=redis_down, finish=finish, **AUDIT)
+    assert done == [] and steps(log).count("audit") == 1
+    log, raised = _run_helper(finish=finish, **AUDIT)
+    assert done == [1] and raised is None and log[-1][2]["result"] == "success"
 
 
 def test_deactivate_delete_and_deprovision_all_use_the_one_helper():
     upd, dele, dep = (_func(USERS_PY, f) for f in ("update_user", "delete_user", "deprovision_user"))
-    assert "if payload.is_active is False:\n        await _end_user_access(user.id)" in upd
+    assert "if payload.is_active is False:\n        await _end_user_access(session, user.id, **audit)" in upd
     for body in (upd, dele, dep):
         assert body.index("await session.commit()") < body.index("await _end_user_access(")
         # no handler revokes or terminates on its own: that would let the two drift apart again
-        assert "revoke_user(" not in body and "terminate-by-user" not in body
+        assert "revoke_user(" not in body and "terminate-by-user" not in body and "_revoke_all(" not in body
     assert USERS_PY.count("terminate-by-user") == 1 and USERS_PY.count("await revoke_user(") == 1
-    assert USERS_PY.count("await _end_user_access(") == 3
+    assert USERS_PY.count("await _end_user_access(") == 3 and USERS_PY.count("await _revoke_all(") == 1
+    # no handler writes "success" for a deactivation on its own: the helper owns that entry
+    assert 'result="success"' not in dele and 'result="success"' not in dep
+
+
+def test_delete_user_disables_and_revokes_before_the_row_goes():
+    """Deleting the row first left a failed revocation unrepeatable (the retry answered 404 with
+    the sessions alive). Now: is_active=false is committed, access is ended, and only then is
+    the row removed, as the helper's `finish`."""
+    dele = _func(USERS_PY, "delete_user")
+    order = [dele.index(x) for x in ("user.is_active = False", "await _guard_last_superadmin(session)",
+                                     "await session.commit()", "async def remove_row()",
+                                     "await session.delete(user)",
+                                     "await _end_user_access(session, user_id, finish=remove_row, **audit)")]
+    assert order == sorted(order)
+    # the row is deleted nowhere but inside remove_row
+    inner = dele[dele.index("async def remove_row()"):dele.index("await _end_user_access(")]
+    assert dele.count("session.delete(") == inner.count("session.delete(") == 3
+    helper = _func(USERS_PY, "_end_user_access")
+    assert helper.index("if failed:") < helper.index("raise failed[0][1]") < helper.index("await finish()")
+
+
+# ───────────────────────── terminal-service: the SSH connect race ─────────────────────────
+
+TERMINAL_PY = (CORE / "services/terminal-service/app/ws/terminal.py").read_text()
+
+
+def test_terminate_event_is_registered_before_the_session_row_is_read():
+    outer = _func(TERMINAL_PY, "handle_terminal")
+    inner = _func(TERMINAL_PY, "_handle_terminal")
+    assert outer.index("_claim_terminate_event(terminate_events, session_id)") < outer.index("await _handle_terminal(")
+    assert "finally:\n        _release_terminate_event(terminate_events, session_id, terminate_event)" in outer
+    # the handler never makes an event of its own and never touches the registry
+    assert "asyncio.Event()" not in inner and "terminate_events" not in inner
+    assert "select(ZASSHSession)" in inner and "select(ZASSHSession)" not in outer
+
+
+def test_terminate_event_is_shared_by_a_second_socket_and_leaves_with_the_last():
+    ns: dict = {"asyncio": asyncio}
+    exec("from __future__ import annotations\n_event_holders: dict = {}\n" + _func(TERMINAL_PY, "_claim_terminate_event")
+         + _func(TERMINAL_PY, "_release_terminate_event"), ns)
+    claim, release, reg = ns["_claim_terminate_event"], ns["_release_terminate_event"], {}
+    a = claim(reg, "s1")
+    assert reg == {"s1": a} and not a.is_set()
+    b = claim(reg, "s1")                       # a second socket (or a stranger's attempt) on the same session
+    assert b is a, "a second connection replaced the event the kill has to reach"
+    reg["s1"].set()                            # terminate-by-user
+    assert a.is_set()
+    release(reg, "s1", b)
+    assert reg == {"s1": a}, "the first handler lost its event when the second one left"
+    release(reg, "s1", a)
+    assert reg == {} and ns["_event_holders"] == {}
+    c = claim(reg, "s1")                       # a later connection starts clean
+    assert c is not a and not c.is_set()
+
+
+def test_session_is_activated_conditionally_and_the_account_rechecked_before_the_shell():
+    inner = _func(TERMINAL_PY, "_handle_terminal")
+    # no unconditional write of "active" from the copy read at the top
+    assert 'sess.status = "active"' not in TERMINAL_PY
+    upd = inner.index("update(ZASSHSession)")
+    assert '.where(ZASSHSession.id == session_id, ZASSHSession.status.in_(("pending", "active")))' in inner
+    assert '.values(status="active")' in inner
+    order = [upd, inner.index("if activated.rowcount != 1 or terminate_event.is_set():"),
+             inner.index("if not await _user_is_active(user_id, settings):"),
+             inner.index("if terminate_event.is_set():       # a terminate that landed while identity was asked"),
+             inner.index("ssh_conn.create_process(")]
+    assert order == sorted(order)
+    # all of it inside the try whose finally tears the SSH connection down
+    assert inner.index("        try:\n            # pending -> active") < upd
+    refusals = inner[upd:inner.index("ssh_conn.create_process(")]
+    assert refusals.count("return") == 3 and "close(code=4400)" in refusals and "close(code=4403)" in refusals
+
+
+def test_user_is_active_only_on_an_explicit_yes():
+    calls = []
+
+    def run_with(answer):
+        async def _identity_get(path, settings, **params):
+            calls.append(path)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        ns = {"_identity_get": _identity_get, "re": re}
+        exec("from __future__ import annotations\n_SAFE_ID_RE = re.compile(r\"[A-Za-z0-9._:@~-]{1,256}\")\n"
+             + _func(TERMINAL_PY, "_user_is_active"), ns)
+        return lambda uid="u-1": asyncio.run(ns["_user_is_active"](uid, None))
+
+    assert run_with({"roles": [], "known": True, "is_active": True})() is True
+    assert calls == ["/internal/users/u-1/roles"]
+    for answer in ({"roles": ["admin"], "known": True, "is_active": False}, {"roles": [], "known": False, "is_active": False},
+                   {"roles": ["admin"], "known": True}, {"known": True, "is_active": 1}, {"known": "yes", "is_active": True},
+                   ["is_active"], None, RuntimeError("identity down")):
+        assert run_with(answer)() is False, answer
+    # an id that could change WHICH route is called is never sent
+    calls.clear()
+    ok = run_with({"known": True, "is_active": True})
+    for bad in ("", "..", ".", "a/b", "a?b", "a%2f", "x" * 257, "a b"):
+        assert ok(bad) is False
+    assert calls == []
+    assert '_SAFE_ID_RE = re.compile(r"[A-Za-z0-9._:@~-]{1,256}")' in TERMINAL_PY

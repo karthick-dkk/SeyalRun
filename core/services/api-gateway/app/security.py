@@ -31,6 +31,11 @@ ELEVATED_PREFIX = "elevated:"
 # instance): the unix second at which identity-service revoked everything a user held
 # (deactivate / deprovision / delete). A session created at or before it is refused.
 REVOKED_BEFORE_PREFIX = "revoked_before:"
+# Mirrors identity-service/app/sessions.py's REVOKED_GEN_PREFIX exactly (same Redis
+# instance): a per-user counter revoke_user INCRements. A session carries the value it was
+# minted under ("gen"); one whose gen is not the current value is refused. Exact where the
+# second-resolution marker is not (a login in the very second of a revocation).
+REVOKED_GEN_PREFIX = "revoked_gen:"
 
 # httpOnly cross-tab bootstrap cookie — set ONLY on a direct (non-iframe)
 # /auth/login or /auth/change-password response, holding the SAME opaque
@@ -89,6 +94,12 @@ async def _live_roles(user_id: str, fallback: list[str]) -> list[str]:
         )
         if resp.status_code == 200:
             body = resp.json()
+            # Defence in depth behind the session store's own revocation: identity says,
+            # authoritatively, that this account is disabled (is_active false) or does not
+            # exist (known false). Its session is refused whatever Redis still holds.
+            # Never cached, so the answer is asked again on the next request.
+            if body.get("is_active") is False or body.get("known") is False:
+                raise AuthError("invalid or expired session")
             # known=True means identity spoke authoritatively — trust its roles even
             # when EMPTY (user's only role was a just-removed group → deny). Only fall
             # back to the stale JWT roles when identity couldn't answer (known=False /
@@ -167,20 +178,33 @@ async def lookup_session(token: str) -> dict:
         await redis_client.delete(key)
         raise AuthError("session expired")
 
-    # Revoked account: identity-service's revoke_user stamps revoked_before:<uid> before it
-    # deletes the user's sessions. Anything minted at or before that second is void, even if
-    # its key is (still, or again) present. A marker that cannot be read as a number refuses.
+    # Revoked account: identity-service's revoke_user bumps revoked_gen:<uid> and stamps
+    # revoked_before:<uid> before it deletes the user's sessions, so a session it missed (or
+    # one an in-flight request re-created) is void even though its key is present.
+    #  - a session that carries "gen" lives only while that is the current generation (no
+    #    counter yet = 0). A gen or a counter that is not a whole number refuses.
+    #  - one minted before "gen" existed is void if created at or before the marker's second.
     user_id = blob.get("user_id")
     if isinstance(user_id, str):
-        marker = await redis_client.get(f"{REVOKED_BEFORE_PREFIX}{user_id}")
-        if marker is not None:
+        if "gen" in blob:
+            gen = blob["gen"]
+            current = await redis_client.get(f"{REVOKED_GEN_PREFIX}{user_id}")
             try:
-                revoked_before = int(marker)
+                current = 0 if current is None else int(current)
             except (TypeError, ValueError):
-                revoked_before = None
-            if revoked_before is None or created_at <= revoked_before:
-                await redis_client.delete(key)
-                raise AuthError("invalid or expired session")
+                current = None
+            revoked = current is None or type(gen) is not int or gen != current
+        else:
+            marker = await redis_client.get(f"{REVOKED_BEFORE_PREFIX}{user_id}")
+            revoked = False
+            if marker is not None:
+                try:
+                    revoked = created_at <= int(marker)
+                except (TypeError, ValueError):
+                    revoked = True
+        if revoked:
+            await redis_client.delete(key)
+            raise AuthError("invalid or expired session")
 
     new_expires_at = min(now + platform_settings.session_idle_minutes() * 60, absolute_deadline)
     blob["last_seen_at"] = now

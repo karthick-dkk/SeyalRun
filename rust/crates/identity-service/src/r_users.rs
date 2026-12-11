@@ -555,28 +555,41 @@ async fn update_user(s: S, r: Req) -> HResult {
     tx.commit().await?;
     // Deactivated: its open sessions and any elevation window stop working too.
     if is_active == Some(false) {
-        end_user_access(&s, &uid).await?;
+        let entry = audit::Entry {
+            user_id: a.id.as_deref(),
+            username: &a.name,
+            action: "user.update",
+            resource_type: "user",
+            resource_id: &uid,
+            ..Default::default()
+        };
+        end_user_access(&s, &uid, &entry).await?;
     }
     log(&s, &a, "user.update", "user", &uid, None).await?;
     let u = store::user_by_id(&s, &uid).await?.ok_or(Fail::Unhandled)?;
     util::ok(200, &user_out(&s, &u).await?)
 }
 
-/// `_end_user_access`: everything an account still holds stops now: its web sessions,
-/// single-session pointer and elevation window (Redis, `sessions::revoke_user`) AND its live SSH
-/// sessions (terminal-service). The one place this is done, called on every way an account stops:
-/// deactivation (`update_user`), `delete_user` and `deprovision_user`. The SSH kill is best
-/// effort: only transport errors are swallowed (as httpx.HTTPError), the answer is not read.
-async fn end_user_access(s: &S, uid: &str) -> Res<()> {
-    crate::sessions::revoke_user(s, uid).await?;
-    if let Ok(tok) = sr_servicetoken::mint(
-        crate::SERVICE,
-        "terminal-service",
-        &s.cfg.service_jwt_secret,
-        sr_servicetoken::DEFAULT_TTL_SECONDS,
-        None,
-    ) {
-        let _ = s
+/// `_revoke_all`: both revocations, independently: the account's web sessions, single-session
+/// pointer and elevation window (Redis, `sessions::revoke_user`) AND its live SSH sessions
+/// (terminal-service). BOTH always run, whatever the other did; what failed is returned, in
+/// order: Redis down, terminal-service unreachable or answering an error. Only `end_user_access`
+/// calls this: it is what turns a failure into an error.
+async fn revoke_all(s: &S, uid: &str) -> Vec<&'static str> {
+    let mut failed = Vec::new();
+    if crate::sessions::revoke_user(s, uid).await.is_err() {
+        failed.push("web_sessions");
+    }
+    let killed = async {
+        let tok = sr_servicetoken::mint(
+            crate::SERVICE,
+            "terminal-service",
+            &s.cfg.service_jwt_secret,
+            sr_servicetoken::DEFAULT_TTL_SECONDS,
+            None,
+        )
+        .map_err(|_| ())?;
+        let resp = s
             .http
             .post(crate::util::with_params(
                 format!("{}/api/v1/internal/ssh/sessions/terminate-by-user", s.cfg.terminal_service_url),
@@ -585,9 +598,55 @@ async fn end_user_access(s: &S, uid: &str) -> Res<()> {
             .timeout(Duration::from_secs(5))
             .header("X-Service-Token", tok)
             .send()
-            .await;
+            .await
+            .map_err(|_| ())?;
+        if resp.status().as_u16() >= 400 {
+            return Err(());
+        }
+        Ok::<(), ()>(())
     }
-    Ok(())
+    .await;
+    if killed.is_err() {
+        failed.push("ssh_sessions");
+    }
+    failed
+}
+
+/// `_end_user_access`: everything an account still holds stops now (`revoke_all`), and the
+/// action's audit entry is written WHATEVER the outcome. The one place this is done, called on
+/// every way an account stops: deactivation (`update_user`), `delete_user` and
+/// `deprovision_user`, each AFTER it has committed is_active=false.
+///
+/// A revocation that did not go through is never reported as done: the entry says
+/// result="failure" and names what failed (details.revocation_failed), then the request fails
+/// (500), after both revocations have run. The account is already disabled; repeating the call
+/// runs both again. Returns Ok(()) only when everything is revoked; the caller then finishes
+/// (delete_user removes the row) and writes its own "success" entry.
+async fn end_user_access(s: &S, uid: &str, entry: &audit::Entry<'_>) -> Res<()> {
+    let failed = revoke_all(s, uid).await;
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let mut details = match &entry.details {
+        Some(Value::Object(m)) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    details.insert("revocation_failed".into(), json!(failed));
+    audit::log_action(
+        s,
+        &audit::Entry {
+            user_id: entry.user_id,
+            username: entry.username,
+            action: entry.action,
+            resource_type: entry.resource_type,
+            resource_id: entry.resource_id,
+            details: Some(Value::Object(details)),
+            result: Some("failure"),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Err(Fail::Unhandled)
 }
 
 async fn delete_user(s: S, r: Req) -> HResult {
@@ -604,13 +663,32 @@ async fn delete_user(s: S, r: Req) -> HResult {
     if a.id.as_deref() == Some(uid.as_str()) {
         return fapi::http(400, "cannot delete your own account");
     }
+    // Deactivate first, and commit: from here no login can mint a session for this account
+    // (create_session re-reads is_active), so what end_user_access revokes next is all there will
+    // ever be. Only then is the row deleted. If the revocation fails the row is still there,
+    // disabled, and the delete can simply be repeated; deleting first would leave a retry
+    // answering 404 with the account's sessions alive.
+    let mut tx = s.db.begin().await?;
+    if user.is_active {
+        sqlx::query("UPDATE za_users SET is_active = false, updated_at = now() WHERE id = $1").bind(&uid).execute(&mut *tx).await?;
+    }
+    guard_last_superadmin(&mut tx).await?;
+    tx.commit().await?;
+    let entry = audit::Entry {
+        user_id: a.id.as_deref(),
+        username: &a.name,
+        action: "user.delete",
+        resource_type: "user",
+        resource_id: &uid,
+        details: Some(json!({"username": user.username})),
+        ..Default::default()
+    };
+    end_user_access(&s, &uid, &entry).await?; // a deleted account keeps no web or SSH session either
     let mut tx = s.db.begin().await?;
     sqlx::query("DELETE FROM za_user_roles WHERE user_id = $1").bind(&uid).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM za_user_group_members WHERE user_id = $1").bind(&uid).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM za_users WHERE id = $1").bind(&uid).execute(&mut *tx).await?;
-    guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
-    end_user_access(&s, &uid).await?; // a deleted account keeps no web or SSH session either
     log(&s, &a, "user.delete", "user", &uid, Some(json!({"username": user.username}))).await?;
     Ok(util::no_content())
 }
@@ -631,11 +709,20 @@ async fn deprovision_user(s: S, r: Req) -> HResult {
     }
     guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
-    // Its web sessions, any elevation window and its live SSH sessions end with it.
-    end_user_access(&s, &uid).await?;
     let a = actor(&r);
     let uid_actor = a.id.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| "external".into());
     let uname = if a.name.is_empty() { "deprovisioning-webhook".to_string() } else { a.name.clone() };
+    // Its web sessions, any elevation window and its live SSH sessions end with it.
+    let entry = audit::Entry {
+        user_id: Some(&uid_actor),
+        username: &uname,
+        action: "user.deprovision",
+        resource_type: "user",
+        resource_id: &uid,
+        details: Some(json!({"username": user.username})),
+        ..Default::default()
+    };
+    end_user_access(&s, &uid, &entry).await?;
     audit::log_action(
         &s,
         &audit::Entry {
@@ -1018,5 +1105,49 @@ mod tests {
         assert_eq!(a.len(), 24); // token_urlsafe(18)
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
         assert_ne!(a.to_lowercase(), "seyalrun");
+    }
+
+    /// One function body out of this file, up to the next top-level item.
+    fn body(name: &str) -> &'static str {
+        let src = include_str!("r_users.rs");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        let start = src.find(&format!("async fn {name}(")).unwrap_or_else(|| panic!("{name}"));
+        let rest = &src[start..];
+        &rest[..rest.find("\n}\n").unwrap()]
+    }
+
+    fn in_order(b: &str, marks: &[&str]) {
+        let mut at = 0;
+        for m in marks {
+            let p = b[at..].find(m).unwrap_or_else(|| panic!("{m:?} missing or out of order"));
+            at += p + m.len();
+        }
+    }
+
+    #[test]
+    fn both_revocations_always_run_and_a_failure_is_never_reported_as_done() {
+        let r = body("revoke_all");
+        // the Redis half cannot return early past the SSH kill: its error is recorded, not `?`-ed
+        in_order(r, &["revoke_user(s, uid).await.is_err()", "failed.push(\"web_sessions\")", "terminate-by-user",
+                      "resp.status().as_u16() >= 400", "failed.push(\"ssh_sessions\")"]);
+        assert!(!r.contains("revoke_user(s, uid).await?"));
+        let e = body("end_user_access");
+        in_order(e, &["revoke_all(s, uid).await", "if failed.is_empty()", "return Ok(())", "revocation_failed",
+                      "result: Some(\"failure\")", "Err(Fail::Unhandled)"]);
+    }
+
+    #[test]
+    fn every_way_an_account_stops_commits_the_deactivation_then_ends_its_access() {
+        let src = include_str!("r_users.rs");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert_eq!(src.matches("end_user_access(&s, &uid, &entry).await?").count(), 3);
+        assert_eq!(src.matches("revoke_all(s, uid)").count(), 1);
+        assert_eq!(src.matches("sessions::revoke_user(").count(), 1);
+        in_order(body("update_user"), &["tx.commit().await?", "if is_active == Some(false)", "end_user_access(", "\"user.update\""]);
+        in_order(body("deprovision_user"), &["SET is_active = false", "tx.commit().await?", "end_user_access(", "result: Some(\"success\")"]);
+        // delete: disabled and committed first, access ended, and only then the row removed
+        in_order(body("delete_user"), &["SET is_active = false", "guard_last_superadmin(&mut tx)", "tx.commit().await?",
+                                        "end_user_access(", "DELETE FROM za_users WHERE id = $1", "tx.commit().await?", "\"user.delete\""]);
+        assert_eq!(body("delete_user").matches("DELETE FROM za_users").count(), 1);
     }
 }

@@ -234,6 +234,56 @@ async fn handle(
 
 struct Abrupt;
 
+/// `_claim_terminate_event` / `_release_terminate_event`: the handler's hold on its session's
+/// terminate event, taken BEFORE the session row is read and given back when the handler ends,
+/// however it ends. A second connection to the same session shares the first one's event rather
+/// than replacing it (a replaced event is one the kill no longer reaches).
+struct EventHold {
+    s: S,
+    sid: String,
+    event: Arc<Event>,
+}
+
+impl EventHold {
+    fn claim(s: &S, sid: &str) -> Self {
+        let mut events = s.terminate_events.lock().unwrap();
+        let event = events.entry(sid.to_string()).or_insert_with(Event::new).clone();
+        *s.terminate_holders.lock().unwrap().entry(sid.to_string()).or_insert(0) += 1;
+        EventHold { s: s.clone(), sid: sid.to_string(), event }
+    }
+}
+
+impl Drop for EventHold {
+    fn drop(&mut self) {
+        let mut events = self.s.terminate_events.lock().unwrap();
+        let mut holders = self.s.terminate_holders.lock().unwrap();
+        let left = holders.get(&self.sid).copied().unwrap_or(0).saturating_sub(1);
+        if left > 0 {
+            holders.insert(self.sid.clone(), left);
+            return;
+        }
+        holders.remove(&self.sid);
+        if events.get(&self.sid).is_some_and(|e| Arc::ptr_eq(e, &self.event)) {
+            events.remove(&self.sid);
+        }
+    }
+}
+
+/// `_user_is_active`: is this account active RIGHT NOW, asked of identity-service. Only an
+/// explicit yes counts: unknown, disabled, an id that is not an id, any other answer and no
+/// answer are all "no".
+async fn user_is_active(s: &S, user_id: &str) -> bool {
+    if !safe_path_id(user_id) {
+        return false;
+    }
+    match identity_get(s, &format!("/internal/users/{user_id}/roles"), &[]).await {
+        Ok(Value::Object(m)) => {
+            m.get("is_active") == Some(&Value::Bool(true)) && m.get("known") == Some(&Value::Bool(true))
+        }
+        _ => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn session(
     s: &S,
@@ -245,6 +295,12 @@ async fn session(
     query: &[(String, String)],
 ) -> Result<(), Abrupt> {
     let cfg = &s.cfg;
+    // The terminate event is registered HERE, before the session row is even read: a terminate
+    // (DELETE, terminate-by-user on deactivation) that lands at any point of the connect finds an
+    // event to set. Registered only once the shell was about to start, such a kill found nothing,
+    // and the handler then wrote status back to "active" over it.
+    let hold = EventHold::claim(s, sid);
+    let terminate_event = hold.event.clone();
     let mut sess: Sess = match db::get(&s.db, sid).await {
         Ok(Some(r)) if r.user_id == user_id => r,
         Ok(_) => {
@@ -267,7 +323,8 @@ async fn session(
     let (cols0, rows0) = match (query_int(query, "cols", 80), query_int(query, "rows", 24)) {
         (Ok(c), Ok(r)) => (c.max(20), r.max(5)),
         // Python parses this AFTER connecting and dies there with the connection registered and
-        // the row stuck "active" (see README); here nothing was started yet.
+        // the row never activated (it was left stuck "active" before the conditional activation);
+        // here nothing was started yet.
         _ => return Err(Abrupt),
     };
 
@@ -510,21 +567,50 @@ async fn session(
     let t0 = Instant::now();
     let frames: Arc<Mutex<VecDeque<(f64, String)>>> = Arc::new(Mutex::new(VecDeque::new()));
     let mut total_frames_seen: usize;
-    let terminate_event = Event::new();
     let mut registered_control = false;
-
-    // sess.status = "active"
-    let _ = db::set_active(&s.db, &sess.id).await;
-    sess.status = "active".into();
-    s.terminate_events
-        .lock()
-        .unwrap()
-        .insert(sid.to_string(), terminate_event.clone());
 
     let mut channel_for_close: Option<Arc<ChannelWriteHalf<Msg>>> = None;
     let mut reader: Option<tokio::task::JoinHandle<()>> = None;
 
     let run = async {
+        // pending -> active with a conditional UPDATE, never from the copy read at the top: a
+        // terminate that landed during the connect must stand. No row matched, or the terminate
+        // event already set: no shell.
+        let activated = match db::activate(&s.db, &sess.id).await {
+            Ok(a) => a,
+            Err(_) => return, // an exception: Python's generic handler, teardown follows
+        };
+        if activated {
+            sess.status = "active".into();
+        } else {
+            match db::get(&s.db, sid).await {
+                Ok(Some(cur)) => {
+                    sess.status = cur.status;
+                    sess.ended_at = cur.ended_at;
+                }
+                _ => return,
+            }
+        }
+        if !activated || terminate_event.is_set() {
+            let state = if terminate_event.is_set() { "terminated".to_string() } else { sess.status.clone() };
+            out.err(&format!("session is {state}")).await;
+            out.close(4400).await;
+            return;
+        }
+        // ... and only for an account that is active now (see user_is_active).
+        if !user_is_active(s, user_id).await {
+            terminate_event.set();
+            out.err("account is disabled").await;
+            out.close(4403).await;
+            return;
+        }
+        if terminate_event.is_set() {
+            // a terminate that landed while identity was asked
+            out.err("session is terminated").await;
+            out.close(4400).await;
+            return;
+        }
+
         tracing::info!(session = &sid[..sid.len().min(8)], cols = cols0 as i64, rows = rows0 as i64, "create_process starting");
         let created = tokio::time::timeout(
             Duration::from_secs_f64(cfg.ssh_shell_timeout.max(0.0)),
@@ -828,7 +914,6 @@ async fn session(
     }
     conn.close().await;
     out.close(1000).await;
-    s.terminate_events.lock().unwrap().remove(sid);
 
     let duration = t0.elapsed().as_secs_f64();
     let terminated = terminate_event.is_set();
@@ -1162,4 +1247,54 @@ fn decode_utf8(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
 #[allow(dead_code)]
 fn _types(_: Map<String, Value>, _: DateTime<Utc>, _: &dyn Fn(&Value) -> bool) {
     let _ = py_in;
+}
+
+#[cfg(test)]
+mod tests {
+    fn src() -> &'static str {
+        let s = include_str!("term.rs");
+        &s[..s.find("#[cfg(test)]").unwrap()]
+    }
+
+    fn in_order(b: &str, marks: &[&str]) {
+        let mut at = 0;
+        for m in marks {
+            let p = b[at..].find(m).unwrap_or_else(|| panic!("{m:?} missing or out of order"));
+            at += p + m.len();
+        }
+    }
+
+    #[test]
+    fn the_terminate_event_is_held_before_the_row_is_read_and_the_row_activated_conditionally() {
+        let s = src();
+        let sess = &s[s.find("async fn session(").unwrap()..];
+        in_order(sess, &[
+            "EventHold::claim(s, sid)",
+            "db::get(&s.db, sid)",
+            "sess.status != \"pending\" && sess.status != \"active\"",
+            "let run = async {",
+            "db::activate(&s.db, &sess.id)",
+            "if !activated || terminate_event.is_set()",
+            "if !user_is_active(s, user_id).await",
+            "if terminate_event.is_set()",
+            "open_shell(&conn,",
+        ]);
+        // the handler makes no event of its own, never writes "active" unconditionally and never
+        // drops the registry entry by hand (EventHold does, with its last holder)
+        assert_eq!(s.matches("Event::new").count(), 1);
+        assert!(!s.contains("set_active") && !s.contains("terminate_events.lock().unwrap().remove("));
+        assert!(!s.contains(".insert(sid.to_string(), terminate_event"));
+        let db = include_str!("db.rs");
+        assert!(db.contains("SET status = 'active' WHERE id = $1 AND status IN ('pending', 'active')"));
+        assert!(!db.contains("SET status = 'active' WHERE id = $1\""));
+    }
+
+    #[test]
+    fn an_account_counts_as_active_only_on_an_explicit_yes() {
+        let s = src();
+        let f = &s[s.find("async fn user_is_active(").unwrap()..];
+        let f = &f[..f.find("\n}\n").unwrap()];
+        in_order(f, &["if !safe_path_id(user_id)", "return false", "/internal/users/{user_id}/roles",
+                      "Some(&Value::Bool(true))", "Some(&Value::Bool(true))", "_ => false"]);
+    }
 }

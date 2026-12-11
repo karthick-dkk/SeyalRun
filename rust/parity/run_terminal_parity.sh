@@ -7,6 +7,10 @@
 #   SKIP_RS=1 ...                                 only start/probe the Python side (record mode)
 #   ONLY='sftp,host key' ...                      only the checks whose name starts with one of these
 #   NO_LOCK=1 ...                                 do not take /tmp/sr-parity.lock (the caller holds it)
+#   VOL_PREFIX=sr-mine ...                        build volumes <prefix>-work/-target/-cargo/-git (default sr-terminal)
+#
+# The Python side is the WORKING TREE (app/ and core/libs mounted over the image's copy), the Rust side the binary
+# just built from it: a change made on both sides is compared as changed.
 #
 # Steps: route diff (terminal_routes_diff.py: Python route table vs the Rust one, static + live), the
 # differential run (terminal_diff.py), then a scan of both sides' logs for the fixture secrets.
@@ -40,13 +44,14 @@ cleanup() {
 trap cleanup EXIT
 
 PYIMG=stack-terminal-service
+VOLP=${VOL_PREFIX:-sr-terminal}
 DEV=seyalrun-rust-dev
 
 # ---------------------------------------------------------------- Rust binary (private workspace copy)
 if [ -z "${SKIP_RS:-}" ] && [ -z "${SKIP_BUILD:-}" ]; then
   echo ">> building terminal-service (debug) in a private workspace copy"
-  docker run --rm -v "$REPO/rust":/rustsrc:ro -v sr-terminal-work:/w -v sr-terminal-target:/cache/target \
-    -v sr-terminal-cargo:/opt/cargo/registry -v sr-terminal-git:/opt/cargo/git $DEV bash -c '
+  docker run --rm -v "$REPO/rust":/rustsrc:ro -v $VOLP-work:/w -v $VOLP-target:/cache/target \
+    -v $VOLP-cargo:/opt/cargo/registry -v $VOLP-git:/opt/cargo/git $DEV bash -c '
     set -e; mkdir -p /w/rust/crates; cd /rustsrc
     [ -f /w/rust/Cargo.lock ] || cp Cargo.lock /w/rust/Cargo.lock
     cp Cargo.toml /w/rust/Cargo.toml
@@ -148,10 +153,11 @@ start() { # side kind extra...
   local side=$1 kind=$2; shift 2
   local env=("${common[@]}"); env=("${env[@]//STUB/$PFX-stub-$side}")
   if [ $side = py ]; then
-    docker run -d --name $PFX-$side-$kind "${env[@]}" -e TERMINAL_DB_NAME=sr_terminal_$side -e LOG_PATH=/tmp/t.jsonl "$@" $PYIMG >/dev/null
+    docker run -d --name $PFX-$side-$kind "${env[@]}" -e TERMINAL_DB_NAME=sr_terminal_$side -e LOG_PATH=/tmp/t.jsonl "$@" \
+      -v "$REPO/core/services/terminal-service/app":/app/app:ro -v "$REPO/core/libs":/app/libs:ro $PYIMG >/dev/null
   else
     docker run -d --name $PFX-$side-$kind "${env[@]}" -e TERMINAL_DB_NAME=sr_terminal_$side -e LOG_PATH=/tmp/t.jsonl -e BIND=0.0.0.0:8103 "$@" \
-      -v sr-terminal-target:/cache/target $DEV /cache/target/debug/terminal-service >/dev/null
+      -v $VOLP-target:/cache/target $DEV /cache/target/debug/terminal-service >/dev/null
   fi
 }
 for side in py rs; do
