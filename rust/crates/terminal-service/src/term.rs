@@ -63,6 +63,15 @@ impl Control {
     pub async fn notify(&self, text: &str) {
         let _ = self.out.out(text).await;
     }
+    /// Drop control if this user holds it, and say under which name it was held
+    /// (`supervision.release_all_of`, one session's share of it).
+    pub fn release_named(&self, user_id: &str) -> Option<String> {
+        let mut g = self.controller.lock().unwrap();
+        if g.as_ref().is_some_and(|c| c.0 == user_id) {
+            return g.take().map(|c| c.1);
+        }
+        None
+    }
     /// Drop control if this user holds it (a dropped supervisor socket must not leave the session seized).
     pub fn release_if_controller(&self, user_id: &str) -> bool {
         let mut g = self.controller.lock().unwrap();
@@ -242,6 +251,7 @@ struct EventHold {
     s: S,
     sid: String,
     event: Arc<Event>,
+    left: bool,
 }
 
 impl EventHold {
@@ -249,30 +259,50 @@ impl EventHold {
         let mut events = s.terminate_events.lock().unwrap();
         let event = events.entry(sid.to_string()).or_insert_with(Event::new).clone();
         *s.terminate_holders.lock().unwrap().entry(sid.to_string()).or_insert(0) += 1;
-        EventHold { s: s.clone(), sid: sid.to_string(), event }
+        EventHold { s: s.clone(), sid: sid.to_string(), event, left: false }
     }
-}
 
-impl Drop for EventHold {
-    fn drop(&mut self) {
+    /// Give the hold back, once. `true` for the LAST holder of the session: only that handler
+    /// writes the session's end to the row (while another socket of the session is open, the
+    /// session has not ended). Called at the point the handler would write, so "am I the last"
+    /// and "I am gone" are one step.
+    fn leave(&mut self) -> bool {
+        if self.left {
+            return false;
+        }
+        self.left = true;
         let mut events = self.s.terminate_events.lock().unwrap();
         let mut holders = self.s.terminate_holders.lock().unwrap();
         let left = holders.get(&self.sid).copied().unwrap_or(0).saturating_sub(1);
         if left > 0 {
             holders.insert(self.sid.clone(), left);
-            return;
+            return false;
         }
         holders.remove(&self.sid);
+        self.s.terminate_owners.lock().unwrap().remove(&self.sid);
         if events.get(&self.sid).is_some_and(|e| Arc::ptr_eq(e, &self.event)) {
             events.remove(&self.sid);
         }
+        true
     }
+}
+
+impl Drop for EventHold {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+/// `live_sessions_of`: ids of the sessions of this user that have a handler alive right now.
+pub fn live_sessions_of(s: &S, user_id: &str) -> Vec<String> {
+    let owners = s.terminate_owners.lock().unwrap();
+    owners.iter().filter(|(_, o)| o.as_str() == user_id).map(|(sid, _)| sid.clone()).collect()
 }
 
 /// `_user_is_active`: is this account active RIGHT NOW, asked of identity-service. Only an
 /// explicit yes counts: unknown, disabled, an id that is not an id, any other answer and no
 /// answer are all "no".
-async fn user_is_active(s: &S, user_id: &str) -> bool {
+pub(crate) async fn user_is_active(s: &S, user_id: &str) -> bool {
     if !safe_path_id(user_id) {
         return false;
     }
@@ -299,7 +329,7 @@ async fn session(
     // (DELETE, terminate-by-user on deactivation) that lands at any point of the connect finds an
     // event to set. Registered only once the shell was about to start, such a kill found nothing,
     // and the handler then wrote status back to "active" over it.
-    let hold = EventHold::claim(s, sid);
+    let mut hold = EventHold::claim(s, sid);
     let terminate_event = hold.event.clone();
     let mut sess: Sess = match db::get(&s.db, sid).await {
         Ok(Some(r)) if r.user_id == user_id => r,
@@ -318,6 +348,8 @@ async fn session(
         out.close(4400).await;
         return Ok(());
     }
+    // The session is this user's: its terminate event now answers to their name.
+    s.terminate_owners.lock().unwrap().insert(sid.to_string(), user_id.to_string());
 
     // Initial terminal size from the query string (the client sends it after fitting).
     let (cols0, rows0) = match (query_int(query, "cols", 80), query_int(query, "rows", 24)) {
@@ -544,11 +576,15 @@ async fn session(
             }))
             .await;
             out.close(4502).await;
-            sess.status = "error".into();
-            let ended = Utc::now();
-            sess.ended_at = Some(ended);
-            sess.error_message = detail.clone();
-            let _ = db::save_end(&s.db, &sess.id, "error", Some(ended), Some(&detail)).await;
+            // Only when no other socket of this session is open: a second socket that failed
+            // to connect must not end the row under the first one.
+            if hold.leave() {
+                sess.status = "error".into();
+                let ended = Utc::now();
+                sess.ended_at = Some(ended);
+                sess.error_message = detail.clone();
+                let _ = db::save_end(&s.db, &sess.id, "error", Some(ended), Some(&detail)).await;
+            }
             for h in &hops {
                 let _ = h
                     .disconnect(russh::Disconnect::ByApplication, "", "en")
@@ -917,6 +953,10 @@ async fn session(
 
     let duration = t0.elapsed().as_secs_f64();
     let terminated = terminate_event.is_set();
+    // The row is ended by the LAST socket of the session only. A second socket shares the
+    // terminate event; when one of the two left and wrote "closed", the row said closed while
+    // the other was still a live shell.
+    let last = hold.leave();
     let mut error_changed = None;
     if !matches!(sess.status.as_str(), "error" | "terminated" | "expired") {
         sess.status = if !terminated { "closed" } else { "terminated" }.into();
@@ -928,7 +968,9 @@ async fn session(
     if sess.ended_at.is_none() {
         sess.ended_at = Some(now);
     }
-    let _ = db::save_end(&s.db, &sess.id, &sess.status, sess.ended_at, error_changed.as_deref()).await;
+    if last {
+        let _ = db::save_end(&s.db, &sess.id, &sess.status, sess.ended_at, error_changed.as_deref()).await;
+    }
 
     let recorded: Vec<(f64, String)> = frames.lock().unwrap().iter().cloned().collect();
     if !recorded.is_empty() {
@@ -1287,6 +1329,81 @@ mod tests {
         let db = include_str!("db.rs");
         assert!(db.contains("SET status = 'active' WHERE id = $1 AND status IN ('pending', 'active')"));
         assert!(!db.contains("SET status = 'active' WHERE id = $1\""));
+    }
+
+    #[test]
+    fn the_row_is_ended_by_the_last_holder_only_and_the_event_answers_to_its_owner() {
+        let s = src();
+        let leave = &s[s.find("fn leave(&mut self) -> bool").unwrap()..];
+        let leave = &leave[..leave.find("\n    }\n").unwrap()];
+        in_order(leave, &["if self.left", "return false", "self.left = true", "if left > 0", "return false",
+                          "holders.remove(&self.sid)", "terminate_owners.lock().unwrap().remove(&self.sid)",
+                          "events.remove(&self.sid)", "true"]);
+        let sess = &s[s.find("async fn session(").unwrap()..];
+        in_order(sess, &[
+            "let mut hold = EventHold::claim(s, sid)",
+            "Ok(Some(r)) if r.user_id == user_id => r",
+            "s.terminate_owners.lock().unwrap().insert(sid.to_string(), user_id.to_string())",
+            "if hold.leave() {",
+            "db::save_end(&s.db, &sess.id, \"error\"",
+            "run.await;",
+            "let last = hold.leave();",
+            "if last {",
+            "db::save_end(&s.db, &sess.id, &sess.status",
+        ]);
+        // every write of a session's end is behind the last-holder answer
+        assert_eq!(sess.matches("db::save_end(").count(), 2);
+        assert_eq!(sess.matches("hold.leave()").count(), 2);
+    }
+
+    #[test]
+    fn terminate_by_user_goes_by_what_is_live_not_by_the_row() {
+        let r = include_str!("rest.rs");
+        let f = &r[r.find("pub async fn terminate_by_user(").unwrap()..];
+        let f = &f[..f.find("\npub async fn ").unwrap()];
+        in_order(f, &[
+            "live_sessions_of(s, &target)",
+            "set_event(id)",
+            "crate::spectate::kick_user(s, &target)",
+            "release_named(&target)",
+            "db::live_of_user(&s.db, &target)",       // the rows come AFTER everything live was ended
+            "db::terminate_many(",
+            "disconnected; control released.",
+            "db::by_ids(&s.db, &extra)",
+            "\"terminated\": ended.len()",
+        ]);
+    }
+
+    #[test]
+    fn a_spectator_is_registered_then_asked_about_and_asked_again_before_it_acts() {
+        let sp = include_str!("spectate.rs");
+        let h = &sp[sp.find("async fn handle(").unwrap()..];
+        in_order(h, &[
+            "s.watchers.lock().unwrap().entry(user_id.clone()).or_default().push((my_id, kick.clone()))",
+            "if !crate::term::user_is_active(&s, &user_id).await || kick.is_set()",
+            "refuse_disabled(&sink).await",
+            "\"session.join\"",
+            "_ = kick.wait() =>",
+            "\"takeover\" =>",
+            "if !still_active(&s, &sink, &kick, &user_id).await",
+            "*ctl.controller.lock().unwrap() = Some(",
+            "\"input\" =>",
+            "if !still_active(&s, &sink, &kick, &user_id).await",
+            "ctl.write(d).await",
+            "\"terminate\" =>",
+            "if !still_active(&s, &sink, &kick, &user_id).await",
+            "s.terminate_events.lock().unwrap().get(&sid)",
+        ]);
+        let f = &sp[sp.find("async fn still_active(").unwrap()..];
+        in_order(f, &["user_is_active(s, user_id).await", "if kick.is_set() || !active", "refuse_disabled(sink).await", "return false"]);
+        assert!(sp.contains("code: 4403"));
+    }
+
+    #[test]
+    fn a_control_is_released_by_name_only_for_its_holder() {
+        let s = src();
+        let f = &s[s.find("pub fn release_named(").unwrap()..];
+        in_order(f, &["is_some_and(|c| c.0 == user_id)", "g.take().map(|c| c.1)", "None"]);
     }
 
     #[test]

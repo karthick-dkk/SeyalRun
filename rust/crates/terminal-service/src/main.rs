@@ -100,6 +100,11 @@ pub struct AppState {
     /// connection to the same session shares the event, and it leaves the registry with its last
     /// holder.
     pub terminate_holders: Mutex<HashMap<String, usize>>,
+    /// session id -> the user whose session it is, while a handler of it is alive
+    /// (`_event_owners`). terminate-by-user goes by this, not by the row's status.
+    pub terminate_owners: Mutex<HashMap<String, String>>,
+    /// spectator's user id -> one "leave now" event per spectate socket of theirs (`_watchers`).
+    pub watchers: Mutex<HashMap<String, Vec<(u64, Arc<Event>)>>>,
     /// session id -> spectators (each a channel into that spectator's socket task).
     pub spectators: Mutex<HashMap<String, Vec<(u64, mpsc::UnboundedSender<String>)>>>,
     /// session id -> the live SSH connection SFTP rides on.
@@ -577,6 +582,8 @@ async fn async_main() {
         errors: AtomicU64::new(0),
         terminate_events: Mutex::new(HashMap::new()),
         terminate_holders: Mutex::new(HashMap::new()),
+        terminate_owners: Mutex::new(HashMap::new()),
+        watchers: Mutex::new(HashMap::new()),
         spectators: Mutex::new(HashMap::new()),
         conns: Mutex::new(HashMap::new()),
         controls: Mutex::new(HashMap::new()),

@@ -1422,6 +1422,176 @@ async def ws_revocation():
                     and r["reconnect"] == [4400, ""])
 
 
+async def ws_holders():
+    """A session with more than one socket, a row that does not say what is live, and a watcher whose own
+    account stops: the row is ended by the LAST socket only, terminate-by-user goes by what is live (not by the
+    row's status), and it closes the spectate sockets of the account and releases the controls it holds."""
+    BY_USER = "/api/v1/internal/ssh/sessions/terminate-by-user?target_user_id="
+    DISABLED = json.dumps({"type": "error", "message": "account is disabled"})
+
+    async def second_leaves(s):
+        await setup(s)
+        sid = await mk(s)
+        live = await Live(s, sid).up()
+        second = wsum(await ws_session(s, f"/ws/ssh/{sid}", kind="b", hdrs=headers(), script=s_basic))
+        await asyncio.sleep(1.0)
+        mid = (await dbsnap(s, sid))["row"]
+        await live.t.run("echo STILL_$((2*3))", "STILL_6")       # the first socket is still a shell
+        first = await live.end("exit")
+        await asyncio.sleep(0.7)
+        return {"second": second, "row while the first is live": [mid["status"], mid["ended"]], "first": first,
+                "db": await dbsnap(s, sid)}
+    await check("holders: a second socket leaves -> the row stays active until the last one ends it", second_leaves,
+                expect=lambda r: r["second"]["out"]["MARK_42"] and r["row while the first is live"] == ["active", False]
+                and r["db"]["row"]["status"] == "closed" and r["db"]["row"]["ended"])
+
+    async def both_killed(s):
+        await setup(s)
+        sid = await mk(s)
+        one = await Live(s, sid).up()
+        two = await Live(s, sid).up()
+        resp = await rest(s, "POST", BY_USER + "u1", kind="b", hdrs=svc_token())
+        a, b = await one.end("wait"), await two.end("wait")
+        await asyncio.sleep(0.7)
+        return {"kill": [resp["status"], resp["body"].get("terminated", 0) >= 1], "first": a["close"], "second": b["close"],
+                "db": await dbsnap(s, sid)}
+    await check("holders: terminate-by-user reaches both sockets of one session", both_killed,
+                expect=lambda r: r["first"] == [1000, ""] and r["second"] == [1000, ""] and r["db"]["row"]["status"] == "terminated")
+
+    async def row_says_closed(s):
+        await setup(s)
+        sid = await mk(s)
+        live = await Live(s, sid).up()
+        await s.sql("update za_ssh_sessions set status='closed', ended_at=now() where id=$1", sid)
+        resp = await rest(s, "POST", BY_USER + "u1", kind="b", hdrs=svc_token())
+        ws = await live.end("wait")
+        await asyncio.sleep(0.7)
+        audit = [e["body"] for e in await slog(s, ordered=False)
+                 if e["path"].endswith("/audit") and (e.get("body") or {}).get("resource_id") == sid]
+        return {"kill": [resp["status"], resp["body"].get("terminated", 0) >= 1], "ws": ws["close"], "db": await dbsnap(s, sid),
+                "audit": sorted(a.get("action") for a in audit)}
+    await check("holders: terminate-by-user with the row already 'closed' still ends the live socket", row_says_closed,
+                expect=lambda r: r["kill"] == [200, True] and r["ws"] == [1000, ""] and r["db"]["row"]["status"] == "terminated"
+                and "session.terminate" in r["audit"])
+
+    @script
+    async def take_and_wait(t: T):
+        await t.send({"type": "takeover"})
+        await t.until_type("control")
+        await t.until(lambda: False, 40)          # until the server closes the socket
+        return "never closed"
+
+    @script
+    async def watch_and_wait(t: T):
+        await t.until(lambda: False, 40)
+        return "never closed"
+
+    async def watcher_deactivated(s):
+        await setup(s)
+        sid = await mk(s)
+        live = await Live(s, sid).up()
+        path = f"/ws/ssh/{sid}/spectate"
+        driver = asyncio.create_task(ws_session(s, path, kind="b", hdrs=headers("adm", "admin"), script=take_and_wait, timeout=60))
+        await live.t.until_out("has taken control")
+        watcher = asyncio.create_task(ws_session(s, path, kind="b", hdrs=headers("adm", "admin"), script=watch_and_wait, timeout=60))
+        other = asyncio.create_task(ws_session(s, path, kind="b", hdrs=headers("adm2", "admin"), script=watch_and_wait, timeout=6))
+        await asyncio.sleep(1.5)
+        resp = await rest(s, "POST", BY_USER + "adm", kind="b", hdrs=svc_token())
+        d, w = wsum(await driver), wsum(await watcher)
+        await live.t.until_out("control released")
+        await live.t.run("echo STILL_$((2*3))", "STILL_6")       # the operator's own session is untouched
+
+        @script
+        async def next_admin(t: T):                              # the control is free again
+            await t.send({"type": "takeover"})
+            await t.until_type("control")
+            return "LEAVE"
+        nxt = wsum(await ws_session(s, path, kind="b", hdrs=headers("adm2", "admin"), script=next_admin))
+        o = wsum(await other)
+        op = await live.end("exit")
+        return {"kill": resp["status"], "driver": [d["script"], d["close"], d["control"][-1:]],
+                "watcher": [w["script"], w["close"], w["control"][-1:]], "another admin's socket": [o["script"], o["close"]],
+                "next admin takes over": nxt["control"], "operator": op, "db": await dbsnap(s, sid)}
+    await check("holders: spectator and controller sockets close when THEIR account is deactivated", watcher_deactivated,
+                expect=lambda r: r["driver"] == ["CLOSED", [4403, ""], [DISABLED]] and r["watcher"] == ["CLOSED", [4403, ""], [DISABLED]]
+                and r["another admin's socket"] == ["TIMEOUT", "STILL OPEN"] and r["operator"]["out"]["control released"]
+                and r["db"]["row"]["status"] == "closed", allow_timeout=True)
+
+    async def join_inactive(s, users):
+        await setup(s)
+        sid = await mk(s)
+        live = await Live(s, sid).up()
+        await s.stub_cfg(users=users)
+        joined = wsum(await ws_session(s, f"/ws/ssh/{sid}/spectate", kind="b", hdrs=headers("adm", "admin"), script=watch_and_wait))
+        audit = [e["body"].get("action") for e in await slog(s, ordered=False)
+                 if e["path"].endswith("/audit") and (e.get("body") or {}).get("action") == "session.join"]
+        op = await live.end("exit")
+        return {"join": [joined["script"], joined["close"], joined["control"]], "join audited": audit, "operator": op["close"]}
+    for label, users in (("disabled", {"adm": {"roles": ["admin"], "known": True, "is_active": False}}),
+                         ("identity answers 500", {"adm": {"__status": 500}})):
+        await check(f"holders: spectate join refused, account {label} -> 4403, no join", lambda s, users=users: join_inactive(s, users),
+                    expect=lambda r: r["join"] == ["CLOSED", [4403, ""], [DISABLED]] and r["join audited"] == [])
+
+    async def acts_when_inactive(s):
+        await setup(s)
+        sid = await mk(s)
+        live = await Live(s, sid).up()
+        path = f"/ws/ssh/{sid}/spectate"
+        off = {"adm": {"roles": ["admin"], "known": True, "is_active": False}}
+        out = {}
+        for what, frame in (("takeover", {"type": "takeover"}), ("terminate", {"type": "terminate"})):
+            go = asyncio.Event()
+
+            @script
+            async def act(t: T, frame=frame, go=go):
+                await go.wait()
+                await t.send(frame)
+                await t.until(lambda: False, 20)
+                return "never closed"
+            task = asyncio.create_task(ws_session(s, path, kind="b", hdrs=headers("adm", "admin"), script=act))
+            await asyncio.sleep(1.5)                             # joined while the account was active
+            await s.stub_cfg(users=off)
+            go.set()
+            r = wsum(await task)
+            out[what] = [r["script"], r["close"], r["control"]]
+            await s.stub_cfg(users={})
+        go = asyncio.Event()
+
+        @script
+        async def drive(t: T):
+            await t.send({"type": "takeover"})
+            await t.until_type("control")
+            await t.send({"type": "input", "data": "echo SPEC_$((2*4))\r"})
+            await t.until_out("SPEC_8")
+            await go.wait()
+            await t.send({"type": "input", "data": "echo NOPE_$((1+1))\r"})
+            await t.until(lambda: False, 20)
+            return "never closed"
+        task = asyncio.create_task(ws_session(s, path, kind="b", hdrs=headers("adm", "admin"), script=drive, timeout=40))
+        await live.t.until_out("SPEC_8")
+        await s.stub_cfg(users=off)
+        go.set()
+        r = wsum(await task)
+        out["input"] = [r["script"], r["close"], r["control"][-1:]]
+        await live.t.until_out("control released")
+        await s.stub_cfg(users={})
+        await live.t.run("echo STILL_$((2*3))", "STILL_6")
+        out["typed by the disabled account"] = "NOPE_2" in live.t.out()
+        op = await live.end("exit")
+        out["operator"] = op
+        out["db"] = await dbsnap(s, sid)
+        out["audit"] = sorted(e["body"].get("action") for e in await slog(s, ordered=False)
+                              if e["path"].endswith("/audit") and (e.get("body") or {}).get("resource_id") == sid
+                              and (e["body"].get("action") or "").startswith("session.t"))
+        return out
+    await check("holders: takeover / terminate / input from an account that is no longer active -> 4403, nothing done",
+                acts_when_inactive,
+                expect=lambda r: all(r[k][:2] == ["CLOSED", [4403, ""]] for k in ("takeover", "terminate", "input"))
+                and r["takeover"][2] == [DISABLED] and r["terminate"][2] == [DISABLED] and r["input"][2] == [DISABLED]
+                and not r["typed by the disabled account"] and r["db"]["row"]["status"] == "closed"
+                and r["audit"] == ["session.takeover"])
+
+
 async def ws_expiry():
     def grant(until=None, creds=("c-alice",), actions=()):
         g = {"actions": list(actions), "credential_ids": list(creds), "credential_id": creds[0] if creds else None}
@@ -1895,7 +2065,7 @@ async def main():
         SIDES.append(Side("rs"))
     t0 = time.time()
     await reaper_seed()
-    for group in (http_matrix, rest_sessions, ws_handshake, ws_connect, ws_frames, ws_policy, ws_lifecycle, ws_revocation, ws_expiry,
+    for group in (http_matrix, rest_sessions, ws_handshake, ws_connect, ws_frames, ws_policy, ws_lifecycle, ws_revocation, ws_holders, ws_expiry,
                   spectating, sftp_all, strict_hostkeys, ssh_wording):
         try:
             await group()

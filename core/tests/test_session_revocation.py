@@ -530,7 +530,8 @@ def test_terminate_event_is_registered_before_the_session_row_is_read():
     outer = _func(TERMINAL_PY, "handle_terminal")
     inner = _func(TERMINAL_PY, "_handle_terminal")
     assert outer.index("_claim_terminate_event(terminate_events, session_id)") < outer.index("await _handle_terminal(")
-    assert "finally:\n        _release_terminate_event(terminate_events, session_id, terminate_event)" in outer
+    assert "return _release_terminate_event(terminate_events, session_id, terminate_event)" in outer
+    assert "finally:\n        leave()" in outer
     # the handler never makes an event of its own and never touches the registry
     assert "asyncio.Event()" not in inner and "terminate_events" not in inner
     assert "select(ZASSHSession)" in inner and "select(ZASSHSession)" not in outer
@@ -538,8 +539,8 @@ def test_terminate_event_is_registered_before_the_session_row_is_read():
 
 def test_terminate_event_is_shared_by_a_second_socket_and_leaves_with_the_last():
     ns: dict = {"asyncio": asyncio}
-    exec("from __future__ import annotations\n_event_holders: dict = {}\n" + _func(TERMINAL_PY, "_claim_terminate_event")
-         + _func(TERMINAL_PY, "_release_terminate_event"), ns)
+    exec("from __future__ import annotations\n_event_holders: dict = {}\n_event_owners: dict = {}\n"
+         + _func(TERMINAL_PY, "_claim_terminate_event") + _func(TERMINAL_PY, "_release_terminate_event"), ns)
     claim, release, reg = ns["_claim_terminate_event"], ns["_release_terminate_event"], {}
     a = claim(reg, "s1")
     assert reg == {"s1": a} and not a.is_set()
@@ -600,3 +601,246 @@ def test_user_is_active_only_on_an_explicit_yes():
         assert ok(bad) is False
     assert calls == []
     assert '_SAFE_ID_RE = re.compile(r"[A-Za-z0-9._:@~-]{1,256}")' in TERMINAL_PY
+
+
+# ───────────── terminal-service: a second socket, a row that lies, a deactivated watcher ─────────────
+
+SESSIONS_PY = (CORE / "services/terminal-service/app/api/sessions.py").read_text()
+SPECTATE_PY = (CORE / "services/terminal-service/app/ws/spectate.py").read_text()
+SUPERVISION_PY = (CORE / "services/terminal-service/app/supervision.py").read_text()
+
+
+def _holds():
+    ns: dict = {"asyncio": asyncio}
+    exec("from __future__ import annotations\n_event_holders: dict = {}\n_event_owners: dict = {}\n"
+         + _func(TERMINAL_PY, "_claim_terminate_event") + _func(TERMINAL_PY, "_release_terminate_event")
+         + _func(TERMINAL_PY, "live_sessions_of"), ns)
+    return ns
+
+
+def test_only_the_last_holder_of_a_session_is_told_it_is_the_last():
+    ns = _holds()
+    claim, release, reg = ns["_claim_terminate_event"], ns["_release_terminate_event"], {}
+    a, b = claim(reg, "s1"), claim(reg, "s1")
+    ns["_event_owners"]["s1"] = "u1"
+    assert release(reg, "s1", b) is False, "the first socket to leave was told to end the row"
+    assert ns["live_sessions_of"]("u1") == ["s1"] and reg == {"s1": a}
+    assert release(reg, "s1", a) is True
+    assert ns["live_sessions_of"]("u1") == [] and ns["_event_owners"] == {} and reg == {}
+
+
+def test_the_handler_gives_its_hold_back_once_and_writes_the_end_only_as_the_last():
+    outer = _func(TERMINAL_PY, "handle_terminal")
+    inner = _func(TERMINAL_PY, "_handle_terminal")
+    assert "if left:\n            return False\n        left = True" in outer
+    assert "await _handle_terminal(websocket, session_id, terminate_event, leave)" in outer
+    # the owner is recorded once the row is known to be this user's, before any connect work
+    own = inner.index("_event_owners[session_id] = user_id")
+    assert inner.index("sess.user_id != user_id") < own < inner.index("_inventory_get(")
+    # both places that end the row ask first
+    fail = inner.index("await websocket.close(code=4502)")
+    assert inner[fail:].index("if leave():") < inner[fail:].index('sess.status = "error"')
+    tail = inner[inner.index("duration = time.monotonic() - t0"):]
+    order = [tail.index("last = leave()"), tail.index("if not last:"), tail.index("db.expunge(sess)"),
+             tail.index('sess.status = "closed" if not terminate_event.is_set() else "terminated"'),
+             tail.index("if last:\n                await db.commit()")]
+    assert order == sorted(order)
+    assert inner.count("leave()") == 2 and tail.count("await db.commit()") == 1
+
+
+def test_terminate_by_user_ends_what_is_live_before_it_reads_a_row():
+    f = _func(SESSIONS_PY, "terminate_sessions_by_user")
+    order = [f.index("live = live_sessions_of(target_user_id)"), f.index("kick_user(target_user_id)"),
+             f.index("released = supervision.release_all_of(target_user_id)"), f.index("await db.execute("),
+             f.index("await db.commit()"), f.index("disconnected; control released."),
+             f.index('return {"terminated": len(ended)}')]
+    assert order == sorted(order)
+    # nothing awaited before every live thing was signalled
+    assert "await" not in f[f.index("live = live_sessions_of"):f.index("released = supervision")]
+
+
+def test_a_deactivated_account_loses_every_control_it_holds():
+    ns: dict = {}
+    src = SUPERVISION_PY[SUPERVISION_PY.index("class SessionControl"):]
+    exec("from __future__ import annotations\n" + src, ns)
+    mk = lambda owner: ns["SessionControl"](write=None, notify=None, owner_id=owner, owner_name=owner)  # noqa: E731
+    a, b, c = mk("u1"), mk("u2"), mk("u3")
+    for sid, ctl in (("s1", a), ("s2", b), ("s3", c)):
+        ns["register"](sid, ctl)
+    a.controller_id, a.controller_name = "adm", "Admin"
+    b.controller_id, b.controller_name = "adm", "Admin"
+    c.controller_id, c.controller_name = "adm2", "Other"
+    assert ns["release_all_of"]("adm") == [(a, "Admin"), (b, "Admin")]
+    assert not a.taken and not b.taken and c.controller_id == "adm2"
+    assert ns["release_all_of"]("adm") == []
+
+
+def test_spectate_sockets_are_registered_by_user_and_kicked():
+    ns: dict = {"asyncio": asyncio}
+    exec("from __future__ import annotations\n_watchers: dict = {}\n" + _func(SPECTATE_PY, "kick_user"), ns)
+    k1, k2, k3 = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    ns["_watchers"].update({"adm": [k1, k2], "adm2": [k3]})
+    assert ns["kick_user"]("adm") == 2 and k1.is_set() and k2.is_set() and not k3.is_set()
+    assert ns["kick_user"]("nobody") == 0
+
+
+def test_a_spectator_is_asked_about_after_it_is_registered_and_before_it_acts():
+    h = SPECTATE_PY[SPECTATE_PY.index("async def handle_spectate"):]
+    order = [h.index("_watchers.setdefault(user_id, []).append(kick)"),
+             h.index("if not await _user_is_active(user_id, settings) or kick.is_set():"),
+             h.index('action="session.join"'),
+             h.index("await asyncio.wait({recv_task, kick_task}, return_when=asyncio.FIRST_COMPLETED)"),
+             h.index("if kick.is_set():\n                await _refuse_disabled()\n                break")]
+    assert order == sorted(order)
+    # the three frames that act: the account is asked again first, and a no ends the socket
+    for before, act in (('if kind == "takeover":', "ctl.controller_id, ctl.controller_name = user_id, username"),
+                        ('elif kind == "input":', "await ctl.write(data)"),
+                        ('elif kind == "terminate":', "ev = terminate_events.get(session_id)")):
+        seg = h[h.index(before):h.index(act)]
+        assert "if not await _still_active():\n" in seg and "break" in seg, before
+    still = h[h.index("async def _still_active"):h.index("kick_task = asyncio.create_task")]
+    assert still.index("active = await _user_is_active(user_id, settings)") < still.index("if kick.is_set() or not active:")
+    assert "close(code=4403)" in h[h.index("async def _refuse_disabled"):h.index("if not await _user_is_active")]
+    # leaving takes the socket out of both registries
+    assert h.count("_unregister()") >= 3 and "_watchers.pop(user_id, None)" in h
+
+
+def test_spectate_refuses_and_kicks_for_real():
+    """handle_spectate itself, with a fake socket: refused when identity does not say yes, closed
+    4403 when the account is kicked mid-watch, and refused at the frame that would act."""
+    ns = _spectate_module()
+    if ns is None:
+        pytest.skip("terminal-service dependencies not importable here")
+    mod, FakeWS = ns
+
+    async def scenario(active_answers, frames, kick_after=None):
+        answers = list(active_answers)
+
+        async def is_active(user_id, settings):
+            return answers.pop(0) if answers else True
+        mod._user_is_active = is_active
+        ws = FakeWS(frames)
+        spectators: dict = {}
+        task = asyncio.create_task(mod.handle_spectate(ws, "s1", spectators, {}))
+        if kick_after is not None:
+            await asyncio.sleep(kick_after)
+            assert mod.kick_user("adm") == 1
+        await asyncio.wait_for(task, 5)
+        return ws, spectators
+
+    ws, spectators = asyncio.run(scenario([False], []))
+    assert ws.closed == 4403 and ws.sent == [{"type": "error", "message": "account is disabled"}]
+    assert spectators == {} and mod._watchers == {}
+
+    ws, spectators = asyncio.run(scenario([True], [], kick_after=0.05))
+    assert ws.closed == 4403 and ws.sent[-1] == {"type": "error", "message": "account is disabled"}
+    assert spectators == {} and mod._watchers == {}
+
+    ws, _ = asyncio.run(scenario([True, False], [{"type": "takeover"}]))
+    assert ws.closed == 4403 and mod.CTL.controller_id is None and mod.CTL.notified == []
+
+    ws, _ = asyncio.run(scenario([True, True, False], [{"type": "takeover"}, {"type": "input", "data": "id\r"}]))
+    assert ws.closed == 4403 and mod.CTL.written == [] and mod.CTL.controller_id is None
+    assert any("disconnected; control released" in n for n in mod.CTL.notified)
+
+
+def _spectate_module():
+    """spectate.py with its collaborators replaced: no database, no identity, one live control."""
+    import types
+    src = SPECTATE_PY[SPECTATE_PY.index("logger = logging.getLogger"):]
+
+    class WebSocketDisconnect(Exception):
+        pass
+
+    class FakeWS:
+        def __init__(self, frames):
+            self.headers = {"x-service-token": "t", "x-user-id": "adm", "x-user-name": "Admin", "x-user-role": "admin"}
+            self.frames, self.sent, self.closed, self.accepted = list(frames), [], None, False
+
+        async def accept(self):
+            self.accepted = True
+
+        async def receive_text(self):
+            if self.frames:
+                return json.dumps(self.frames.pop(0))
+            await asyncio.sleep(0.3)           # the peer says nothing more, then goes away
+            raise WebSocketDisconnect()
+
+        async def send_text(self, text):
+            self.sent.append(json.loads(text))
+
+        async def close(self, code=1000):
+            if self.closed is None:
+                self.closed = code
+
+    class Ctl:
+        def __init__(self):
+            self.controller_id, self.controller_name, self.written, self.notified = None, "", [], []
+
+        @property
+        def taken(self):
+            return self.controller_id is not None
+
+        async def write(self, data):
+            self.written.append(data)
+
+        async def notify(self, text):
+            self.notified.append(text)
+
+    class Sess:
+        user_id, username, host_name, status = "u1", "alice", "h1", "active"
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return Sess()
+
+    class _DB:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def execute(self, q):
+            return _Result()
+
+    mod = types.ModuleType("spectate_under_test")
+    sup = types.SimpleNamespace()
+
+    def fresh():
+        mod.CTL = Ctl()
+        return mod.CTL
+    sup.get = lambda sid: mod.CTL
+
+    def release_if_controller(sid, uid):
+        if mod.CTL.controller_id == uid:
+            mod.CTL.controller_id, mod.CTL.controller_name = None, ""
+            return True
+        return False
+    sup.release_if_controller = release_if_controller
+
+    async def log_action(**kw):
+        return None
+
+    class _Sel:
+        def where(self, *a):
+            return self
+
+    class _Col:
+        def __eq__(self, other):
+            return True
+
+    mod.__dict__.update(
+        asyncio=asyncio, json=json, logging=__import__("logging"), WebSocket=object, WebSocketDisconnect=WebSocketDisconnect,
+        select=lambda *a: _Sel(), ServiceTokenError=Exception, verify=lambda *a: None, supervision=sup, log_action=log_action,
+        get_settings=lambda: types.SimpleNamespace(service_jwt_secret="s"), SessionLocal=_DB,
+        ZASSHSession=types.SimpleNamespace(id=_Col()),
+    )
+    exec("from __future__ import annotations\n" + src, mod.__dict__)
+    real = mod.handle_spectate
+
+    async def handle_spectate(*a, **kw):
+        fresh()
+        return await real(*a, **kw)
+    mod.handle_spectate = handle_spectate
+    return mod, FakeWS

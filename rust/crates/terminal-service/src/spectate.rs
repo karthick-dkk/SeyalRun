@@ -5,7 +5,7 @@
 use crate::pyval::{self, truthy};
 use crate::rest::is_admin;
 use crate::up::log_action;
-use crate::{db, refuse_ws, S};
+use crate::{db, refuse_ws, Event, S};
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
     http::HeaderMap,
@@ -60,6 +60,39 @@ pub async fn route(
 
 type Sink = Arc<Mutex<SplitSink<WebSocket, Message>>>;
 
+/// `kick_user`: close every spectate socket this user has open (watching or driving, on whoever's
+/// session). terminate-by-user calls it: a deactivated account stops watching and stops typing,
+/// not just its own shells.
+pub fn kick_user(s: &S, user_id: &str) -> usize {
+    let g = s.watchers.lock().unwrap();
+    let kicks = g.get(user_id).map(Vec::as_slice).unwrap_or(&[]);
+    for (_, kick) in kicks {
+        kick.set();
+    }
+    kicks.len()
+}
+
+/// The error frame and the 4403 close of a socket whose account is no longer active.
+async fn refuse_disabled(sink: &Sink) {
+    send(sink, json!({"type": "error", "message": "account is disabled"})).await;
+    let _ = sink
+        .lock()
+        .await
+        .send(Message::Close(Some(axum::extract::ws::CloseFrame { code: 4403, reason: "".into() })))
+        .await;
+}
+
+/// Asked again before every frame that ACTS on the session; a no ends the socket. The kick is
+/// read AFTER the answer: it may have landed meanwhile.
+async fn still_active(s: &S, sink: &Sink, kick: &Event, user_id: &str) -> bool {
+    let active = crate::term::user_is_active(s, user_id).await;
+    if kick.is_set() || !active {
+        refuse_disabled(sink).await;
+        return false;
+    }
+    true
+}
+
 async fn send(sink: &Sink, v: Value) {
     let _ = sink.lock().await.send(Message::Text(pyval::dumps_db(&v))).await;
 }
@@ -83,6 +116,8 @@ async fn handle(
         .entry(sid.clone())
         .or_default()
         .push((my_id, tx));
+    let kick = Event::new();
+    s.watchers.lock().unwrap().entry(user_id.clone()).or_default().push((my_id, kick.clone()));
     tracing::info!(session_id = sid.as_str(), spectator_user_id = user_id.as_str(), "spectator joined");
 
     // the primary's output, copied to this socket
@@ -101,7 +136,25 @@ async fn handle(
                 g.remove(&sid);
             }
         }
+        drop(g);
+        let mut w = s.watchers.lock().unwrap();
+        if let Some(v) = w.get_mut(&user_id) {
+            v.retain(|(i, _)| *i != my_id);
+            if v.is_empty() {
+                w.remove(&user_id);
+            }
+        }
     };
+
+    // Only an account that is active NOW may watch. Asked once the socket is in the registry, so
+    // a deactivation lands either on this answer or on the registry: there is no moment in
+    // between. Anything but an explicit yes is a no.
+    if !crate::term::user_is_active(&s, &user_id).await || kick.is_set() {
+        refuse_disabled(&sink).await;
+        cleanup(&s);
+        forwarder.abort();
+        return;
+    }
 
     // Joining is the event supervision exists to record: if the row cannot be written, the join
     // does not proceed.
@@ -132,7 +185,17 @@ async fn handle(
 
     let mut abrupt = false;
     'rx: loop {
-        let Some(m) = stream.next().await else { break };
+        // the next frame, or the account being deactivated — whichever comes first
+        let m = tokio::select! {
+            biased;
+            _ = kick.wait() => {
+                refuse_disabled(&sink).await;
+                abrupt = true;
+                break;
+            }
+            m = stream.next() => m,
+        };
+        let Some(m) = m else { break };
         let raw = match m {
             Ok(Message::Text(t)) => t,
             // receive_text() on a binary frame is a KeyError that escapes the handler
@@ -161,6 +224,10 @@ async fn handle(
                 if ctl.taken() && ctl.controller_id().as_deref() != Some(&user_id) {
                     send(&sink, json!({"type": "denied", "message": format!("{} already has control", ctl.controller_name())})).await;
                     continue;
+                }
+                if !still_active(&s, &sink, &kick, &user_id).await {
+                    abrupt = true;
+                    break 'rx;
                 }
                 *ctl.controller.lock().unwrap() = Some((user_id.clone(), username.clone()));
                 let audited = log_action(
@@ -216,11 +283,21 @@ async fn handle(
                 if ctl.controller_id().as_deref() != Some(&user_id) {
                     continue;
                 }
-                if let Some(Value::String(d)) = frame.get("data").filter(|d| truthy(d)) {
-                    ctl.write(d).await;
+                if let Some(d) = frame.get("data").filter(|d| truthy(d)) {
+                    if !still_active(&s, &sink, &kick, &user_id).await {
+                        abrupt = true;
+                        break 'rx;
+                    }
+                    if let Value::String(d) = d {
+                        ctl.write(d).await;
+                    }
                 }
             }
             "terminate" => {
+                if !still_active(&s, &sink, &kick, &user_id).await {
+                    abrupt = true;
+                    break 'rx;
+                }
                 let ev = s.terminate_events.lock().unwrap().get(&sid).cloned();
                 let audited = log_action(
                     &s,

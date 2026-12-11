@@ -225,6 +225,16 @@ pub async fn live_of_user(db: &PgPool, user_id: &str) -> Result<Vec<Sess>, sqlx:
     Ok(rows.iter().map(row).collect())
 }
 
+/// Rows by id, ordered by id (the live sessions terminate-by-user ended whose row was not
+/// active/pending).
+pub async fn by_ids(db: &PgPool, ids: &[String]) -> Result<Vec<Sess>, sqlx::Error> {
+    let rows = sqlx::query(&format!("SELECT {COLS} FROM za_ssh_sessions WHERE id = ANY($1) ORDER BY id"))
+        .bind(ids)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.iter().map(row).collect())
+}
+
 pub async fn terminate_many(db: &PgPool, ids: &[String]) -> Result<(), sqlx::Error> {
     let now = Utc::now();
     let mut tx = db.begin().await?;

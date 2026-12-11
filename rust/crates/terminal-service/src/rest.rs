@@ -568,25 +568,60 @@ pub async fn terminate_by_user(s: &S, req: &Req) -> Res<Response> {
     let Some(target) = req.q("target_user_id") else {
         return Err(Fail::Validation(vec![fapi::missing_query("target_user_id")]));
     };
-    let rows = db::live_of_user(&s.db, &target).await.map_err(db_err)?;
-    let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
-    for id in &ids {
+    // What is LIVE is ended first and from memory, whatever the rows say: every terminate event
+    // registered to the user, every spectator socket of theirs, every control they hold over
+    // someone else's session. Then the rows.
+    let set_event = |id: &str| {
         let ev = s.terminate_events.lock().unwrap().get(id).cloned();
         if let Some(ev) = ev {
             ev.set();
+        }
+    };
+    let mut live = crate::term::live_sessions_of(s, &target);
+    for id in &live {
+        set_event(id);
+    }
+    crate::spectate::kick_user(s, &target);
+    let controls: Vec<_> = s.controls.lock().unwrap().values().cloned().collect();
+    let released: Vec<_> = controls
+        .into_iter()
+        .filter_map(|c| c.release_named(&target).map(|name| (c, name)))
+        .collect();
+
+    let rows = db::live_of_user(&s.db, &target).await.map_err(db_err)?;
+    let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    for id in &ids {
+        set_event(id);
+    }
+    // a session that connected while the rows were read
+    for id in crate::term::live_sessions_of(s, &target) {
+        if !live.contains(&id) {
+            set_event(&id);
+            live.push(id);
         }
     }
     if !ids.is_empty() {
         db::terminate_many(&s.db, &ids).await.map_err(db_err)?;
     }
-    for row in &rows {
+    for (ctl, name) in &released {
+        ctl.notify(&format!("\r\n\x1b[33m[SeyalRun]\x1b[0m {name} disconnected; control released.\r\n")).await;
+    }
+    // live sessions whose row was not active/pending (their handler writes the end)
+    let mut extra: Vec<String> = live.into_iter().filter(|id| !ids.contains(id)).collect();
+    extra.sort();
+    let mut ended: Vec<(String, String)> = rows.iter().map(|r| (r.id.clone(), r.username.clone())).collect();
+    if !extra.is_empty() {
+        let more = db::by_ids(&s.db, &extra).await.map_err(db_err)?;
+        ended.extend(more.into_iter().map(|r| (r.id, r.username)));
+    }
+    for (id, uname) in &ended {
         audit(
             s,
             &target,
-            &row.username,
+            uname,
             "session.terminate",
             "ssh_session",
-            &row.id,
+            id,
             json!({"terminated_by": "deprovision_webhook"}),
             "",
             None,
@@ -594,7 +629,7 @@ pub async fn terminate_by_user(s: &S, req: &Req) -> Res<Response> {
         )
         .await;
     }
-    Ok(ok(&json!({"terminated": rows.len()})))
+    Ok(ok(&json!({"terminated": ended.len()})))
 }
 
 pub async fn internal_session(s: &S, req: &Req) -> Res<Response> {

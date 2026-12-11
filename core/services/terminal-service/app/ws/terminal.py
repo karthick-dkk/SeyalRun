@@ -227,6 +227,12 @@ async def _user_is_active(user_id: str, settings) -> bool:
 # holder.
 _event_holders: dict[str, int] = {}
 
+# session id -> the user whose session it is, for as long as a handler of that session
+# is alive. terminate-by-user goes by THIS, not by the row's status: a row can say
+# "closed" (or anything else) while a socket of that session is still open, and a kill
+# that selected by status would walk past it.
+_event_owners: dict[str, str] = {}
+
 
 def _claim_terminate_event(terminate_events: dict[str, asyncio.Event], session_id: str) -> asyncio.Event:
     event = terminate_events.get(session_id)
@@ -236,14 +242,24 @@ def _claim_terminate_event(terminate_events: dict[str, asyncio.Event], session_i
     return event
 
 
-def _release_terminate_event(terminate_events: dict[str, asyncio.Event], session_id: str, event: asyncio.Event) -> None:
+def _release_terminate_event(terminate_events: dict[str, asyncio.Event], session_id: str, event: asyncio.Event) -> bool:
+    """Give the hold back. True when this was the LAST holder: only that handler may
+    write the session's end ("closed", ended_at) to the row — while another socket of
+    the session is open, the session has not ended."""
     left = _event_holders.get(session_id, 0) - 1
     if left > 0:
         _event_holders[session_id] = left
-        return
+        return False
     _event_holders.pop(session_id, None)
+    _event_owners.pop(session_id, None)
     if terminate_events.get(session_id) is event:
         terminate_events.pop(session_id, None)
+    return True
+
+
+def live_sessions_of(user_id: str) -> list[str]:
+    """Ids of the sessions of this user that have a handler alive right now."""
+    return [sid for sid, owner in _event_owners.items() if owner == user_id]
 
 
 async def handle_terminal(websocket: WebSocket, session_id: str, terminate_events: dict[str, asyncio.Event]) -> None:
@@ -255,13 +271,25 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
     event to set. Registered only once the shell was about to start, such a kill found
     nothing, and the handler then wrote status back to "active" over it."""
     terminate_event = _claim_terminate_event(terminate_events, session_id)
+    left = False
+
+    def leave() -> bool:
+        """Give the hold back, once. True for the last holder of the session (the one
+        that writes its end to the row); the handler calls it at the point it would
+        write, so "am I the last" and "I am gone" are one step."""
+        nonlocal left
+        if left:
+            return False
+        left = True
+        return _release_terminate_event(terminate_events, session_id, terminate_event)
+
     try:
-        await _handle_terminal(websocket, session_id, terminate_event)
+        await _handle_terminal(websocket, session_id, terminate_event, leave)
     finally:
-        _release_terminate_event(terminate_events, session_id, terminate_event)
+        leave()
 
 
-async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_event: asyncio.Event) -> None:
+async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_event: asyncio.Event, leave) -> None:
     settings = get_settings()
 
     # Verify service token from WS upgrade headers (api-gateway sets these)
@@ -291,6 +319,8 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
             await websocket.send_text(json.dumps({"type": "error", "message": f"session is {sess.status}"}))
             await websocket.close(code=4400)
             return
+        # The session is this user's: its terminate event now answers to their name.
+        _event_owners[session_id] = user_id
 
         # Fetch host + credential details
         try:
@@ -455,10 +485,13 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
                 "port": _port,
             }))
             await websocket.close(code=4502)
-            sess.status = "error"
-            sess.ended_at = datetime.now(timezone.utc)
-            sess.error_message = detail
-            await db.commit()
+            # Only when no other socket of this session is open: a second socket that
+            # failed to connect must not end the row under the first one.
+            if leave():
+                sess.status = "error"
+                sess.ended_at = datetime.now(timezone.utc)
+                sess.error_message = detail
+                await db.commit()
             if tunnel_conn:
                 tunnel_conn.close()
             return
@@ -914,12 +947,20 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
                 pass
 
             duration = time.monotonic() - t0
+            # The row is ended by the LAST socket of the session only. A second socket
+            # shares the terminate event; when one of the two left and wrote "closed",
+            # the row said closed while the other was still a live shell.
+            last = leave()
+            if not last:
+                # nothing this handler holds about the row is written
+                db.expunge(sess)
             # Preserve "error" status set by earlier handlers (e.g. shell timeout).
             if sess.status not in ("error", "terminated", "expired"):
                 sess.status = "closed" if not terminate_event.is_set() else "terminated"
             if not sess.ended_at:
                 sess.ended_at = datetime.now(timezone.utc)
-            await db.commit()
+            if last:
+                await db.commit()
 
             # Post recording to recording-service (best-effort)
             if frames:

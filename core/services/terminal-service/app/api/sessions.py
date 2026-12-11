@@ -465,7 +465,21 @@ async def terminate_sessions_by_user(target_user_id: str, db: AsyncSession = Dep
     kill every active/pending session for a user being deactivated, immediately.
     Service-token-gated only (router-level) — no X-User-Id trust needed, this
     always acts on the explicit target_user_id, never "the caller"."""
+    # What is LIVE is ended first and from memory, whatever the rows say: every
+    # terminate event registered to the user, every spectator socket of theirs,
+    # every control they hold over someone else's session. Then the rows.
+    from .. import supervision
     from ..main import _terminate_events
+    from ..ws.spectate import kick_user
+    from ..ws.terminal import live_sessions_of
+
+    live = live_sessions_of(target_user_id)
+    for sid in live:
+        event = _terminate_events.get(sid)
+        if event:
+            event.set()
+    kick_user(target_user_id)
+    released = supervision.release_all_of(target_user_id)
 
     result = await db.execute(
         select(ZASSHSession).where(ZASSHSession.user_id == target_user_id, ZASSHSession.status.in_(("active", "pending")))
@@ -478,14 +492,32 @@ async def terminate_sessions_by_user(target_user_id: str, db: AsyncSession = Dep
         event = _terminate_events.get(row.id)
         if event:
             event.set()
+    # a session that connected while the rows were read
+    for sid in live_sessions_of(target_user_id):
+        if sid not in live:
+            live.append(sid)
+            event = _terminate_events.get(sid)
+            if event:
+                event.set()
     if rows:
         await db.commit()
 
-    for row in rows:
+    for ctl, name in released:
+        await ctl.notify(f"\r\n\x1b[33m[SeyalRun]\x1b[0m {name} disconnected; control released.\r\n")
+
+    # live sessions whose row was not active/pending (their handler writes the end)
+    seen = {row.id for row in rows}
+    extra_ids = sorted(sid for sid in live if sid not in seen)
+    ended = [(row.id, row.username) for row in rows]
+    if extra_ids:
+        result = await db.execute(select(ZASSHSession).where(ZASSHSession.id.in_(extra_ids)).order_by(ZASSHSession.id))
+        ended += [(row.id, row.username) for row in result.scalars().all()]
+
+    for sid, username in ended:
         await log_action(
-            user_id=target_user_id, username=row.username, action="session.terminate",
-            resource_type="ssh_session", resource_id=row.id,
+            user_id=target_user_id, username=username, action="session.terminate",
+            resource_type="ssh_session", resource_id=sid,
             details={"terminated_by": "deprovision_webhook"},
             result="success",
         )
-    return {"terminated": len(rows)}
+    return {"terminated": len(ended)}
