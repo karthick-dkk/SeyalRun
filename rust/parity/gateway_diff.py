@@ -360,6 +360,56 @@ def s_auth_edges(users):
     bl_rs = json.loads(R.get(f"session:{t}"))
     note("sliding TTL re-armed", ttl_py > 1000 and ttl_rs > 1000, f"py={ttl_py} rs={ttl_rs}")
     note("session blob rewritten same keys", set(bl_py) == set(bl_rs) and "last_seen_at" in bl_rs, f"{bl_py} {bl_rs}")
+    # revoked-before marker (identity-service's revoke_user stamps it before deleting the user's sessions):
+    # a session created at or before it is refused and removed; one created after it works
+    t_fix = now() - 5
+    for lab, marker, created, alive in [("created before the marker", now(), now() - 60, False),
+                                        ("created the same second", t_fix, t_fix, False),
+                                        ("created after the marker", now() - 60, now(), True),
+                                        ("float created_at before the marker", now(), float(now() - 60), False),
+                                        ("unreadable marker", "junk", now(), False),
+                                        ("padded marker", f" {now()} ", now() - 60, False)]:
+        ruid = "gwp-rv-" + uuid.uuid4().hex[:8]
+        R.set(f"revoked_before:{ruid}", str(marker), ex=600)
+        toks = craft_pair({**base, "user_id": ruid, "created_at": created})
+        for m, p in [("GET", "/api/v1/auth/session"), ("GET", "/api/v1/zones"), ("POST", "/api/v1/auth/touch")]:
+            a, b = both_tok(f"revoked[{lab}] {m} {p}", m, p, toks)
+            note(f"revoked[{lab}] {m} {p} is {'accepted' if alive else '401'} on both", (a.status != 401) == alive and (b.status != 401) == alive, f"py={a.status} rs={b.status}")
+        left = [R.exists(f"session:{t}") for t in toks]
+        note(f"revoked[{lab}] session key {'kept' if alive else 'removed'} on both", left == [int(alive)] * 2, left)
+        R.delete(f"revoked_before:{ruid}")
+    # another user's marker does not touch this user's session
+    R.set("revoked_before:gwp-someone-else", str(now()), ex=600)
+    both_tok("revoked[other user's marker] GET /api/v1/auth/session", "GET", "/api/v1/auth/session", craft_pair({**base, "created_at": now() - 60}))
+    R.delete("revoked_before:gwp-someone-else")
+    # a session deleted while requests are in flight (logout, revoke_user) is NOT written back by the sliding-expiry
+    # write: after the delete and once every in-flight request has answered, the key is gone and the token is dead
+    import threading
+    for gw, lab in ((PY, "py"), (RS, "rs")):
+        back, served, late = 0, 0, []
+        for _ in range(12):
+            t = craft_session(base)
+            stop, seen = threading.Event(), []
+            def hammer():
+                for _ in range(60):
+                    if stop.is_set():
+                        break
+                    seen.append(req(gw, "GET", "/api/v1/auth/session", bearer(t)).status)
+            ths = [threading.Thread(target=hammer) for _ in range(8)]
+            for th in ths:
+                th.start()
+            time.sleep(0.15)
+            R.delete(f"session:{t}")
+            time.sleep(0.1)
+            stop.set()
+            for th in ths:
+                th.join()
+            back += R.exists(f"session:{t}")
+            served += seen.count(200)
+            late.append(req(gw, "GET", "/api/v1/auth/session", bearer(t)).status)
+            R.delete(f"session:{t}")
+        note(f"session deleted under concurrent requests is not re-created ({lab})", back == 0 and served > 0 and set(late) == {401}, f"re-created={back}/12 served={served} after={late}")
+    flush_limits()
     # elevated window forwarded (echo)
     return S
 

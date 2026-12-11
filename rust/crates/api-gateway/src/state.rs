@@ -297,6 +297,13 @@ impl App {
             .query::<()>(redis::cmd("SET").arg(key).arg(val).arg("EX").arg(ex))
             .await
     }
+    /// SET ... EX ... XX: writes only if the key still exists. Ok(false) = it was gone.
+    pub async fn redis_set_ex_xx(&self, key: &str, val: &str, ex: i64) -> Result<bool, ()> {
+        self.redis
+            .query::<Option<String>>(redis::cmd("SET").arg(key).arg(val).arg("EX").arg(ex).arg("XX"))
+            .await
+            .map(|r| r.is_some())
+    }
     pub async fn redis_del(&self, key: &str) -> Result<(), ()> {
         self.redis
             .query::<i64>(redis::cmd("DEL").arg(key))

@@ -305,14 +305,16 @@ def test_deactivation_ends_sessions_and_elevation(load_module):
                      ("user_session:u1", "a"), ("elevated:u1", "{}"), ("user_session:u2", "c"), ("elevated:u2", "{}")):
         run(r.set(key, val, ex=600))
     assert run(sessions.revoke_user(r, "u1")) == 2
-    assert sorted(r.data) == ["elevated:u2", "session:bad", "session:c", "user_session:u2"]
-    # called on every way an account stops: deactivate, deprovision, delete
+    assert sorted(r.data) == ["elevated:u2", "revoked_before:u1", "session:bad", "session:c", "user_session:u2"]
+    # called on every way an account stops: deactivate, deprovision, delete (through the one
+    # helper that also ends the SSH sessions, see test_session_revocation.py)
     users = (APP / "api/users.py").read_text()
     upd, dep, dele = (_func(users, f) for f in ("update_user", "deprovision_user", "delete_user"))
-    assert "if payload.is_active is False:\n        await revoke_user(redis_client, user.id)" in upd
-    assert upd.index("await session.commit()") < upd.index("await revoke_user(")
-    assert dep.index("user.is_active = False") < dep.index("await session.commit()") < dep.index("await revoke_user(redis_client, user_id)")
-    assert dele.index("await session.commit()") < dele.index("await revoke_user(redis_client, user_id)")
+    assert "if payload.is_active is False:\n        await _end_user_access(user.id)" in upd
+    assert upd.index("await session.commit()") < upd.index("await _end_user_access(")
+    assert dep.index("user.is_active = False") < dep.index("await session.commit()") < dep.index("await _end_user_access(user_id)")
+    assert dele.index("await session.commit()") < dele.index("await _end_user_access(user_id)")
+    assert "await revoke_user(redis_client, user_id)" in _func(users, "_end_user_access")
 
 
 def test_initial_password_is_random_and_policy_compliant(load_module):

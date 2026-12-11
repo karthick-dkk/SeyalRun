@@ -606,18 +606,33 @@ def run(h):
             uid, _ = mkuser(side, "pt-deact-" + label.split()[0].lower(), roles=("admin",))
             arm(uid)
             before = [len(sessions_of(uid)), rd.exists(f"user_session:{uid}"), rd.exists(f"elevated:{uid}")]
+            stub("/_log"); t0 = int(time.time())
             r = call(uid)
+            t1 = int(time.time())
             after = [len(sessions_of(uid)), rd.exists(f"user_session:{uid}"), rd.exists(f"elevated:{uid}")]
             out.append([label, r.status, before, after])
             h.check(f"{label} ends the account's sessions, session pointer and elevation window on {side.name}",
                     r.status == want and before == [3, 1, 1] and after == [0, 0, 0], f"{r.status} {r.text[:200]} {before} {after}")
+            # the revoked-before marker api-gateway refuses older sessions by: this second, kept for the longest absolute lifetime
+            mk, mttl = rd.get(f"revoked_before:{uid}"), rd.ttl(f"revoked_before:{uid}")
+            marker = [bool(mk) and mk.isdigit() and t0 <= int(mk) <= t1, 168 * 3600 - 60 <= mttl <= 168 * 3600]
+            out.append(marker)
+            h.check(f"{label} stamps revoked_before:<uid> (now, 168 h) on {side.name}", marker == [True, True], f"{mk} ttl={mttl} t0={t0} t1={t1}")
+            # ... and the account's live SSH sessions are terminated: one service-token call to terminal-service
+            kills = [[c["method"], c["path"], c["has_service_token"], c["body"]] for c in stub("/_log") if "terminate-by-user" in c["path"]]
+            out.append([[k[0], k[1].replace(uid, "<uid>"), k[2], k[3]] for k in kills])
+            h.check(f"{label} terminates the account's SSH sessions on {side.name}",
+                    kills == [["POST", f"/api/v1/internal/ssh/sessions/terminate-by-user?target_user_id={uid}", True, ""]], kills)
+            rd.delete(f"revoked_before:{uid}")
         # an edit that does not deactivate ends nothing
         uid, _ = mkuser(side, "pt-deact-keep", roles=("admin",))
         arm(uid)
+        stub("/_log")
         r = side.req("PUT", f"/api/v1/users/{uid}", json={"display_name": "Kept", "is_active": True}, **ADM)
-        kept = [r.status, len(sessions_of(uid)), rd.exists(f"elevated:{uid}")]
+        kept = [r.status, len(sessions_of(uid)), rd.exists(f"elevated:{uid}"), rd.exists(f"revoked_before:{uid}"),
+                len([c for c in stub("/_log") if "terminate-by-user" in c["path"]])]
         out.append(kept)
-        h.check(f"an update that leaves the account active keeps its sessions on {side.name}", kept == [200, 3, 1], kept)
+        h.check(f"an update that leaves the account active keeps its sessions, stamps no marker, kills no SSH session on {side.name}", kept == [200, 3, 1, 0, 0], kept)
         untouched = [len(sessions_of(oid)), rd.exists(f"user_session:{oid}"), rd.exists(f"elevated:{oid}"), all(rd.exists("session:" + t) for t in other)]
         out.append(untouched)
         h.check(f"nobody else's sessions or elevation are touched on {side.name}", untouched == [3, 1, 1, True], untouched)

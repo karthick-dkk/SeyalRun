@@ -26,6 +26,16 @@ USER_SESSION_PREFIX = "user_session:"
 # grant) across every open tab for that account, for a bounded window. api-gateway
 # reads this key directly (security.py) and forwards it downstream as X-Elevated-Until.
 ELEVATED_PREFIX = "elevated:"
+# Per-user "everything minted at or before this second is void" marker, written by
+# revoke_user BEFORE it walks the sessions. api-gateway's lookup_session reads it
+# (security.py REVOKED_BEFORE_PREFIX, same string) and refuses any session whose
+# created_at is <= the stored unix second, so a session the walk missed, or one an
+# in-flight request re-created, is dead anyway. Value: the unix second as a decimal string.
+REVOKED_BEFORE_PREFIX = "revoked_before:"
+# Lives as long as the longest absolute session lifetime an admin can configure
+# (session_absolute_hours is clamped to 168 in api/settings.py): once it lapses, no
+# session minted before it can still be inside its own absolute window.
+REVOKED_BEFORE_TTL_SECONDS = 168 * 3600
 
 
 def _key(session_id: str) -> str:
@@ -38,6 +48,10 @@ def _user_key(user_id: str) -> str:
 
 def _elevated_key(user_id: str) -> str:
     return f"{ELEVATED_PREFIX}{user_id}"
+
+
+def _revoked_before_key(user_id: str) -> str:
+    return f"{REVOKED_BEFORE_PREFIX}{user_id}"
 
 
 async def elevate(client: redis.Redis, user_id: str, minutes: int, reason: str = "") -> int:
@@ -105,7 +119,14 @@ async def revoke_user(client: redis.Redis, user_id: str) -> int:
     out), the single-session pointer, and any elevation window. Returns the number of
     sessions dropped. Called when an account is deactivated, deprovisioned or deleted.
 
-    Sessions are keyed by their own id, so this walks session:* (SCAN, not KEYS)."""
+    Sessions are keyed by their own id, so this walks session:* (SCAN, not KEYS).
+
+    The revoked-before marker goes in FIRST: the walk is not atomic, and api-gateway
+    slides a session's expiry with a write of its own. The gateway's write is
+    key-must-exist (SET ... XX), and it refuses a session created at or before the
+    marker, so neither a request in flight during the walk nor a key the walk never
+    saw leaves the account a working session."""
+    await client.set(_revoked_before_key(user_id), str(int(time.time())), ex=REVOKED_BEFORE_TTL_SECONDS)
     dropped = 0
     async for key in client.scan_iter(match=f"{SESSION_PREFIX}*", count=500):
         raw = await client.get(key)

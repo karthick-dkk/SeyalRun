@@ -442,6 +442,30 @@ async def create_user(
     return await _user_out(session, user)
 
 
+async def _end_user_access(user_id: str) -> None:
+    """Everything an account still holds stops now: its web sessions, single-session
+    pointer and elevation window (Redis, see sessions.revoke_user) AND its live SSH
+    sessions (terminal-service). The one place this is done, called on every way an
+    account stops: deactivation (update_user), delete_user and deprovision_user.
+
+    The SSH kill is best-effort and must never fail the action itself if
+    terminal-service is briefly unreachable (the account is already disabled or gone
+    either way; a stray live session would still be blocked from any NEW authorized
+    action, just not forcibly disconnected)."""
+    await revoke_user(redis_client, user_id)
+    settings = get_settings()
+    try:
+        tok = mint("identity-service", "terminal-service", settings.service_jwt_secret)
+        async with httpx.AsyncClient(base_url=settings.terminal_service_url, timeout=5.0) as client:
+            await client.post(
+                "/api/v1/internal/ssh/sessions/terminate-by-user",
+                params={"target_user_id": user_id},
+                headers={"X-Service-Token": tok},
+            )
+    except httpx.HTTPError:
+        pass
+
+
 @router.put("/users/{user_id}", response_model=UserOut, dependencies=[Depends(require_admin)])
 async def update_user(
     user_id: str,
@@ -493,7 +517,7 @@ async def update_user(
     # Deactivated: what the account already holds must stop working too — its open
     # sessions and any elevation window (api-gateway does not re-check is_active).
     if payload.is_active is False:
-        await revoke_user(redis_client, user.id)
+        await _end_user_access(user.id)
 
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="user.update",
@@ -542,7 +566,7 @@ async def delete_user(
     # they were the last active member of — guard before commit, same as update_user.
     await _guard_last_superadmin(session)
     await session.commit()
-    await revoke_user(redis_client, user_id)       # a deleted account keeps no session either
+    await _end_user_access(user_id)       # a deleted account keeps no web or SSH session either
 
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="user.delete",
@@ -580,24 +604,8 @@ async def deprovision_user(
     await session.flush()
     await _guard_last_superadmin(session)
     await session.commit()
-    # Its web sessions and any elevation window end with it (the SSH sessions below).
-    await revoke_user(redis_client, user_id)
-
-    # Kill every active session immediately — best-effort, must never fail the
-    # deprovision action itself if terminal-service is briefly unreachable (the
-    # account is already disabled either way; a stray live session would still
-    # be blocked from any NEW authorized action, just not forcibly disconnected).
-    settings = get_settings()
-    try:
-        tok = mint("identity-service", "terminal-service", settings.service_jwt_secret)
-        async with httpx.AsyncClient(base_url=settings.terminal_service_url, timeout=5.0) as client:
-            await client.post(
-                "/api/v1/internal/ssh/sessions/terminate-by-user",
-                params={"target_user_id": user_id},
-                headers={"X-Service-Token": tok},
-            )
-    except httpx.HTTPError:
-        pass
+    # Its web sessions, any elevation window and its live SSH sessions end with it.
+    await _end_user_access(user_id)
 
     await log_action(
         session, user_id=actor_id or "external", username=actor_name or "deprovisioning-webhook",

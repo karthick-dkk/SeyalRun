@@ -27,6 +27,10 @@ USER_SESSION_PREFIX = "user_session:"
 # instance) — PCI DSS Phase A admin/superadmin JIT elevation, set via
 # POST /auth/elevate/verify.
 ELEVATED_PREFIX = "elevated:"
+# Mirrors identity-service/app/sessions.py's REVOKED_BEFORE_PREFIX exactly (same Redis
+# instance): the unix second at which identity-service revoked everything a user held
+# (deactivate / deprovision / delete). A session created at or before it is refused.
+REVOKED_BEFORE_PREFIX = "revoked_before:"
 
 # httpOnly cross-tab bootstrap cookie — set ONLY on a direct (non-iframe)
 # /auth/login or /auth/change-password response, holding the SAME opaque
@@ -163,9 +167,27 @@ async def lookup_session(token: str) -> dict:
         await redis_client.delete(key)
         raise AuthError("session expired")
 
+    # Revoked account: identity-service's revoke_user stamps revoked_before:<uid> before it
+    # deletes the user's sessions. Anything minted at or before that second is void, even if
+    # its key is (still, or again) present. A marker that cannot be read as a number refuses.
+    user_id = blob.get("user_id")
+    if isinstance(user_id, str):
+        marker = await redis_client.get(f"{REVOKED_BEFORE_PREFIX}{user_id}")
+        if marker is not None:
+            try:
+                revoked_before = int(marker)
+            except (TypeError, ValueError):
+                revoked_before = None
+            if revoked_before is None or created_at <= revoked_before:
+                await redis_client.delete(key)
+                raise AuthError("invalid or expired session")
+
     new_expires_at = min(now + platform_settings.session_idle_minutes() * 60, absolute_deadline)
     blob["last_seen_at"] = now
-    await redis_client.set(key, json.dumps(blob), ex=max(new_expires_at - now, 1))
+    # XX: slide the expiry only if the key is still there. Without it, a session deleted
+    # between the GET above and this write (logout, revoke_user) would be written back.
+    if not await redis_client.set(key, json.dumps(blob), ex=max(new_expires_at - now, 1), xx=True):
+        raise AuthError("invalid or expired session")
 
     return {
         "user_id": blob["user_id"],

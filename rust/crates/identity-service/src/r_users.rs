@@ -555,11 +555,39 @@ async fn update_user(s: S, r: Req) -> HResult {
     tx.commit().await?;
     // Deactivated: its open sessions and any elevation window stop working too.
     if is_active == Some(false) {
-        crate::sessions::revoke_user(&s, &uid).await?;
+        end_user_access(&s, &uid).await?;
     }
     log(&s, &a, "user.update", "user", &uid, None).await?;
     let u = store::user_by_id(&s, &uid).await?.ok_or(Fail::Unhandled)?;
     util::ok(200, &user_out(&s, &u).await?)
+}
+
+/// `_end_user_access`: everything an account still holds stops now: its web sessions,
+/// single-session pointer and elevation window (Redis, `sessions::revoke_user`) AND its live SSH
+/// sessions (terminal-service). The one place this is done, called on every way an account stops:
+/// deactivation (`update_user`), `delete_user` and `deprovision_user`. The SSH kill is best
+/// effort: only transport errors are swallowed (as httpx.HTTPError), the answer is not read.
+async fn end_user_access(s: &S, uid: &str) -> Res<()> {
+    crate::sessions::revoke_user(s, uid).await?;
+    if let Ok(tok) = sr_servicetoken::mint(
+        crate::SERVICE,
+        "terminal-service",
+        &s.cfg.service_jwt_secret,
+        sr_servicetoken::DEFAULT_TTL_SECONDS,
+        None,
+    ) {
+        let _ = s
+            .http
+            .post(crate::util::with_params(
+                format!("{}/api/v1/internal/ssh/sessions/terminate-by-user", s.cfg.terminal_service_url),
+                &[("target_user_id", uid)],
+            ))
+            .timeout(Duration::from_secs(5))
+            .header("X-Service-Token", tok)
+            .send()
+            .await;
+    }
+    Ok(())
 }
 
 async fn delete_user(s: S, r: Req) -> HResult {
@@ -582,7 +610,7 @@ async fn delete_user(s: S, r: Req) -> HResult {
     sqlx::query("DELETE FROM za_users WHERE id = $1").bind(&uid).execute(&mut *tx).await?;
     guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
-    crate::sessions::revoke_user(&s, &uid).await?; // a deleted account keeps no session either
+    end_user_access(&s, &uid).await?; // a deleted account keeps no web or SSH session either
     log(&s, &a, "user.delete", "user", &uid, Some(json!({"username": user.username}))).await?;
     Ok(util::no_content())
 }
@@ -603,27 +631,8 @@ async fn deprovision_user(s: S, r: Req) -> HResult {
     }
     guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
-    // Its web sessions and any elevation window end with it (the SSH sessions below).
-    crate::sessions::revoke_user(&s, &uid).await?;
-    // Best effort: kill live sessions; only transport errors are swallowed (as httpx.HTTPError).
-    if let Ok(tok) = sr_servicetoken::mint(
-        crate::SERVICE,
-        "terminal-service",
-        &s.cfg.service_jwt_secret,
-        sr_servicetoken::DEFAULT_TTL_SECONDS,
-        None,
-    ) {
-        let _ = s
-            .http
-            .post(crate::util::with_params(
-                format!("{}/api/v1/internal/ssh/sessions/terminate-by-user", s.cfg.terminal_service_url),
-                &[("target_user_id", uid.as_str())],
-            ))
-            .timeout(Duration::from_secs(5))
-            .header("X-Service-Token", tok)
-            .send()
-            .await;
-    }
+    // Its web sessions, any elevation window and its live SSH sessions end with it.
+    end_user_access(&s, &uid).await?;
     let a = actor(&r);
     let uid_actor = a.id.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| "external".into());
     let uname = if a.name.is_empty() { "deprovisioning-webhook".to_string() } else { a.name.clone() };

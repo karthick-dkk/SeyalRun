@@ -8,6 +8,13 @@ use serde_json::{json, Value};
 pub const SESSION_PREFIX: &str = "session:";
 pub const USER_SESSION_PREFIX: &str = "user_session:";
 pub const ELEVATED_PREFIX: &str = "elevated:";
+/// Per-user "everything minted at or before this second is void" marker, written by `revoke_user`
+/// BEFORE it walks the sessions; api-gateway's `lookup_session` reads it and refuses any session
+/// whose `created_at` is <= the stored unix second (a decimal string).
+pub const REVOKED_BEFORE_PREFIX: &str = "revoked_before:";
+/// As long as the longest absolute session lifetime an admin can configure
+/// (`session_absolute_hours` is clamped to 168).
+pub const REVOKED_BEFORE_TTL_SECONDS: u64 = 168 * 3600;
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -94,8 +101,20 @@ pub async fn elevate(s: &S, user_id: &str, minutes: i64, reason: &str) -> Res<i6
 /// the blob, it does not ask whether the account is still active), the single-session pointer and
 /// any elevation window. Returns the number of sessions dropped. Sessions are keyed by their own
 /// id, so this walks `session:*` with SCAN.
+///
+/// The revoked-before marker goes in FIRST: the walk is not atomic and api-gateway slides a
+/// session's expiry with a write of its own. That write is key-must-exist (SET ... XX) and the
+/// gateway refuses a session created at or before the marker, so neither a request in flight
+/// during the walk nor a key the walk never saw leaves the account a working session.
 pub async fn revoke_user(s: &S, user_id: &str) -> Res<i64> {
     let mut c = redis(s).await?;
+    let _: () = c
+        .set_ex(
+            format!("{REVOKED_BEFORE_PREFIX}{user_id}"),
+            now().to_string(),
+            REVOKED_BEFORE_TTL_SECONDS,
+        )
+        .await?;
     let mut dropped = 0i64;
     let mut cursor: u64 = 0;
     loop {

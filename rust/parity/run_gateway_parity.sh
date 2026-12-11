@@ -44,14 +44,23 @@ ID=(-e IDENTITY_SERVICE_URL=http://sr-gw-identity:8101 -e LOG_PATH=/tmp/gw.jsonl
 ECHO=(-e INVENTORY_SERVICE_URL=http://sr-gw-echo:9000 -e TERMINAL_SERVICE_URL=http://sr-gw-echo:9000 -e RECORDING_SERVICE_URL=http://sr-gw-echo:9000
   -e AUTOMATION_SERVICE_URL=http://sr-gw-echo:9000 -e ZABBIX_INTEGRATION_SERVICE_URL=http://sr-gw-echo:9999 -e METRICS_SERVICE_URL=http://sr-gw-echo:9000
   -e POSTURE_SERVICE_URL=http://sr-gw-echo:9000 -e TERMINAL_SERVICE_WS_URL=ws://sr-gw-echo:9001 -e AUTOMATION_SERVICE_WS_URL=ws://sr-gw-echo:9001)
-PYF=(--network $NET --read-only --tmpfs /tmp --cap-drop ALL --env-file "$T/gw.env")
-RSF=(--network $NET -v sr-cache:/cache -e BIND=0.0.0.0:8200 --env-file "$T/gw.env")
+# The Python side is the WORKING TREE (app/ and core/libs mounted over the image's copy), the Rust side the binary in
+# ${BIN_VOLUME:-sr-cache}: a change made on both sides is compared as changed.
+PYF=(--network $NET --read-only --tmpfs /tmp --cap-drop ALL --env-file "$T/gw.env"
+  -v "$PWD/core/services/api-gateway/app":/app/app:ro -v "$PWD/core/libs":/app/libs:ro)
+RSF=(--network $NET -v ${BIN_VOLUME:-sr-cache}:/cache -e BIND=0.0.0.0:8200 --env-file "$T/gw.env")
 docker run -d --name sr-gw-py "${PYF[@]}" "${ID[@]}" stack-api-gateway >/dev/null
 docker run -d --name sr-gw-pye "${PYF[@]}" "${ID[@]}" "${ECHO[@]}" stack-api-gateway >/dev/null
 docker run -d --name sr-gw-rs "${RSF[@]}" "${ID[@]}" seyalrun-rust-dev /cache/target/debug/api-gateway >/dev/null
 docker run -d --name sr-gw-rse "${RSF[@]}" "${ID[@]}" "${ECHO[@]}" seyalrun-rust-dev /cache/target/debug/api-gateway >/dev/null
 wait_ok http://sr-gw-py:8000/health; wait_ok http://sr-gw-pye:8000/health
 wait_ok http://sr-gw-rs:8200/health; wait_ok http://sr-gw-rse:8200/health
+# Both sides must be the code under test (session revocation: revoked-before marker + key-must-exist sliding write);
+# two stale sides would agree with each other and prove nothing.
+STALE=""
+docker exec sr-gw-py grep -q 'REVOKED_BEFORE_PREFIX' /app/app/security.py || STALE="$STALE python-source"
+docker exec sr-gw-rs grep -q 'revoked_before:' /cache/target/debug/api-gateway || STALE="$STALE rust-binary"
+if [ -n "$STALE" ]; then echo "STALE:$STALE (not the code under test)"; exit 1; fi
 run() { docker exec -i -e PY_URL=http://sr-gw-py:8000 -e RS_URL=http://sr-gw-rs:8200 -e PYE_URL=http://sr-gw-pye:8000 -e RSE_URL=http://sr-gw-rse:8200 \
   -e ADMIN_PASSWORD="$GW_ADMIN_PASSWORD" "$@" sr-gw-py python - < rust/parity/gateway_diff.py; }
 OUT="$T/main.out"
