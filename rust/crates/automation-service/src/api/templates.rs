@@ -307,7 +307,11 @@ pub async fn import_playbook(c: &Ctx, raw: &[u8]) -> Res<Response> {
         .await;
     let mut resp = match resp {
         Ok(r) => r,
-        Err(_) => return http(502, "could not reach GitHub"),
+        Err(e) => {
+            // Python chains the httpx error (`from exc`); the cause is kept for the operator here too.
+            eprintln!("import-playbook: GitHub request failed: {e:?}");
+            return http(502, "could not reach GitHub");
+        }
     };
     let code = resp.status().as_u16();
     if code != 200 {
@@ -555,6 +559,11 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
     let user_id = d.user_id();
+    // Hardening beyond Python (which only requires the X-User-Id header to be present): an
+    // empty identity is refused.
+    if d.errs.is_empty() {
+        d.require_user()?;
+    }
     let parsed = parse_run(&body, &mut d.errs);
     d.finish()?;
     let payload = parsed.ok_or(Fail::Unhandled)?;

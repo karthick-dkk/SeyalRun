@@ -538,7 +538,10 @@ def scenario(p: Phase):
     R("cancel finished", "DELETE", f"{J}/seed-done", OPER())
     R("cancel rejected", "DELETE", f"{J}/seed-rejected", OPER())
     R("cancel timeout status", "DELETE", f"{J}/seed-timeout", OPER())
-    R("cancel no token", "DELETE", f"{J}/seed-done")
+    # Rust hardening kept on purpose (lead decision): cancel, rerun and template run need a signed-in user.
+    # With no headers at all Rust answers 401 "a signed-in user is required"; Python (job_runs.py
+    # cancel_run has no require_user) answers 422 for the missing X-Service-Token.
+    R("KNOWN: cancel no token (rust requires a signed-in user: 401, python 422)", "DELETE", f"{J}/seed-done")
 
     # ------------------------------------------------------------ chains
     R("chain ok", "POST", run("t-chain"), OPER(), {})
