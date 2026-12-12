@@ -379,11 +379,21 @@ fn build_http_client() -> reqwest::Client {
     })
 }
 
-#[tokio::main]
-async fn main() {
+/// `--healthcheck` must run before any tokio runtime exists: it builds its own current-thread
+/// runtime, and `block_on` inside `#[tokio::main]` panics ("Cannot start a runtime from within a
+/// runtime"), which made the published image's compose healthcheck always fail.
+fn main() {
     if std::env::args().nth(1).as_deref() == Some("--healthcheck") {
         healthcheck();
     }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+        .block_on(run());
+}
+
+async fn run() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cfg = Cfg::from_env().unwrap_or_else(|e| {
