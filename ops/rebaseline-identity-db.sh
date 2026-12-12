@@ -52,34 +52,11 @@ psql_() { dc exec -T -e PGPASSWORD="$DB_PASSWORD" postgres psql -U "$DB_USER" "$
 # Reads every chained row, rebuilds each payload exactly as the writer did, and
 # runs the real verify_chain(). Counting hashed rows is what hid R-9 for weeks;
 # this asks the chain the actual question.
-CHAIN_CHECK=$(cat <<'PY'
-import asyncio, sys
-sys.path.insert(0, "/app")
-from sqlalchemy import select
-from app.database import SessionLocal
-from app.models import ZAAuditLog
-from app.audit import audit_payload
-from libs.audithash import verify_chain
-
-async def main():
-    async with SessionLocal() as s:
-        rows = (await s.execute(
-            select(ZAAuditLog).where(ZAAuditLog.seq.isnot(None)).order_by(ZAAuditLog.seq)
-        )).scalars().all()
-        result = verify_chain([{
-            "seq": r.seq, "prev_hash": r.prev_hash, "entry_hash": r.entry_hash,
-            "payload": audit_payload(r.user_id, r.username, r.action, r.resource_type,
-                                     r.resource_id, r.details, r.ip_address, r.created_at,
-                                     session_id=r.session_id, result=r.result),
-        } for r in rows])
-        print(f"rows={len(rows)} verify_chain={result}")
-        sys.exit(0 if result["ok"] else 1)
-
-asyncio.run(main())
-PY
-)
-
-verify_now() { dc exec -T identity-service python - <<< "$CHAIN_CHECK"; }
+# The check is the service's own code (`identity-service audit-verify`: the same
+# payload builder and verify_chain as GET /audit/verify), because the service
+# image is distroless and has no interpreter to feed a script to. It prints
+# `rows=N verify_chain={...}` and exits 0 only when the chain verifies.
+verify_now() { dc exec -T identity-service /identity-service audit-verify </dev/null; }
 
 info "Current chain state:"
 if verify_now; then
@@ -127,7 +104,7 @@ dc run --rm --no-deps -T migrate identity-service </dev/null >/dev/null
 ok "migrations at head"
 
 info "Seeding superadmin..."
-dc run --rm --no-deps identity-service python -m app.seed 2>&1 | tee seed-output.txt
+dc run --rm --no-deps --entrypoint /identity-service identity-service --seed 2>&1 | tee seed-output.txt
 chmod 600 seed-output.txt
 warn "The password above is shown once. Save it now; seed-output.txt is 0600 and should be deleted."
 

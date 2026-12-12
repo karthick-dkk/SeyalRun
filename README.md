@@ -202,7 +202,7 @@ by both paths.
 5. **Seed the superadmin user**:
 
    ```sh
-   docker compose run --rm --no-deps identity-service python -m app.seed
+   docker compose run --rm --no-deps --entrypoint /identity-service identity-service --seed
    ```
 
    If `SEED_ADMIN_PASSWORD` is unset in `.env`, a random password is

@@ -8,8 +8,10 @@
 # already holds non-demo hosts or credentials — override with SEYALRUN_DEMO_FORCE=1
 # only if you are certain.
 #
-# Runs inside inventory-service because that container already has libs/, the
-# database and the vault key. Audit rows go through identity-service's HTTP
+# Runs inside inventory-service because that container already has the database
+# and the vault key. The image is distroless, so the seeder is a subcommand of
+# the service binary (`inventory-service seed-demo`, a port of ops/seed_demo.py,
+# which the opt-in Python image can still run: `python - < ops/seed_demo.py`). Audit rows go through identity-service's HTTP
 # endpoint so they are properly sequenced and hash-chained: /audit/verify then
 # returns a real result rather than a staged one.
 set -euo pipefail
@@ -36,7 +38,7 @@ fi
 echo "[*] Seeding demo data..."
 docker compose "${COMPOSE_FLAGS[@]}" exec -T \
   -e SEYALRUN_DEMO_FORCE="${SEYALRUN_DEMO_FORCE:-}" \
-  inventory-service python - < ops/seed_demo.py
+  inventory-service /inventory-service seed-demo </dev/null
 
 echo
 echo "Open the UI and sign in. Things worth showing an evaluator:"

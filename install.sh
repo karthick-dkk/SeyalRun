@@ -503,7 +503,9 @@ done
 ok "all migrations applied"
 
 info "Seeding superadmin account..."
-"${COMPOSE[@]}" run --rm --no-deps -T identity-service python -m app.seed </dev/null
+# The service images are distroless (no Python, no shell): the seed, like every
+# console tool below, is a subcommand of the service's own binary.
+"${COMPOSE[@]}" run --rm --no-deps -T --entrypoint /identity-service identity-service --seed </dev/null
 ok "superadmin ready"
 
 # ── Step 8: bring the full stack up ───────────────────────────────────────────
@@ -535,7 +537,9 @@ cd "${INSTALL_DIR}"
 COMPOSE=(${COMPOSE[@]})
 # compose exec wants a terminal unless told otherwise; shares piped in have none.
 TTY=""; [[ -t 0 ]] || TTY="-T"
-vaultctl() { "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vaultctl "\$@"; }
+# The service images are distroless: the console tools are subcommands of the
+# service binaries (/inventory-service vaultctl|vault-rewrap, /identity-service modulesctl).
+vaultctl() { "\${COMPOSE[@]}" exec \$TTY inventory-service /inventory-service vaultctl "\$@"; }
 cmd="\${1:-}"
 case "\$cmd" in
   start)   "\${COMPOSE[@]}" up -d ;;
@@ -544,7 +548,7 @@ case "\$cmd" in
   status|ps) "\${COMPOSE[@]}" ps
              echo ""
              # vaultctl exits 3 for "sealed": a state it has already printed, not a failure.
-             rc=0; "\${COMPOSE[@]}" exec -T inventory-service python -m app.vaultctl status 2>/dev/null || rc=\$?
+             rc=0; "\${COMPOSE[@]}" exec -T inventory-service /inventory-service vaultctl status 2>/dev/null || rc=\$?
              [[ \$rc -eq 0 || \$rc -eq 3 ]] || echo "vault: state unknown (inventory-service is not running)" ;;
   # Recovery shares are typed at a hidden prompt (or piped on stdin, one per
   # line). They are never taken as arguments: those show in ps and shell history.
@@ -552,12 +556,12 @@ case "\$cmd" in
   vault)   shift
            case "\${1:-}" in
              status|init|unseal|seal) vaultctl "\$@" ;;
-             rewrap) shift; "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap "\$@" ;;
-             forget) "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap --forget-sealed-key ;;
+             rewrap) shift; "\${COMPOSE[@]}" exec \$TTY inventory-service /inventory-service vault-rewrap "\$@" ;;
+             forget) "\${COMPOSE[@]}" exec \$TTY inventory-service /inventory-service vault-rewrap --forget-sealed-key ;;
              *) echo "usage: \$0 vault {status|init [--shares=N --threshold=K]|unseal|seal|rewrap [--dry-run|--verify-only|--confirm-backup]|forget}"; exit 1 ;;
            esac ;;
   # Module switches (Admin > Modules): list | on <module> --reason "..." | off <module> --reason "..."
-  modules) shift; "\${COMPOSE[@]}" exec -T identity-service python -m app.modulesctl "\$@" ;;
+  modules) shift; "\${COMPOSE[@]}" exec -T identity-service /identity-service modulesctl "\$@" ;;
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
   update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;

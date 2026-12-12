@@ -1,6 +1,7 @@
 //! The host-console tools (`python -m app.vaultctl`, `python -m app.vault_rewrap`) as subcommands:
 //! `inventory-service vaultctl status|init|unseal|seal` and `inventory-service vault-rewrap [flags]`.
 //! Both talk to the running service over loopback with the local token file, as the Python tools do.
+//! (`seed-demo` and `rotate-vault-key` are in ops_cli.rs.)
 
 use crate::env;
 use serde_json::{json, Value};
@@ -83,13 +84,46 @@ fn print_status(s: &Value) {
     }
 }
 
+/// Terminal echo off for the life of the guard (`getpass`). The image is distroless: there is no `stty` to call.
+struct NoEcho(Option<libc::termios>);
+
+impl NoEcho {
+    fn new() -> Self {
+        // SAFETY: tcgetattr/tcsetattr on fd 0 with a termios this function owns; both only read or write that struct.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut t) != 0 {
+                return NoEcho(None);
+            }
+            let saved = t;
+            t.c_lflag &= !libc::ECHO;
+            if libc::tcsetattr(0, libc::TCSAFLUSH, &t) != 0 {
+                return NoEcho(None);
+            }
+            NoEcho(Some(saved))
+        }
+    }
+}
+
+impl Drop for NoEcho {
+    fn drop(&mut self) {
+        if let Some(t) = self.0 {
+            // SAFETY: restores the settings read in `new`.
+            unsafe {
+                libc::tcsetattr(0, libc::TCSAFLUSH, &t);
+            }
+        }
+    }
+}
+
 fn read_share(prompt: &str) -> String {
     if std::io::stdin().is_terminal() {
         eprint!("{prompt}");
-        let _ = std::process::Command::new("stty").arg("-echo").status();
         let mut l = String::new();
-        let _ = std::io::stdin().lock().read_line(&mut l);
-        let _ = std::process::Command::new("stty").arg("echo").status();
+        {
+            let _hidden = NoEcho::new();
+            let _ = std::io::stdin().lock().read_line(&mut l);
+        }
         eprintln!();
         return l.trim().to_string();
     }
@@ -257,7 +291,7 @@ fn label(l: &sr_vaultkeys::Location, pk: &str) -> String {
 
 type Row3 = (String, Option<String>, Option<String>);
 
-async fn rows(p: &PgPool, l: &sr_vaultkeys::Location) -> Result<Vec<Row3>, String> {
+pub(crate) async fn rows(p: &PgPool, l: &sr_vaultkeys::Location) -> Result<Vec<Row3>, String> {
     let q = format!("SELECT {}::text AS pk, {} AS s, {} AS d FROM {}", l.pk, l.secret_col, l.dek_col, l.table);
     let rs = sqlx::query(&q).fetch_all(p).await.map_err(|e| e.to_string())?;
     rs.iter().map(|r| Ok((r.try_get("pk").map_err(|e: sqlx::Error| e.to_string())?, r.try_get("s").map_err(|e: sqlx::Error| e.to_string())?, r.try_get("d").map_err(|e: sqlx::Error| e.to_string())?))).collect()
@@ -286,14 +320,14 @@ fn pg(name: &str) -> Result<PgPool, String> {
     Ok(sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_lazy_with(o))
 }
 
-fn engines() -> Result<[(&'static str, PgPool); 2], String> {
+pub(crate) fn engines() -> Result<[(&'static str, PgPool); 2], String> {
     Ok([
         ("inventory", pg(&env("INVENTORY_DB_NAME", "seyalrun_inventory"))?),
         ("identity", pg(&env("IDENTITY_DB_NAME", "seyalrun_identity"))?),
     ])
 }
 
-fn pool<'a>(e: &'a [(&'static str, PgPool); 2], db: &str) -> &'a PgPool {
+pub(crate) fn pool<'a>(e: &'a [(&'static str, PgPool); 2], db: &str) -> &'a PgPool {
     &e.iter().find(|(n, _)| *n == db).expect("known db").1
 }
 

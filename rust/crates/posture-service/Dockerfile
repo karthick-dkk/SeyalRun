@@ -12,8 +12,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=sr
     && mkdir -p /out/bin && cp target/release/posture-service /out/bin/posture-service
 RUN mkdir -p /out/var/lib/seyalrun/posture/uploads /out/var/lib/seyalrun/posture/staging
 
+# Empty log dir owned by the service user: a fresh named volume mounted at /var/log/seyalrun is
+# initialised writable (distroless has no shell to mkdir/chown).
+RUN mkdir -p /out/var/log/seyalrun
+
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /out/bin/posture-service /posture-service
+COPY --from=build --chown=10001:10001 /out/var/log/seyalrun /var/log/seyalrun
 # Empty data dirs owned by the service user, so a fresh named volume mounted at
 # /var/lib/seyalrun/posture is initialised writable (distroless has no shell to mkdir).
 COPY --from=build --chown=10001:10001 /out/var/lib/seyalrun /var/lib/seyalrun

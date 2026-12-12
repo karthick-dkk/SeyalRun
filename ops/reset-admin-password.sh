@@ -77,7 +77,7 @@ DELETE FROM za_user_roles WHERE user_id IN (SELECT id FROM za_users WHERE userna
 DELETE FROM za_users WHERE username = :'uname';
 DELETE FROM za_login_attempts WHERE key LIKE lower(:'uname') || '|%';
 SQL
-  "${COMPOSE[@]}" run --rm --no-deps identity-service python -m app.seed
+  "${COMPOSE[@]}" run --rm --no-deps --entrypoint /identity-service identity-service --seed
   ok "factory reset done — log in with the default password; a change is forced immediately"
   exit 0
 fi
@@ -97,8 +97,8 @@ LOWERED="$(printf '%s' "$NEW_PASSWORD" | tr '[:upper:]' '[:lower:]')"
 # ── hash inside the identity image (same Argon2id params as the app) ─────────
 # Password travels via stdin, never argv (argv is visible in `ps`).
 info "hashing password with the service's own hasher..."
-HASH=$(printf '%s' "$NEW_PASSWORD" | "${COMPOSE[@]}" run --rm --no-deps -T identity-service \
-  python -c "import sys; from app.security import hash_password; print(hash_password(sys.stdin.read()))" | tail -1)
+HASH=$(printf '%s' "$NEW_PASSWORD" | "${COMPOSE[@]}" run --rm --no-deps -T \
+  --entrypoint /identity-service identity-service hash-password | tail -1)
 [[ "$HASH" == \$argon2* ]] || fail "unexpected hasher output: ${HASH:0:40}"
 
 # ── apply + clear lockout ─────────────────────────────────────────────────────

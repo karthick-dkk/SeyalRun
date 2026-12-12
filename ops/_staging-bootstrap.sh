@@ -280,8 +280,8 @@ run_migrations posture-service
 
 # ── Seed superadmin (idempotent) ─────────────────────────────────────────────
 echo "[*] Seeding superadmin user (if not present)..."
-docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps identity-service \
-  python -m app.seed > seed-output.txt 2>&1 || true
+docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps \
+  --entrypoint /identity-service identity-service --seed > seed-output.txt 2>&1 || true
 chmod 600 seed-output.txt
 
 # ── Restart so all services see the final .env / are scheduled fresh ────────

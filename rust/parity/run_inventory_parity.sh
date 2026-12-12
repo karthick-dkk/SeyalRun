@@ -33,6 +33,7 @@ NAMES="sr-inv-py sr-inv-rs sr-inv-py-s sr-inv-rs-s sr-inv-py-t sr-inv-rs-t sr-in
 VOLS="sr-inv-logs-py sr-inv-logs-rs sr-inv-logs-py-s sr-inv-logs-rs-s sr-inv-logs-py-t sr-inv-logs-rs-t sr-inv-logs-py-n sr-inv-logs-rs-n"
 DBS="sr_inv_py sr_inv_rs sr_inv_py_s sr_inv_rs_s sr_inv_py_t sr_inv_rs_t"
 IDDBS="sr_inv_id_py sr_inv_id_rs"   # identity schema, for vault-rewrap (it reads both databases)
+KDBS="sr_inv_py_k sr_inv_rs_k"      # inventory schema, for rotate-vault-key (created when that part runs)
 LOCK=/tmp/sr-parity.lock
 
 if [ "${BUILD:-0}" = 1 ]; then
@@ -51,7 +52,7 @@ cleanup() {
   if [ "${KEEP:-0}" != 1 ]; then
     docker rm -f $NAMES >/dev/null 2>&1 || true
     docker volume rm $VOLS >/dev/null 2>&1 || true
-    for d in $DBS $IDDBS; do docker exec stack-postgres-1 psql -U seyalrun -d postgres -qc "DROP DATABASE IF EXISTS $d WITH (FORCE)" >/dev/null 2>&1 || true; done
+    for d in $DBS $IDDBS $KDBS; do docker exec stack-postgres-1 psql -U seyalrun -d postgres -qc "DROP DATABASE IF EXISTS $d WITH (FORCE)" >/dev/null 2>&1 || true; done
   fi
   rm -rf "$T"
   [ "${LOCK_HELD:-0}" = 1 ] || rmdir "$LOCK" 2>/dev/null || true
@@ -226,6 +227,131 @@ if [ -z "${ONLY:-}" ]; then
   cli "rewrap verify-only (sealed)" -s "$E" vault-rewrap --verify-only
   psql_both "SELECT count(*), string_agg(DISTINCT split_part(wrapped_dek, ':', 2), ',') FROM za_credentials"
   psql_both "SELECT username, split_part(wrapped_dek, ':', 2), length(wrapped_dek) FROM za_credentials WHERE id = '00000000-0000-4000-8000-0000000000e1'"
+  # ---- operator scripts: ops/seed_demo.py and ops/rotate_vault_key.py (fed to `python -` in the Python image, as
+  # ops/seed-demo.sh and ops/rotate-vault-key.sh did) vs `inventory-service seed-demo | rotate-vault-key`.
+  # stdout and exit status compared in full; of stderr the last line (a Python traceback is not the program's text).
+  ops() { # label script.py rust-subcommand [docker exec options; @S@ becomes py / rs]
+    local label=$1 script=$2 tool=$3; shift 3
+    local pa=(-e PARITY_SIDE=py) ra=(-e PARITY_SIDE=rs) a   # never empty: bash 3.2 calls an empty array unbound
+    for a in "$@"; do pa+=("${a//@S@/py}"); ra+=("${a//@S@/rs}"); done
+    docker exec -i -w /app -e PYTHONPATH=/app -e DB_ENGINE=postgres -e IDENTITY_DB_NAME=sr_inv_id_py "${pa[@]}" sr-inv-py python - < "$REPO/ops/$script" > "$T/cli-py" 2> "$T/cli-py.err"; local ea=$?
+    docker exec -i -e DB_ENGINE=postgres -e IDENTITY_DB_NAME=sr_inv_id_rs "${ra[@]}" sr-inv-rs $BIN $tool < /dev/null > "$T/cli-rs" 2> "$T/cli-rs.err"; local eb=$?
+    for f in cli-py cli-rs; do
+      { cat "$T/$f"; echo "--- stderr (last line)"; [ "${OPS_STDERR:-}" = skip ] || grep -v '^{' "$T/$f.err" | grep -v '^[[:space:]]*$' | tail -1 | sed 's/^__main__\.//'; } > "$T/$f.all"; mv "$T/$f.all" "$T/$f"; norm "$T/$f"
+    done
+    CLI_CHECKS=$((CLI_CHECKS+1))
+    if [ $ea = $eb ] && cmp -s "$T/cli-py" "$T/cli-rs"; then
+      [ -n "${VERBOSE:-}" ] && { echo "ok   ops $label (exit $ea)"; sed 's/^/       /' "$T/cli-rs"; }
+    else
+      CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops $label: python exit $ea, rust exit $eb"; diff "$T/cli-py" "$T/cli-rs" | head -30
+    fi
+    return 0
+  }
+  rows_both() { # label db-py db-rs sql
+    local a b
+    a=$(docker exec stack-postgres-1 psql -U seyalrun -d $2 -tAc "$4"); b=$(docker exec stack-postgres-1 psql -U seyalrun -d $3 -tAc "$4")
+    CLI_CHECKS=$((CLI_CHECKS+1))
+    if [ "$a" != "$b" ] || [ -z "$a" ]; then CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops rows $1"; echo " py: $a"; echo " rs: $b"
+    elif [ -n "${VERBOSE:-}" ]; then echo "ok   ops rows $1"; echo "       $a" | head -12; fi
+  }
+  # seed-demo. The main pair's databases hold the rows the HTTP run left: the guard must refuse them, then FORCE.
+  DEMO_ROWS="SELECT (SELECT string_agg(concat_ws('|', name, ip, port, os_type, host_type, gateway_order, enabled, is_production, coalesce(zone_id, 'NULL'), coalesce(zabbix_hostid, 'NULL')), ';' ORDER BY name) FROM za_hosts WHERE name LIKE 'demo-%'), (SELECT string_agg(concat_ws('|', name, username, secret_type, credential_scope, is_default, is_sudo, is_push_account, coalesce(template_id, 'NULL'), coalesce(strength_score::text, 'NULL'), length(secret_ciphertext), length(wrapped_dek), left(wrapped_dek, 4) = 'kp1:'), ';') FROM za_credentials WHERE name LIKE 'demo-%'), (SELECT count(*) FROM za_hosts), (SELECT count(*) FROM za_credentials)"
+  stub() { local d=${3:-}; [ -n "$d" ] || d='{}'; docker exec sr-inv-stub-$1 python -c "import sys, urllib.request; print(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000' + sys.argv[1], data=sys.argv[2].encode())).read().decode())" "$2" "$d"; }
+  ops "seed-demo refuses real data" seed_demo.py seed-demo
+  for side in py rs; do stub $side /__reset >/dev/null; done
+  ops "seed-demo forced" seed_demo.py seed-demo -e SEYALRUN_DEMO_FORCE=1
+  rows_both "demo rows" sr_inv_py sr_inv_rs "$DEMO_ROWS"
+  # the ten audit entries each side posted to identity (the stub recorded them): same bodies, same service token claims
+  for side in py rs; do
+    stub $side /__log | docker exec -i sr-inv-py python -c "
+import json, re, sys
+for e in json.load(sys.stdin):
+    if e['path'] == '/api/v1/internal/audit':
+        b = json.loads(e['body']); b['details']['occurred_at'] = re.sub(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00$', '<ts>', b['details']['occurred_at'])
+        print(e['method'], json.dumps(b, sort_keys=True), e['svc_claims'], e['ctype'])" > "$T/audit-$side" 2>&1
+  done
+  CLI_CHECKS=$((CLI_CHECKS+1))
+  if [ "$(wc -l < "$T/audit-rs" | tr -d ' ')" = 10 ] && cmp -s "$T/audit-py" "$T/audit-rs"; then [ -n "${VERBOSE:-}" ] && { echo "ok   ops demo audit entries (10 posted, same on both sides)"; head -2 "$T/audit-rs" | sed 's/^/       /'; }
+  else CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops demo audit entries"; diff "$T/audit-py" "$T/audit-rs" | head -10; fi
+  ops "seed-demo forced again (replaces its rows)" seed_demo.py seed-demo -e SEYALRUN_DEMO_FORCE=1
+  rows_both "demo rows after the second run" sr_inv_py sr_inv_rs "$DEMO_ROWS"
+  # the credential each side wrote opens to the same plaintext under the Python vault
+  for d in sr_inv_py sr_inv_rs; do
+    CLI_CHECKS=$((CLI_CHECKS+1))
+    P=$(docker exec stack-postgres-1 psql -U seyalrun -d $d -tAc "SELECT secret_ciphertext || ' ' || wrapped_dek FROM za_credentials WHERE name = 'demo-root-credential'" \
+      | docker exec -i -w /app sr-inv-py python -c "import sys; from app.vault import decrypt_envelope; c, w = sys.stdin.read().split(); print(decrypt_envelope(c, w))" 2>/dev/null | tail -1)
+    [ "$P" = '{"password": "SEYALRUN DEMO DATA - NOT REAL - not a real password"}' ] || { CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops demo credential in $d opens to: $P"; }
+  done
+  # identity refuses the audit write: both stop with exit 1 after seeding the rows (urllib raises; its traceback is not compared)
+  for side in py rs; do stub $side /__ctl '{"audit_status": 500}' >/dev/null; done
+  OPS_STDERR=skip ops "seed-demo, identity answers 500" seed_demo.py seed-demo -e SEYALRUN_DEMO_FORCE=1
+  for side in py rs; do stub $side /__reset >/dev/null; done
+  # rotate-vault-key: two fresh databases with the same rows in every shape, under an old key; identity rows too
+  docker exec stack-postgres-1 sh -c "pg_dump -U seyalrun -s seyalrun_inventory > /tmp/sr-inv-k-schema.sql"
+  for d in $KDBS; do
+    docker exec stack-postgres-1 psql -U seyalrun -d postgres -qc "DROP DATABASE IF EXISTS $d WITH (FORCE)" -c "CREATE DATABASE $d" >/dev/null
+    docker exec stack-postgres-1 sh -c "psql -U seyalrun -d $d -q -v ON_ERROR_STOP=1 < /tmp/sr-inv-k-schema.sql >/dev/null"
+  done
+  docker exec stack-postgres-1 rm -f /tmp/sr-inv-k-schema.sql
+  OLDPW=parity-old-vault-password OLDSALT=00112233445566778899aabbccddeeff NEWPW=parity-new-vault-password NEWSALT=ffeeddccbbaa99887766554433221100
+  docker exec -i -w /app -e OLDPW=$OLDPW -e OLDSALT=$OLDSALT -e NEWPW=$NEWPW -e NEWSALT=$NEWSALT sr-inv-py python - > "$T/kfix.sql" <<'PY'
+import base64, os
+from libs.dbcore import derive_key, encrypt_secret
+old = derive_key(os.environ["OLDPW"], os.environ["OLDSALT"]); new = derive_key(os.environ["NEWPW"], os.environ["NEWSALT"])
+other = derive_key("some-third-password", "0123456789abcdef0123456789abcdef")
+dek = os.urandom(32)
+def cred(i, name, secret, wrapped):
+    w = "NULL" if wrapped is None else f"'{wrapped}'"
+    print(f"INSERT INTO za_credentials (id, name, username, secret_type, secret_ciphertext, wrapped_dek, credential_scope, is_default, is_sudo, is_push_account) "
+          f"VALUES ('00000000-0000-4000-8000-0000000000{i}', '{name}', 'u', 'password', '{secret}', {w}, 'host', false, false, false);")
+print("-- inventory")
+cred("a1", "envelope-old", encrypt_secret("s3cret-a", dek), encrypt_secret(base64.b64encode(dek).decode(), old))
+cred("a2", "single-old", encrypt_secret("s3cret-b", old), None)
+cred("a3", "single-new", encrypt_secret("s3cret-c", new), None)
+cred("a4", "envelope-new", encrypt_secret("s3cret-d", dek), encrypt_secret(base64.b64encode(dek).decode(), new))
+cred("a5", "sealed", encrypt_secret("s3cret-e", dek), "kp1:sealed:AAAA")
+cred("a6", "empty", "", None)
+print(f"INSERT INTO za_log_backend_config (id, es_api_key) VALUES ('default', '{encrypt_secret('es-key', old)}');")
+print("-- identity")
+print(f"INSERT INTO za_mail_settings (provider, smtp_password, graph_client_secret) VALUES ('smtp', '{encrypt_secret('smtp-pw', old)}', '{encrypt_secret('graph-secret', new)}');")
+print("-- neither")
+cred("b1", "third-key", encrypt_secret("s3cret-x", other), None)
+PY
+  sed -n '/^-- inventory/,/^-- identity/p' "$T/kfix.sql" > "$T/kfix-inv.sql"; sed -n '/^-- identity/,/^-- neither/p' "$T/kfix.sql" > "$T/kfix-id.sql"; sed -n '/^-- neither/,$p' "$T/kfix.sql" > "$T/kfix-bad.sql"
+  for side in py rs; do
+    docker exec -i stack-postgres-1 psql -q -U seyalrun -d sr_inv_${side}_k -v ON_ERROR_STOP=1 < "$T/kfix-inv.sql" >/dev/null
+    docker exec stack-postgres-1 psql -q -U seyalrun -d sr_inv_id_$side -c "DELETE FROM za_mail_settings" >/dev/null
+    docker exec -i stack-postgres-1 psql -q -U seyalrun -d sr_inv_id_$side -v ON_ERROR_STOP=1 < "$T/kfix-id.sql" >/dev/null
+  done
+  KEYS=(-e INVENTORY_DB_NAME=sr_inv_@S@_k -e ZA_VAULT_PASSWORD=$NEWPW -e ZA_VAULT_SALT=$NEWSALT)
+  OLD=(-e OLD_ZA_VAULT_PASSWORD=$OLDPW -e OLD_ZA_VAULT_SALT=$OLDSALT)
+  KROWS="SELECT string_agg(concat_ws('|', name, length(secret_ciphertext), coalesce(length(wrapped_dek)::text, 'NULL')), ';' ORDER BY name) FROM za_credentials"
+  docker exec stack-postgres-1 psql -U seyalrun -d sr_inv_py_k -tAc "SELECT id, secret_ciphertext, coalesce(wrapped_dek, '') FROM za_credentials ORDER BY id" > "$T/k-before"
+  ops "rotate-vault-key without the old key" rotate_vault_key.py rotate-vault-key "${KEYS[@]}"
+  ops "rotate-vault-key dry run" rotate_vault_key.py rotate-vault-key "${KEYS[@]}" "${OLD[@]}" -e DRY_RUN=true
+  for side in py rs; do
+    CLI_CHECKS=$((CLI_CHECKS+1))
+    docker exec stack-postgres-1 psql -U seyalrun -d sr_inv_${side}_k -tAc "SELECT id, secret_ciphertext, coalesce(wrapped_dek, '') FROM za_credentials ORDER BY id" | cmp -s - "$T/k-before" || { CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops rotate dry run changed rows ($side)"; }
+  done
+  ops "rotate-vault-key" rotate_vault_key.py rotate-vault-key "${KEYS[@]}" "${OLD[@]}"
+  rows_both "rotated credentials (shapes)" sr_inv_py_k sr_inv_rs_k "$KROWS"
+  # which rows changed: the two under the old key (the envelope's ciphertext stays, its wrapped DEK moves), nothing else
+  for side in py rs; do
+    CLI_CHECKS=$((CLI_CHECKS+1))
+    CH=$(docker exec stack-postgres-1 psql -U seyalrun -d sr_inv_${side}_k -tAc "SELECT id, secret_ciphertext, coalesce(wrapped_dek, '') FROM za_credentials ORDER BY id" | diff - "$T/k-before" | grep -c '^<' || true)
+    SAMECT=$(docker exec stack-postgres-1 psql -U seyalrun -d sr_inv_${side}_k -tAc "SELECT secret_ciphertext FROM za_credentials WHERE name = 'envelope-old'")
+    [ "$CH" = 2 ] && grep -qF "|$SAMECT|" "$T/k-before" || { CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops rotate ($side): $CH credential rows changed (want 2), or the envelope ciphertext moved"; }
+  done
+  ops "rotate-vault-key again (nothing left)" rotate_vault_key.py rotate-vault-key "${KEYS[@]}" "${OLD[@]}"
+  # each side's tool reads what the other side wrote: everything must already be under the new key
+  docker exec -i -w /app -e PYTHONPATH=/app -e DB_ENGINE=postgres -e IDENTITY_DB_NAME=sr_inv_id_rs -e INVENTORY_DB_NAME=sr_inv_rs_k -e ZA_VAULT_PASSWORD=$NEWPW -e ZA_VAULT_SALT=$NEWSALT "${OLD[@]}" sr-inv-py python - < "$REPO/ops/rotate_vault_key.py" > "$T/x-py" 2>/dev/null; XA=$?
+  docker exec -i -e DB_ENGINE=postgres -e IDENTITY_DB_NAME=sr_inv_id_py -e INVENTORY_DB_NAME=sr_inv_py_k -e ZA_VAULT_PASSWORD=$NEWPW -e ZA_VAULT_SALT=$NEWSALT "${OLD[@]}" sr-inv-rs $BIN rotate-vault-key > "$T/x-rs" 2>/dev/null; XB=$?
+  CLI_CHECKS=$((CLI_CHECKS+1))
+  if [ $XA = 0 ] && [ $XB = 0 ] && cmp -s "$T/x-py" "$T/x-rs" && grep -q ': 0 value(s) moved' "$T/x-rs" && ! grep -qE ' (single|env)(,|$)' "$T/x-rs"; then
+    [ -n "${VERBOSE:-}" ] && echo "ok   ops rotate cross-read (python on rust's rows, rust on python's rows)"
+  else CLI_FAILS=$((CLI_FAILS+1)); echo "FAIL ops rotate cross-read: python exit $XA, rust exit $XB"; diff "$T/x-py" "$T/x-rs" | head; fi
+  for side in py rs; do docker exec -i stack-postgres-1 psql -q -U seyalrun -d sr_inv_${side}_k -v ON_ERROR_STOP=1 < "$T/kfix-bad.sql" >/dev/null; done
+  ops "rotate-vault-key, a row under neither key" rotate_vault_key.py rotate-vault-key "${KEYS[@]}" "${OLD[@]}"
   echo "console tools: $CLI_CHECKS checks, $CLI_FAILS fails"
 fi
 for c in sr-inv-rs sr-inv-rs-s sr-inv-rs-t sr-inv-rs-n; do

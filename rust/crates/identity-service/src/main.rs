@@ -9,6 +9,7 @@
 mod alerts;
 mod audit;
 mod authdeps;
+mod cli;
 mod docs_routes;
 mod fapi;
 mod lockout;
@@ -630,6 +631,10 @@ async fn run() {
         print!("{}", build_router().dump());
         return;
     }
+    // console tool with no database and no log file: the password arrives on stdin
+    if std::env::args().nth(1).as_deref() == Some("hash-password") {
+        std::process::exit(cli::hash_password());
+    }
     {
         use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
         tracing_subscriber::registry()
@@ -647,6 +652,15 @@ async fn run() {
     let state: S = Arc::new(AppState::new(db, cfg));
     if std::env::args().nth(1).as_deref() == Some("--seed") {
         std::process::exit(seed::run(&state).await);
+    }
+    // the other host-console tools (app/modulesctl.py, the audit chain check): see cli.rs
+    match std::env::args().nth(1).as_deref() {
+        Some("modulesctl") => {
+            let argv: Vec<String> = std::env::args().skip(2).collect();
+            std::process::exit(cli::modulesctl(&state, &argv).await);
+        }
+        Some("audit-verify") => std::process::exit(cli::audit_verify(&state).await),
+        _ => {}
     }
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     axum::serve(

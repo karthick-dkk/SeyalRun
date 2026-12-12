@@ -247,12 +247,14 @@ def test_control_script_vault_commands_reach_the_container_tools(tmp_path):
         return subprocess.run(["bash", str(ctl), *args], input=stdin, capture_output=True, text=True)
 
     r = run("unseal", stdin="share-on-stdin\n")
-    assert r.returncode == 0 and "exec -T inventory-service python -m app.vaultctl unseal" in r.stdout
+    assert r.returncode == 0 and "exec -T inventory-service /inventory-service vaultctl unseal" in r.stdout
     assert "share-on-stdin" not in r.stdout  # a share is never turned into an argument
-    assert "app.vaultctl init --shares=5 --threshold=3" in run("vault", "init", "--shares=5", "--threshold=3").stdout
-    assert "app.vault_rewrap --dry-run" in run("vault", "rewrap", "--dry-run").stdout
-    assert "app.vault_rewrap --forget-sealed-key" in run("vault", "forget").stdout
-    assert "app.vaultctl status" in run("status").stdout
+    assert "/inventory-service vaultctl init --shares=5 --threshold=3" in run("vault", "init", "--shares=5", "--threshold=3").stdout
+    assert "/inventory-service vault-rewrap --dry-run" in run("vault", "rewrap", "--dry-run").stdout
+    assert "/inventory-service vault-rewrap --forget-sealed-key" in run("vault", "forget").stdout
+    assert "/inventory-service vaultctl status" in run("status").stdout
+    mods = run("modules", "off", "mcp", "--reason", "not approved yet").stdout
+    assert "exec -T identity-service /identity-service modulesctl off mcp --reason not approved yet" in mods
     bad = run("vault", "explode")
     assert bad.returncode == 1 and "usage:" in bad.stdout
 

@@ -20,6 +20,7 @@ mod hosts;
 mod log;
 mod log_backend;
 mod models;
+mod ops_cli;
 mod pyjwt;
 mod pyval;
 mod rotation;
@@ -660,6 +661,8 @@ async fn run(args: Vec<String>) {
         Some("vaultctl") | Some("vault-rewrap") => {
             std::process::exit(cli::run(&args[1], &args[2..]).await);
         }
+        Some("seed-demo") => std::process::exit(ops_cli::seed_demo().await),
+        Some("rotate-vault-key") => std::process::exit(ops_cli::rotate_vault_key().await),
         _ => {}
     }
     {

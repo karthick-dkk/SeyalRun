@@ -213,5 +213,6 @@ def test_console_command_parses_and_refuses_what_the_page_refuses(load_module):
     out = ctl.table(state)
     assert "zabbix" in out and "OFF" in out and out.count("on ") >= 7 and "host-console" in out
     root = CORE.parent
-    assert 'python -m app.modulesctl "\\$@"' in (root / "install.sh").read_text()
+    # the published identity image is distroless: the tool is a subcommand of the binary
+    assert 'identity-service /identity-service modulesctl "\\$@"' in (root / "install.sh").read_text()
     assert '"app.modulesctl"' in (root / "packaging/seyalrunctl").read_text()

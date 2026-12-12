@@ -11,8 +11,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=sr
     cargo build --release --locked -p terminal-service \
     && mkdir -p /out/bin && cp target/release/terminal-service /out/bin/terminal-service
 
+# Empty log dir owned by the service user: a fresh named volume mounted at /var/log/seyalrun is
+# initialised writable (distroless has no shell to mkdir/chown).
+RUN mkdir -p /out/var/log/seyalrun
+
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /out/bin/terminal-service /terminal-service
+COPY --from=build --chown=10001:10001 /out/var/log/seyalrun /var/log/seyalrun
 EXPOSE 8103
 # Same UID as the Python services (appuser 10001): the shared log volume (and the
 # terminal-service.jsonl in it) belongs to that user.

@@ -11,8 +11,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=sr
     cargo build --release --locked -p identity-service \
     && mkdir -p /out/bin && cp target/release/identity-service /out/bin/identity-service
 
+# Empty log dir owned by the service user: a fresh named volume mounted at /var/log/seyalrun is
+# initialised writable (distroless has no shell to mkdir/chown).
+RUN mkdir -p /out/var/log/seyalrun
+
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /out/bin/identity-service /identity-service
+COPY --from=build --chown=10001:10001 /out/var/log/seyalrun /var/log/seyalrun
 EXPOSE 8101
 # Same UID as the Python services (appuser 10001): the shared log volume and
 # identity-service.jsonl in it belong to that user.

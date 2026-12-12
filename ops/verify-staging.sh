@@ -122,7 +122,9 @@ if [[ -n "$COMPOSE_FLAGS" ]]; then
     # A for loop, not `while read <<< "$ps_out"`: ssh inside would swallow the list on stdin.
     for svc in $(awk '{print $1}' <<< "$ps_out"); do
       [[ "$svc" == postgres ]] && continue
-      st=$(remote_sudo_out "cd ${REMOTE_DIR} && docker compose ${COMPOSE_FLAGS} exec -T ${svc} sh -c 'grep -E \"^(CapEff|NoNewPrivs)\" /proc/1/status'" | tr -s ' \t\n' ' ')
+      # Read from the host's /proc, not with `exec ... sh -c`: the service images are
+      # distroless and have no shell to run. State.Pid is the container's PID 1.
+      st=$(remote_sudo_out "cd ${REMOTE_DIR} && cid=\$(docker compose ${COMPOSE_FLAGS} ps -q ${svc}) && pid=\$(docker inspect -f '{{.State.Pid}}' \$cid) && grep -E '^(CapEff|NoNewPrivs)' /proc/\$pid/status" | tr -s ' \t\n' ' ')
       cap=$(echo "$st" | sed -n 's/.*CapEff: \([0-9a-f]*\).*/\1/p'); nnp=$(echo "$st" | sed -n 's/.*NoNewPrivs: \([01]\).*/\1/p')
       if [[ "$nnp" == 1 && ( "$cap" == 0000000000000000 || "$svc" == redis ) ]]; then
         ok "container ${svc}: CapEff=${cap} NoNewPrivs=1"
