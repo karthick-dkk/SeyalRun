@@ -1,0 +1,11 @@
+# What the eight services' migrations/env.py (and the app.config / app.database /
+# app.models / libs.dbcore they import) need, and nothing else. Same pins as the
+# services' own requirements.txt (tests/test_migrate_image.py compares them).
+alembic==1.14.0
+mako==1.3.12
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+aiomysql==0.3.2
+pydantic==2.10.3
+pydantic-settings==2.6.1
+cryptography==50.0.0

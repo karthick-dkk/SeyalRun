@@ -71,6 +71,7 @@ jobs:
           - inventory-service
           - mcp-server
           - metrics-service
+          - migrate
           - posture-service
           - postgres
           - recording-service
@@ -165,6 +166,7 @@ jobs:
           - inventory-service
           - mcp-server
           - metrics-service
+          - migrate
           - posture-service
           - postgres
           - recording-service

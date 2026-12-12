@@ -578,6 +578,31 @@ services:
       timeout: 5s
       retries: 5
 
+  # One-shot: runs one service's Alembic migrations. The Rust service images are
+  # distroless (no Python), so every schema is migrated from this image instead:
+  #   docker compose run --rm --no-deps -T migrate identity-service
+  # It gets the same .env the services get; its entrypoint then blanks, for the
+  # service being migrated, the secrets scope.py withholds from that service.
+  # Behind a profile, so `up` never starts it (`run migrate ...` still works).
+  migrate:
+    build:
+      context: ./core
+      dockerfile: services/migrate/Dockerfile
+    profiles: ["migrate"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    environment:
+      # secrets no migrated service may hold (core/libs/secrets/scope.py)
+      GATEWAY_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [seyalrun_net]
+    read_only: true
+    tmpfs:
+      - /tmp
+
 networks:
   seyalrun_net:
     driver: bridge

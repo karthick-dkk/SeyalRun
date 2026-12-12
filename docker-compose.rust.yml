@@ -85,8 +85,8 @@ services:
 # Redis keys and environment as the Python service:
 #   docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build identity-service
 # Needs DB_ENGINE=postgres, JWT_ALGORITHM=HS256. Logs go to stdout and to
-# /var/log/seyalrun/identity-service.jsonl. The seed (`python -m app.seed`) and Alembic migrations
-# are still run from the Python image by install.sh (see rust/README.md "Not ported").
+# /var/log/seyalrun/identity-service.jsonl. Alembic migrations run from the one-shot `migrate`
+# image (core/services/migrate); the seed (`python -m app.seed`) still needs the Python image.
 # ---------------------------------------------------------------------------
   identity-service:
     build:

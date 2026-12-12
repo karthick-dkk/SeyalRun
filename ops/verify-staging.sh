@@ -102,7 +102,7 @@ if [[ -n "$COMPOSE_FLAGS" ]]; then
     done <<< "$ps_out"
 
     for service in identity-service inventory-service terminal-service recording-service automation-service zabbix-integration-service metrics-service posture-service; do
-      alembic_out=$(remote_sudo_out "cd ${REMOTE_DIR} && docker compose ${COMPOSE_FLAGS} run --rm --no-deps ${service} python -m alembic current 2>&1")
+      alembic_out=$(remote_sudo_out "cd ${REMOTE_DIR} && docker compose ${COMPOSE_FLAGS} run --rm --no-deps -T migrate ${service} current </dev/null 2>&1")
       if echo "$alembic_out" | grep -q '(head)'; then
         ok "${service}: alembic current == head"
       else

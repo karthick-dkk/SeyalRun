@@ -56,7 +56,8 @@ FLAGS+=(--profile postgres-db)
 printf '%s\n' "${FLAGS[@]}" > .compose-flags
 
 echo "[*] pulling published images..."
-docker compose "${FLAGS[@]}" pull --quiet
+# --profile migrate: the one-shot migrate image is profiled, so a plain pull skips it.
+docker compose "${FLAGS[@]}" --profile migrate pull --quiet
 
 echo "[*] starting from images..."
 docker compose "${FLAGS[@]}" up -d --remove-orphans
@@ -82,13 +83,14 @@ if [[ -n "${VERSION_OVERRIDE:-}" ]]; then
 fi
 
 # A release can add a service (posture-service in 3.0) or a migration; the
-# images carry them but nothing applied them on this path. alembic upgrade head
+# migrate image carries them (the service images are distroless, no Python)
+# but nothing applied them on this path. alembic upgrade head
 # is idempotent, and /health only checks DB reachability, so running it after
 # the stack is up is safe. </dev/null: `compose run` must not eat this heredoc.
 echo "[*] applying database migrations from the images..."
 for svc in identity-service inventory-service terminal-service recording-service \
            automation-service zabbix-integration-service metrics-service posture-service; do
-  docker compose "${FLAGS[@]}" run --rm --no-deps -T "$svc" python -m alembic upgrade head </dev/null 2>&1 | tail -1
+  docker compose "${FLAGS[@]}" run --rm --no-deps -T migrate "$svc" </dev/null 2>&1 | tail -1
 done
 
 echo "[*] image provenance actually running:"

@@ -240,10 +240,12 @@ if [[ "$USE_DB_OVERLAY" == "1" ]]; then
 fi
 
 # ── Alembic migrations (retry — Postgres may still be starting) ─────────────
+# From the migrate image (built above with the rest): the Rust service images
+# are distroless and carry no Python.
 run_migrations() {
   local service="$1"
   for i in $(seq 1 10); do
-    if docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps "$service" python -m alembic upgrade head; then
+    if docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps -T migrate "$service" </dev/null; then
       return 0
     fi
     echo "    ($service migration attempt $i failed — retrying in 3s)"

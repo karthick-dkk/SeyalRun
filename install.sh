@@ -436,7 +436,9 @@ else
   # already fetched are kept, so a retry only fetches what is missing.
   pulled=""
   for i in 1 2 3; do
-    if "${COMPOSE[@]}" pull; then pulled=1; break; fi
+    # --profile migrate: the one-shot migrate image sits behind a profile (so `up`
+    # never starts it), and a plain `pull` skips profiled services.
+    if "${COMPOSE[@]}" --profile migrate pull; then pulled=1; break; fi
     warn "image pull attempt ${i} failed — retrying in 10s"
     sleep 10
   done
@@ -480,10 +482,12 @@ info "[7/8] Running migrations..."
 # this script: the container swallows it, bash hits EOF and exits 0 after the
 # migrations, silently skipping the seed and step 8. Every `compose run` here
 # reads from /dev/null for that reason.
+# Migrations run from the seyalrun-migrate image: the service images are
+# distroless Rust binaries with no Python (and so no Alembic) in them.
 run_migration() {
   local svc="$1"
   for i in $(seq 1 10); do
-    if "${COMPOSE[@]}" run --rm --no-deps -T "$svc" python -m alembic upgrade head </dev/null 2>&1 | tail -2; then
+    if "${COMPOSE[@]}" run --rm --no-deps -T migrate "$svc" </dev/null 2>&1 | tail -2; then
       return 0
     fi
     echo "    ${svc} migration attempt ${i} failed — retrying in 3s"

@@ -186,10 +186,16 @@ by both paths.
    — `ops/init-db.sh` only creates the databases and imports the identity/
    inventory schema; every service's tables come from its own migrations):
 
+   The service images are Rust binaries with no Python, so migrations run
+   from the one-shot `migrate` image (`core/services/migrate`), which holds
+   every service's migrations. It sits behind a compose profile, so `up`
+   neither builds nor starts it:
+
    ```sh
+   docker compose build migrate      # rebuild after pulling new migrations
    for svc in identity-service inventory-service terminal-service automation-service \
               recording-service zabbix-integration-service metrics-service posture-service; do
-     docker compose run --rm --no-deps "$svc" python -m alembic upgrade head
+     docker compose run --rm --no-deps -T migrate "$svc"
    done
    ```
 
