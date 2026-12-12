@@ -80,7 +80,10 @@ fn latin1_replace(s: &str) -> Vec<u8> {
 }
 
 /// Rebuild the identity headers of one request. On success returns the names of
-/// identity headers that arrived WITHOUT a gateway signature (dropped; log them).
+/// identity headers that arrived WITHOUT a gateway token (dropped; log them): empty
+/// when a token verified, as Python warns only in its no-token branch. The gateway
+/// itself forwards X-User-* next to the token, so listing them then would warn on
+/// every signed request.
 /// On refusal the request must be answered with the returned status and
 /// `{"detail": ...}`: 503 when the key is not configured, 403 for a token that
 /// does not verify (fail closed).
@@ -150,5 +153,86 @@ pub fn apply_at(
             );
         }
     }
-    Ok(stripped)
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
+
+    fn keypair(seed: u8) -> (String, String) {
+        let k = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+        let b64 = |d: &[u8]| base64::engine::general_purpose::STANDARD.encode(d);
+        (
+            b64(k.to_pkcs8_der().unwrap().as_bytes()),
+            b64(k.verifying_key().to_public_key_der().unwrap().as_bytes()),
+        )
+    }
+
+    fn request(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(HeaderName::from_static(k), HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn verified_token_reports_no_dropped_headers() {
+        let (private, public) = keypair(7);
+        let (_, tok) = gateway_identity_header("svc", &[("X-User-Id", "u-1"), ("X-User-Role", "admin")], &private)
+            .unwrap()
+            .unwrap();
+        // What api-gateway sends: the plain X-User-* headers AND the token that signs them.
+        let mut h = request(&[("x-user-id", "u-1"), ("x-user-role", "superadmin"), ("x-gateway-identity", &tok), ("host", "h")]);
+        let dropped = apply_gateway_identity(&mut h, "svc", &public).unwrap();
+        assert!(dropped.is_empty(), "a signed request must not be reported: {dropped:?}");
+        assert_eq!(h["x-user-id"], "u-1");
+        assert_eq!(h["x-user-role"], "admin", "rebuilt from the token, not the inbound header");
+        assert_eq!(h.get_all("x-user-role").iter().count(), 1);
+        assert!(h.get("x-gateway-identity").is_none());
+        assert_eq!(h["host"], "h");
+    }
+
+    #[test]
+    fn identity_headers_without_a_token_are_dropped_and_reported() {
+        let (_, public) = keypair(7);
+        for token in [None, Some("")] {
+            let mut pairs = vec![("x-user-role", "superadmin"), ("x-user-id", "attacker"), ("x-user-name", ""), ("host", "h")];
+            if let Some(t) = token {
+                pairs.push(("x-gateway-identity", t));
+            }
+            let mut h = request(&pairs);
+            let dropped = apply_gateway_identity(&mut h, "svc", &public).unwrap();
+            assert_eq!(dropped, ["x-user-id", "x-user-role"], "empty x-user-name is not reported");
+            assert!(IDENTITY_HEADERS.iter().all(|n| h.get(*n).is_none()));
+            assert_eq!(h["host"], "h");
+        }
+        let mut h = request(&[("host", "h")]);
+        assert!(apply_gateway_identity(&mut h, "svc", &public).unwrap().is_empty());
+    }
+
+    #[test]
+    fn bad_token_is_refused() {
+        let (private, public) = keypair(7);
+        let (_, other_public) = keypair(8);
+        let (_, tok) = gateway_identity_header("svc", &[("X-User-Id", "u-1")], &private).unwrap().unwrap();
+        let call = |token: &str, service: &str, key: &str| {
+            let mut h = request(&[("x-user-id", "u-1"), ("x-gateway-identity", token)]);
+            let r = apply_gateway_identity(&mut h, service, key);
+            r.map_err(|r| {
+                assert!(IDENTITY_HEADERS.iter().all(|n| h.get(*n).is_none()), "nothing survives a refusal");
+                (r.status, r.detail)
+            })
+        };
+        let refused = Err((403, "gateway identity not accepted".to_string()));
+        assert_eq!(call("garbage", "svc", &public), refused);
+        assert_eq!(call(&format!("{tok}x"), "svc", &public), refused, "broken signature");
+        assert_eq!(call(&tok, "svc", &other_public), refused, "signed by another key");
+        assert_eq!(call(&tok, "other-svc", &public), refused, "minted for another service");
+        assert_eq!(call(&tok, "svc", ""), Err((503, "gateway identity key is not configured".to_string())));
+        assert_eq!(call(&tok, "svc", &public), Ok(vec![]));
+    }
 }

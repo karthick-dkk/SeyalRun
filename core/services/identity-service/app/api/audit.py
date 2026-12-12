@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from libs.audithash import verify_chain
@@ -43,8 +43,11 @@ async def list_audit_logs(
         if prefix is None:
             raise HTTPException(status_code=422, detail=f"unknown source {source!r}; one of: {', '.join(AUDIT_SOURCES)}")
         stmt = stmt.where(ZAAuditLog.action.startswith(prefix))
-    if action:
-        stmt = stmt.where(ZAAuditLog.action.startswith(action))
+    # One prefix or several separated by commas (any of them): "Authentication" in the UI is
+    # login*, mfa.*, auth.* ..., which no single prefix covers. Empty parts are skipped.
+    prefixes = [p for p in (action or "").split(",") if p]
+    if prefixes:
+        stmt = stmt.where(or_(*(ZAAuditLog.action.startswith(p) for p in prefixes)))
     if result_filter:
         stmt = stmt.where(ZAAuditLog.result == result_filter)
     stmt = stmt.order_by(ZAAuditLog.created_at.desc()).limit(limit).offset(offset)

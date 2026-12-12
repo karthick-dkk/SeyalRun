@@ -143,6 +143,10 @@ def run(h):
               q({"action": base, "limit": 1000, "offset": 6}), q({"action": base, "offset": 100}), q({"action": base, "limit": 0}),
               q({"action": base + "a%"}), q({"action": base + "a_"}), q({"action": base + "A"}), q({"action": base + "a\\"}), q({"action": ""}, keep=lambda y: False),
               q({"source": "mcp", "action": f"mcp.pt-{t}."}), q({"source": "mcp", "action": base}), q({"source": "mcp", "action": f"mcp.pt-{t}.", "result": "failure"}),
+              # several prefixes in one `action` (any of them); empty parts are skipped
+              q({"action": f"{base}a.one,{base}b."}), q({"action": f"{base}b.,,{base}a.t,"}), q({"action": f"{base}a.one,{base}a.one"}),
+              q({"action": f"{base}a.,{base}b.", "result": "success"}), q({"action": f"{base}zz,{base}a_"}), q({"action": f"{base}a.,{base}b.", "limit": 2, "offset": 1}),
+              q({"action": f"{base}b., {base}a.one"}), q({"action": ","}, keep=lambda y: False), q({"source": "mcp", "action": f"{base}a.,mcp.pt-{t}.tool1"}),
               q({"source": "nope"}), q({"source": ""}), q({"source": "MCP"}), q({"limit": 1001}), q({"limit": "abc"}), q({"limit": -1}), q({"offset": -1}),
               q({"offset": "x"}), q({"limit": "1.0"}), q({"limit": ""}), q({"limit": 5, "unknown": "x"}, keep=lambda y: False),
               q({"action": base}, {"user": ids[side.name]["u"], "role": "user"}), q({"action": base}, {"user": ids[side.name]["u"], "role": "support"}),

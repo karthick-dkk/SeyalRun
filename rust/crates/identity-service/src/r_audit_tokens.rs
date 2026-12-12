@@ -202,9 +202,15 @@ async fn list_logs(s: S, r: Req) -> HResult {
         binds.push("mcp.".into());
         sql.push_str(&format!(" AND (action LIKE ${0} || '%')", binds.len()));
     }
-    if let Some(a) = r.q("action").filter(|a| !a.is_empty()) {
-        binds.push(a.to_string());
-        sql.push_str(&format!(" AND (action LIKE ${0} || '%')", binds.len()));
+    // `action` is one prefix or several separated by commas (any of them); empty parts are skipped.
+    let prefixes: Vec<&str> = r.q("action").unwrap_or("").split(',').filter(|a| !a.is_empty()).collect();
+    if !prefixes.is_empty() {
+        let mut any = vec![];
+        for a in prefixes {
+            binds.push(a.to_string());
+            any.push(format!("action LIKE ${0} || '%'", binds.len()));
+        }
+        sql.push_str(&format!(" AND ({})", any.join(" OR ")));
     }
     if let Some(a) = r.q("result").filter(|a| !a.is_empty()) {
         binds.push(a.to_string());
