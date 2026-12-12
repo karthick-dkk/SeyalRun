@@ -48,29 +48,35 @@ jobs:
   security:
     uses: ./.github/workflows/security-scan.yml
 
-  build-and-push:
-    name: Build & push ${{ matrix.service }}
+  # One build per service and architecture, each on a native runner (an arm64
+  # Rust build under QEMU would take hours and risk the timeout). Every build
+  # pushes by digest only; the merge job below joins the two digests into the
+  # multi-arch :version (and :latest) tag, so a tag is never published
+  # half-built.
+  build:
+    name: Build ${{ matrix.service }} (${{ matrix.platform }})
     needs: [release-version, ci, security]
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { service: api-gateway, context: ./rust, file: ./rust/crates/api-gateway/Dockerfile, contexts: "" }
-          - { service: automation-service, context: ./rust, file: ./rust/crates/automation-service/Dockerfile, contexts: "automation=./core/services/automation-service" }
-          - { service: edge-proxy, context: ./core, file: ./core/services/edge-proxy/Dockerfile, contexts: "" }
-          - { service: frontend, context: ./core, file: ./core/services/frontend/Dockerfile, contexts: "" }
-          - { service: identity-service, context: ./rust, file: ./rust/crates/identity-service/Dockerfile, contexts: "" }
-          - { service: inventory-service, context: ./rust, file: ./rust/crates/inventory-service/Dockerfile, contexts: "" }
-          - { service: mcp-server, context: ./rust, file: ./rust/crates/mcp-server/Dockerfile, contexts: "" }
-          - { service: metrics-service, context: ./rust, file: ./rust/crates/metrics-service/Dockerfile, contexts: "" }
-          - { service: posture-service, context: ./rust, file: ./rust/crates/posture-service/Dockerfile, contexts: "" }
-          - { service: postgres, context: ./core, file: ./core/services/postgres/Dockerfile, contexts: "" }
-          - { service: recording-service, context: ./rust, file: ./rust/Dockerfile, contexts: "" }
-          - { service: redis, context: ./core, file: ./core/services/redis/Dockerfile, contexts: "" }
-          - { service: terminal-service, context: ./rust, file: ./rust/crates/terminal-service/Dockerfile, contexts: "" }
-          - { service: zabbix-integration-service, context: ./rust, file: ./rust/crates/zabbix-integration-service/Dockerfile, contexts: "monitoring=./core/monitoring" }
+        platform: [linux/amd64, linux/arm64]
+        service:
+          - api-gateway
+          - automation-service
+          - edge-proxy
+          - frontend
+          - identity-service
+          - inventory-service
+          - mcp-server
+          - metrics-service
+          - posture-service
+          - postgres
+          - recording-service
+          - redis
+          - terminal-service
+          - zabbix-integration-service
     steps:
       - uses: actions/checkout@v7
 
@@ -78,7 +84,30 @@ jobs:
         id: ver
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v4
+      - name: Resolve build settings
+        id: cfg
+        env:
+          SVC: ${{ matrix.service }}
+        run: |
+          contexts=""
+          case "$SVC" in
+            recording-service)
+              context=./rust; file=./rust/Dockerfile ;;
+            zabbix-integration-service)
+              context=./rust; file=./rust/crates/$SVC/Dockerfile; contexts="monitoring=./core/monitoring" ;;
+            automation-service)
+              context=./rust; file=./rust/crates/$SVC/Dockerfile; contexts="automation=./core/services/automation-service" ;;
+            api-gateway|identity-service|inventory-service|mcp-server|metrics-service|posture-service|terminal-service)
+              context=./rust; file=./rust/crates/$SVC/Dockerfile ;;
+            *)
+              context=./core; file=./core/services/$SVC/Dockerfile ;;
+          esac
+          {
+            echo "context=$context"
+            echo "file=$file"
+            echo "contexts=$contexts"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v4
 
       - name: Log in to Docker Hub
@@ -87,31 +116,93 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build & push
+      - name: Build & push by digest
+        id: build
         uses: docker/build-push-action@v7
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
-          build-contexts: ${{ matrix.contexts }}
-          # Every service is multi-arch, frontend included. Its Dockerfile pins
-          # the Vite/esbuild compile to $BUILDPLATFORM so it runs natively
-          # instead of under QEMU arm64 (where esbuild dies with SIGILL); only
-          # the nginx runtime layer is cross-built, and the bundle it serves is
-          # static. Publishing frontend as amd64-only made the whole release
-          # undeployable on ARM64 hosts even though the other ten images were fine.
-          platforms: linux/amd64,linux/arm64
-          # Only the frontend reads this (baked into the Vite bundle as VITE_APP_VERSION
-          # for the sidebar's release-version display) — harmless no-op build-arg for
-          # every other service's Dockerfile, which doesn't declare ARG APP_VERSION.
+          context: ${{ steps.cfg.outputs.context }}
+          file: ${{ steps.cfg.outputs.file }}
+          build-contexts: ${{ steps.cfg.outputs.contexts }}
+          platforms: ${{ matrix.platform }}
+          # Only the frontend reads this (baked into the Vite bundle for the
+          # sidebar's release-version display); a no-op for every other image.
           build-args: |
             APP_VERSION=${{ steps.ver.outputs.version }}
-          push: true
-          # :latest only follows a stable release. A pre-release tag
-          # (v2.0.0-beta, -rc1, …) publishes its own version tag and leaves
-          # :latest pointing at the last stable one — otherwise every default
-          # `docker pull` silently moves to pre-release code.
-          tags: |
-            ${{ env.DOCKERHUB_NAMESPACE }}/seyalrun-${{ matrix.service }}:${{ steps.ver.outputs.version }}
-            ${{ !contains(steps.ver.outputs.version, '-') && format('{0}/seyalrun-{1}:latest', env.DOCKERHUB_NAMESPACE, matrix.service) || '' }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          outputs: type=image,name=${{ env.DOCKERHUB_NAMESPACE }}/seyalrun-${{ matrix.service }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.platform }}
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+          echo "pair=${PLATFORM//\//-}" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.service }}-${{ env.pair }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish ${{ matrix.service }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - automation-service
+          - edge-proxy
+          - frontend
+          - identity-service
+          - inventory-service
+          - mcp-server
+          - metrics-service
+          - posture-service
+          - postgres
+          - recording-service
+          - redis
+          - terminal-service
+          - zabbix-integration-service
+    steps:
+      - name: Resolve version tag
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-${{ matrix.service }}-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # :latest only follows a stable release. A pre-release tag (v2.0.0-beta,
+      # -rc1, ...) publishes its own version tag and leaves :latest on the last
+      # stable one, so a default `docker pull` never moves to pre-release code.
+      - name: Create the multi-arch tags
+        working-directory: /tmp/digests
+        env:
+          IMAGE: ${{ env.DOCKERHUB_NAMESPACE }}/seyalrun-${{ matrix.service }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          tags=(-t "$IMAGE:$VERSION")
+          case "$VERSION" in *-*) ;; *) tags+=(-t "$IMAGE:latest") ;; esac
+          digests=()
+          for f in *; do digests+=("$IMAGE@sha256:$f"); done
+          [ "${#digests[@]}" -eq 2 ] || { echo "expected one digest per architecture, found ${#digests[@]}"; exit 1; }
+          docker buildx imagetools create "${tags[@]}" "${digests[@]}"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
