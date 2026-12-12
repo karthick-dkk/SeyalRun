@@ -254,6 +254,18 @@ async def cancel_request(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="access request not found")
     if authz.status != "pending_approval":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"access request is {authz.status}, not pending")
+    # Conditional, like every decision (authorizations.claim_pending): a cancel
+    # racing an approval must not both win.
+    from .authorizations import claim_pending
+
+    if not await claim_pending(session, request_id, "cancelled"):
+        await session.rollback()
+        current = (await session.execute(
+            select(ZAAuthorization.status).where(ZAAuthorization.id == request_id)
+        )).scalar_one_or_none()
+        if current is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="access request not found")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"access request is {current}, not pending")
     authz.status = "cancelled"
     authz.enabled = False
     await session.commit()

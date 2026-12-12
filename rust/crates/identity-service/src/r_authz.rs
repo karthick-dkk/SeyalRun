@@ -1251,6 +1251,28 @@ async fn az_update(s: S, r: Req) -> HResult {
     util::ok(200, &a.to_out())
 }
 
+/// Take a still-pending authorization out of `pending_approval`, atomically (Python: claim_pending).
+/// Every path that decides one read the row, checked `status` and wrote it back unconditionally, so
+/// two racing requests both passed the check and both decided. This conditional UPDATE is the check:
+/// exactly one of them changes a pending row (and holds its lock until the transaction ends); the
+/// loser gets `false`, must roll back and refuse.
+async fn claim_pending(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: &str, new_status: &str) -> Res<bool> {
+    let done = sqlx::query("UPDATE za_authorizations SET status = $2 WHERE id = $1 AND status = 'pending_approval'")
+        .bind(id)
+        .bind(new_status)
+        .execute(&mut **tx)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Current status of an authorization after a lost claim (None: the row is gone).
+async fn status_now(s: &S, id: &str) -> Res<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT status FROM za_authorizations WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&s.db)
+        .await?)
+}
+
 async fn az_decide(s: S, r: Req, approve: bool) -> HResult {
     authdeps::require_service_token(&s, &r)?;
     authdeps::require_admin(&r)?;
@@ -1291,7 +1313,17 @@ async fn az_decide(s: S, r: Req, approve: bool) -> HResult {
         a.approved_at = Some(Utc::now());
     }
     a.approved_by = Some(actor);
-    let a = save_authz(&s.db, &a).await?;
+    // The status check above is a read; only the conditional claim decides.
+    let mut tx = s.db.begin().await?;
+    if !claim_pending(&mut tx, &a.id, &a.status).await? {
+        tx.rollback().await?;
+        return match status_now(&s, &a.id).await? {
+            None => fapi::http(404, "authorization not found"),
+            Some(st) => fapi::http(400, format!("authorization is {st}, not pending approval")),
+        };
+    }
+    let a = save_authz(&mut *tx, &a).await?;
+    tx.commit().await?;
     audit_actor(
         &s,
         &r,
@@ -1421,22 +1453,7 @@ async fn az_email_post(s: S, r: Req) -> HResult {
         Err(page) => return Ok(page),
         Ok(v) => v,
     };
-    let used_at = Utc::now();
     let now = Utc::now();
-    let mut tx = s.db.begin().await?;
-    sqlx::query("UPDATE za_authz_approval_tokens SET used_at = $2 WHERE id = $1")
-        .bind(&tok.id)
-        .bind(used_at)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "UPDATE za_authz_approval_tokens SET used_at = $3 WHERE authorization_id = $1 AND id <> $2 AND used_at IS NULL",
-    )
-    .bind(&authz.id)
-    .bind(&tok.id)
-    .bind(used_at)
-    .execute(&mut *tx)
-    .await?;
     if tok.action == "approve" {
         if authz.start_window(now).is_err() {
             return fapi::http(409, "access request has no duration");
@@ -1447,6 +1464,38 @@ async fn az_email_post(s: S, r: Req) -> HResult {
         authz.status = "rejected".into();
         authz.enabled = false;
     }
+    // The validation above is a read; two POSTs (a double click, two approvers) can both pass it.
+    // What decides is conditional: the request must still be pending (claimed first, so concurrent
+    // links for one request queue on its row instead of deadlocking on each other's tokens) and this
+    // token still unused. Losing either rolls everything back and answers with the page a later
+    // click gets ("Already used" / "Already handled").
+    let used_at = Utc::now();
+    let mut tx = s.db.begin().await?;
+    let mut decided = claim_pending(&mut tx, &authz.id, &authz.status).await?;
+    if decided {
+        decided = sqlx::query("UPDATE za_authz_approval_tokens SET used_at = $2 WHERE id = $1 AND used_at IS NULL")
+            .bind(&tok.id)
+            .bind(used_at)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 1;
+    }
+    if !decided {
+        tx.rollback().await?;
+        return Ok(match validate_email_token(&s, &token).await? {
+            Err(page) => page,
+            Ok(_) => html_page("Already used", "This approval link has already been used."),
+        });
+    }
+    sqlx::query(
+        "UPDATE za_authz_approval_tokens SET used_at = $3 WHERE authorization_id = $1 AND id <> $2 AND used_at IS NULL",
+    )
+    .bind(&authz.id)
+    .bind(&tok.id)
+    .bind(used_at)
+    .execute(&mut *tx)
+    .await?;
     authz.approved_by = Some(approver.id.clone());
     authz.approved_at = Some(now);
     let _ = &tok.authorization_id;
@@ -1693,7 +1742,17 @@ async fn ar_cancel(s: S, r: Req) -> HResult {
     }
     a.status = "cancelled".into();
     a.enabled = false;
-    let a = save_authz(&s.db, &a).await?;
+    // Conditional, like every decision: a cancel racing an approval must not both win.
+    let mut tx = s.db.begin().await?;
+    if !claim_pending(&mut tx, &a.id, "cancelled").await? {
+        tx.rollback().await?;
+        return match status_now(&s, &a.id).await? {
+            None => fapi::http(404, "access request not found"),
+            Some(st) => fapi::http(409, format!("access request is {st}, not pending")),
+        };
+    }
+    let a = save_authz(&mut *tx, &a).await?;
+    tx.commit().await?;
     audit_as(
         &s,
         Some(&uid),

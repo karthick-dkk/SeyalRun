@@ -18,6 +18,21 @@ def go(h, side, n, method, path, **kw):
     return h.obs(side, side.req(method, path, **kw), n)
 
 
+def race(side, calls):
+    """Fire [(method, path, req kwargs)] at the same moment, one thread (and connection) each; responses in order."""
+    import threading
+    gate = threading.Barrier(len(calls)); out = [None] * len(calls)
+    def one(i, method, path, kw):
+        gate.wait(timeout=30)
+        out[i] = side.req(method, path, **kw)
+    ths = [threading.Thread(target=one, args=(i, *c)) for i, c in enumerate(calls)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join(120)
+    return out
+
+
 def mine(o, side, key="name"):
     """Keep only this side's rows of a list response."""
     if isinstance(o.get("body"), list):
@@ -529,6 +544,70 @@ def _run(h, set_platform):
         cleanup(side)
         return o
     h.scenario("access requests", requests)
+
+    # ---------------------------------------------------------------- a decision is made once, whoever races
+    def once(side, n):
+        """Requests fired at the same instant from separate connections. Validation is a read, so before the
+        conditional claim both sides let several of them decide one authorization / spend one link."""
+        t = side.tag; o = []; A = acts[side.name]
+        adm, adm2, sup, sprt, usr = A("adm", real="admin"), A("adm2", real="admin"), A("sup", real="superadmin"), A("sprt", "admin", "support"), A("usr")
+        P = f"{V}/authorizations"; E = f"{P}/email-action?token="
+        set_mail_settings(); set_platform({"app_public_url": "https://sr.example"}); stub("/_mail")
+        mymail = lambda: [m for m in stub("/_mail") if any(f"-{t}@" in x for x in m["to"])]
+        base = {"name": f"pt-once-{t}", "user_ids": [A.id["usr"]], "host_ids": ["h1"]}
+        def pending(label):
+            r = side.req("POST", P, json={**base, "name": f"pt-once-{label}-{t}"}, **sprt)
+            return r.json()["id"], mymail()
+        status_of = lambda aid: (pg("select status from za_authorizations where id=$1", aid) or [{}])[0].get("status")
+        decisions = lambda aid: pg("select count(*) c from za_audit_logs where resource_id=$1 and result='success' and action in "
+                                   "('authorization.approve','authorization.reject','authorization.approve_via_email','authorization.reject_via_email','access_request.cancel')", aid)[0]["c"]
+        unused = lambda aid: pg("select count(*) c from za_authz_approval_tokens where authorization_id=$1 and used_at is null", aid)[0]["c"]
+        title = lambda r: (re.search(r"<title>(.*?)</title>", r.text) or [None, r.text[:80]])[1]
+        detail = lambda r: (r.json() or {}).get("detail") if isinstance(r.json(), dict) else r.text[:80]
+        # console: the same approval six times at once
+        a1, _ = pending("c1")
+        rs = race(side, [("POST", f"{P}/{a1}/approve", adm)] * 6)
+        o.append(["6 x approve", sorted(r.status for r in rs), sorted({str(detail(r)) for r in rs if r.status != 200}), status_of(a1), decisions(a1)])
+        # console: approve against reject, three each
+        a2, _ = pending("c2")
+        rs = race(side, [("POST", f"{P}/{a2}/approve", adm)] * 3 + [("POST", f"{P}/{a2}/reject", adm2)] * 3)
+        st = status_of(a2)
+        o.append(["approve x reject", sorted(r.status for r in rs), st in ("active", "rejected"),
+                  {detail(r) for r in rs if r.status != 200} == {f"authorization is {st}, not pending approval"}, decisions(a2)])
+        # one link, six clicks at once: one decision, the rest get the page a later click gets
+        a3, m3 = pending("e1"); L = _links(m3, "adm", t)
+        rs = race(side, [("POST", E + str(L.get("Approve")), {})] * 6)
+        o.append(["6 x one link", sorted(title(r) for r in rs), sorted(r.status for r in rs), status_of(a3), decisions(a3), unused(a3)])
+        o.append(["that link afterwards", go(h, side, n, "POST", E + str(L.get("Approve")))])
+        # three approvers' links for one request, opposite actions, two clicks each
+        a4, m4 = pending("e2")
+        toks = [_links(m4, "adm", t).get("Approve"), _links(m4, "adm2", t).get("Reject"), _links(m4, "sup", t).get("Approve")]
+        rs = race(side, [("POST", E + str(x), {}) for x in toks] * 2)
+        won = [title(r) for r in rs if str(title(r)).startswith("Request ")]
+        st = status_of(a4)
+        o.append(["3 links x 2", len(toks) == len(set(toks)) and None not in toks, sorted(r.status for r in rs), len(won),
+                  won[:1] == [{"active": "Request approved", "rejected": "Request rejected"}.get(st)],
+                  sorted({title(r) for r in rs if not str(title(r)).startswith("Request ")}), decisions(a4), unused(a4)])
+        # a link against the console
+        a5, m5 = pending("e3"); L = _links(m5, "sup", t)
+        rs = race(side, [("POST", E + str(L.get("Reject")), {})] * 3 + [("POST", f"{P}/{a5}/approve", adm)] * 3)
+        st = status_of(a5)
+        o.append(["link x console", st in ("active", "rejected"), sum(1 for r in rs[:3] if title(r) == "Request rejected") + sum(1 for r in rs[3:] if r.status == 200),
+                  decisions(a5)])
+        # a requester's cancel against the approval
+        a6 = uid()
+        pg("insert into za_authorizations (id, name, user_id, host_id, credential_id, actions, enabled, user_ids, host_ids, credential_ids, status, "
+           "request_kind, requested_by, request_duration_minutes, reason) values ($1,$2,$3,'h1','acc-1','[\"ssh\"]'::json,false,$4::text::json,'[\"h1\"]'::json,"
+           "'[\"acc-1\"]'::json,'pending_approval','user_request',$3,60,'race')", a6, f"pt-once-rq-{t}", A.id["usr"], json.dumps([A.id["usr"]]), write=True)
+        rs = race(side, [("POST", f"{V}/auth/access-requests/{a6}/cancel", usr)] * 3 + [("POST", f"{P}/{a6}/approve", adm)] * 3)
+        st = status_of(a6)
+        lost = {detail(r) for r in rs if r.status != 200}
+        o.append(["cancel x approve", sorted(r.status for r in rs).count(200), st in ("active", "cancelled"),
+                  lost <= {f"access request is {st}, not pending", f"authorization is {st}, not pending approval"}, len(lost), decisions(a6),
+                  authz_row(a6, n)["enabled"] == (st == "active")])
+        cleanup(side)
+        return o
+    h.scenario("a decision is made once (concurrent requests)", once)
 
     # ---------------------------------------------------------------- access reviews
     def reviews(side, n):

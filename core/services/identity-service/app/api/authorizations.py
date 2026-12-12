@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import HTMLResponse
 from libs.adminapproval import NOT_REQUIRED, is_admin_role
 from libs.hosttags import TagError, canonical_selectors
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..accessrequest import USER_REQUEST, guard_decision, start_window
@@ -140,6 +140,39 @@ async def list_authorizations(session: AsyncSession = Depends(get_session)):
     return result.scalars().all()
 
 
+async def claim_pending(session: AsyncSession, authz_id: str, new_status: str) -> bool:
+    """Take a still-pending authorization out of pending_approval, atomically.
+
+    Every path that decides one (approve/reject in the console, the e-mail links,
+    a requester's cancel) read the row, checked `status` in Python and wrote it
+    back unconditionally, so two requests racing each other both passed the check
+    and both decided. This single conditional UPDATE is the check: the database
+    lets exactly one of them change a pending row (it also holds the row lock
+    until the caller commits), and the loser sees 0 rows. The caller must roll
+    back and refuse on False, and write the rest of the decision in the same
+    transaction on True. no_autoflush: nothing may be written before the claim."""
+    with session.no_autoflush:
+        result = await session.execute(
+            update(ZAAuthorization)
+            .where(ZAAuthorization.id == authz_id, ZAAuthorization.status == "pending_approval")
+            .values(status=new_status)
+            .execution_options(synchronize_session=False)
+        )
+    return result.rowcount == 1
+
+
+async def _refuse_not_pending(session: AsyncSession, authz_id: str) -> HTTPException:
+    """The claim lost: roll the request's work back and answer what a request
+    arriving after the winner would have been told."""
+    await session.rollback()
+    current = (await session.execute(
+        select(ZAAuthorization.status).where(ZAAuthorization.id == authz_id)
+    )).scalar_one_or_none()
+    if current is None:
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="authorization not found")
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"authorization is {current}, not pending approval")
+
+
 async def _validate_email_token(
     session: AsyncSession, token: str,
 ) -> tuple[ZAAuthorizationApprovalToken | None, ZAAuthorization | None, ZAUser | None, HTMLResponse | None]:
@@ -238,7 +271,31 @@ async def authorization_email_action_confirm(token: str, session: AsyncSession =
     if error is not None:
         return error
 
-    tok.used_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    if tok.action == "approve":
+        start_window(authz, now)
+    # The validation above is a read; two POSTs (a double click, two approvers)
+    # can both pass it. What decides is conditional: the request must still be
+    # pending (claim_pending — first, so concurrent links for one request queue
+    # on its row instead of deadlocking on each other's tokens) and this token
+    # still unused. Losing either rolls everything back and answers with the page
+    # a later click gets ("Already used" / "Already handled").
+    used_at = datetime.now(timezone.utc)
+    decided = await claim_pending(session, authz.id, "active" if tok.action == "approve" else "rejected")
+    if decided:
+        with session.no_autoflush:
+            burned = await session.execute(
+                update(ZAAuthorizationApprovalToken)
+                .where(ZAAuthorizationApprovalToken.id == tok.id, ZAAuthorizationApprovalToken.used_at.is_(None))
+                .values(used_at=used_at)
+                .execution_options(synchronize_session=False)
+            )
+        decided = burned.rowcount == 1
+    if not decided:
+        await session.rollback()
+        _, _, _, error = await _validate_email_token(session, token)
+        return error or _html_page("Already used", "This approval link has already been used.")
+    tok.used_at = used_at
     # Burn every other still-pending token for this request (both actions, every
     # recipient) so a stale email link can't act on a request someone already decided.
     others = await session.execute(
@@ -251,9 +308,7 @@ async def authorization_email_action_confirm(token: str, session: AsyncSession =
     for other in others.scalars().all():
         other.used_at = tok.used_at
 
-    now = datetime.now(timezone.utc)
     if tok.action == "approve":
-        start_window(authz, now)
         authz.status, authz.enabled = "active", True
     else:
         authz.status, authz.enabled = "rejected", False
@@ -456,6 +511,9 @@ async def approve_authorization(
 
     now = datetime.now(timezone.utc)
     start_window(authz, now)
+    # The status check above is a read; only the conditional claim decides.
+    if not await claim_pending(session, authz_id, "active"):
+        raise await _refuse_not_pending(session, authz_id)
     authz.status = "active"
     authz.enabled = True
     authz.approved_by = actor_id
@@ -494,6 +552,8 @@ async def reject_authorization(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="the requester cannot reject their own authorization")
     guard_decision(authz, actor_id)
 
+    if not await claim_pending(session, authz_id, "rejected"):
+        raise await _refuse_not_pending(session, authz_id)
     authz.status = "rejected"
     authz.enabled = False
     authz.approved_by = actor_id
