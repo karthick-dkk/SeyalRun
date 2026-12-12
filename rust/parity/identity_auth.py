@@ -384,6 +384,36 @@ def run(h):
         r = VL(nxt)
         out.append(st(r))
         ok("after the lock a correct code works again", r.status == 200, r.text)
+        # 4b) admin Unlock (the login lockout's) lifts the TOTP lock too: lock again, a correct code is 429,
+        #     the admin unlocks by username (any case). The lock and the counter are gone, the spent steps are
+        #     not: the code accepted in 4) is still refused as a replay, a fresh (never used) code verifies.
+        mark = audit_mark()
+        bad = [VL("000000") for _ in range(5)]
+        before = VL(nxt)
+        ADM = dict(user="00000000-0000-4000-8000-0000000000ad", role="admin", name="pt-unlock-admin")
+        denied = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", user=uid, role="user", name=u)
+        still = [rd.exists(f"totp_lock:{uid}"), rd.exists(f"totp_used:{uid}:{nstep}")]
+        un = side.req("POST", f"/api/v1/users/lockouts/{u.upper()}/unlock", **ADM)
+        state = [rd.exists(f"totp_lock:{uid}"), rd.exists(f"totp_fail:{uid}"), rd.exists(f"totp_used:{uid}:{nstep}")]
+        replay = VL(nxt)
+        # steps step-1, step and nstep are spent; nstep+1 is not, and is acceptable once the clock is in nstep
+        while int(time.time()) // 30 < nstep:
+            time.sleep(0.5)
+        totp_settle(5)
+        fresh = VL(totp_now(SEC, nstep + 1 - int(time.time()) // 30))
+        out.append([[st(r) for r in bad], st(before), denied.status, still, un.status, sorted(un.json() or {}), (un.json() or {}).get("cleared"), state, st(replay), st(fresh)])
+        ok("locked again: a correct code answers 429", [r.status for r in bad] == [401] * 5 and before.status == 429, [r.status for r in bad] + [before.status])
+        ok("a non-admin cannot unlock, and nothing is cleared", denied.status == 403 and still == [1, 1], [denied.status, still])
+        ok("admin unlock clears the TOTP lock and the failure counter, not the spent steps", un.status == 200 and state == [0, 0, 1], [un.status, un.text[:120], state])
+        ok("right after admin unlock an already-used code is still refused as invalid", replay.status == 401 and replay.json() == {"detail": "invalid code"}, replay.text)
+        ok("after admin unlock a fresh correct code verifies", fresh.status == 200, fresh.text)
+        aud = [a for a in audit_since(mark, n, "user.login_unlock")]
+        out.append([[a["action"], a["resource_type"], a["result"], sorted(a["details"]), a["details"].get("rows_cleared")] for a in aud])
+        ok("the unlock is audited as before (one user.login_unlock row)", len(aud) == 1 and aud[0]["result"] == "success" and sorted(aud[0]["details"]) == ["rows_cleared", "username"], aud)
+        # another user's TOTP state is not touched by the unlock
+        rd.set(f"totp_lock:{uid}-other", "1", ex=60)
+        side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)
+        out.append(rd.exists(f"totp_lock:{uid}-other")); rd.delete(f"totp_lock:{uid}-other")
         # 5) enrolment (/mfa/enable answers 400 for a wrong code) is behind the same lock
         uid2, u2 = mkuser(side, "pt-tguard2")
         H2 = dict(user=uid2, role="user", name=u2)
@@ -440,6 +470,10 @@ def run(h):
                      "hd": b64json(hd), "pl": re.sub(rb"\d{10}", b"T", b64json(pl)).replace(uid.encode(), b"UID").replace(u.encode(), b"UNAME")}
             out.append(o)
         out.append(h.obs(side, side.req("POST", A + "/link-token", json={}), n))
+        # the caller is loaded: an unknown id gets no token (404, as on every other signed-in route)
+        r = side.req("POST", A + "/link-token", json={}, user="00000000-0000-4000-8000-00000000dead", role="admin", name="pt-ghost")
+        out.append(h.obs(side, r, n))
+        h.check(f"link-token: unknown caller refused with 404 on {side.name}", r.status == 404 and r.json() == {"detail": "user not found"}, r.text[:200])
         return out
     h.scenario("setup/complete + link-token", misc)
 
@@ -561,7 +595,8 @@ def run(h):
                  ("mfa/setup", "POST", "/mfa/setup", None),
                  ("mfa/setup-email", "POST", "/mfa/setup-email", None),
                  ("mfa/status", "GET", "/mfa/status", None),
-                 ("setup/complete", "POST", "/setup/complete", None)]
+                 ("setup/complete", "POST", "/setup/complete", None),
+                 ("link-token", "POST", "/link-token", {"action": "terminal", "host_id": "h1"})]
         for label, method, path, body in calls:
             mark = audit_mark()
             r = side.req(method, A + path, json=body, **H)

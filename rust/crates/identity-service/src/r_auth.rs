@@ -315,6 +315,19 @@ fn totp_locked_detail(seconds: i64) -> String {
     format!("too many failed attempts; try again in {seconds}s")
 }
 
+/// `admin_clear`: admin Unlock lifts the TOTP lock and forgets the failures
+/// (r_users::unlock_login_lockout). The spent time steps (totp_used) stay: a code that was already
+/// accepted is still refused after an unlock.
+pub(crate) async fn totp_admin_clear(s: &S, user_id: &str) -> Res<()> {
+    let mut c = sessions::redis(s).await?;
+    let _: i64 = redis::cmd("DEL")
+        .arg(totp_fail_key(user_id))
+        .arg(totp_lock_key(user_id))
+        .query_async(&mut c)
+        .await?;
+    Ok(())
+}
+
 /// `RESERVE_LUA` (app/_totpguard.py, verbatim): one attempt is reserved, atomically, BEFORE its
 /// code is looked at. -> {0, seconds left} locked | {n, 0} attempt n | {n, 1} attempt n is the
 /// last one: the lock is set now, the counter dropped.
@@ -1413,9 +1426,10 @@ async fn link_token(s: S, r: Req) -> HResult {
     f.done()?;
     let _ = &body;
     let (action, host_id, zbx, tpl) = (action.unwrap(), host_id.unwrap(), zbx.unwrap(), tpl.unwrap());
-    let Some(uid) = r.header("x-user-id").filter(|v| !v.is_empty()) else {
-        return fapi::http(401, "not authenticated");
-    };
+    // Unknown or deactivated caller: refused like every other signed-in route. The claims below
+    // are unchanged (still the gateway's headers).
+    require_user(&s, &r).await?;
+    let uid = r.header("x-user-id").unwrap_or_default();
     let now = sessions::now();
     let mut claims = Map::new();
     claims.insert("sub".into(), json!(uid));
@@ -1598,6 +1612,28 @@ mod tests {
         assert_eq!(totp_used_key("u1", 58_000_001), "totp_used:u1:58000001");
         assert_eq!(totp_locked_detail(899), "too many failed attempts; try again in 899s");
         assert!(TOTP_USED_TTL >= 90);
+    }
+
+    /// Admin Unlock clears the lock and the counter, never the spent steps (replay protection).
+    #[test]
+    fn totp_admin_clear_keeps_spent_steps() {
+        let src = include_str!("r_auth.rs");
+        let f = src.split("async fn totp_admin_clear(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(f.contains("totp_fail_key(user_id)") && f.contains("totp_lock_key(user_id)"));
+        assert!(!f.contains("totp_used_key") && !f.contains("SCAN"));
+        let users = include_str!("r_users.rs");
+        let body = users.split("async fn unlock_login_lockout").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("lockout::clear_username(") && body.contains("r_auth::totp_admin_clear("));
+        assert!(body.find("totp_admin_clear(").unwrap() < body.find("\"user.login_unlock\"").unwrap());
+    }
+
+    /// /auth/link-token loads the caller through require_user (unknown => 404, disabled => 403)
+    /// before any token is signed.
+    #[test]
+    fn link_token_refuses_unknown_and_disabled_callers() {
+        let src = include_str!("r_auth.rs");
+        let body = src.split("async fn link_token(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.find("require_user(&s, &r).await?").unwrap() < body.find("util::jwt_hs256(").unwrap());
     }
 
     /// The lock check, the count and the lock are one script (one Redis step), and the source

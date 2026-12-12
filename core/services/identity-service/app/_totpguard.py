@@ -104,3 +104,10 @@ async def clear_failures(redis, user_id: str, *, unlock: bool = False) -> None:
         await redis.delete(fail_key(user_id), lock_key(user_id))
     else:
         await redis.delete(fail_key(user_id))
+
+
+async def admin_clear(redis, user_id: str) -> None:
+    """Admin Unlock: lift the TOTP lock and forget the failures (the login lockout's Unlock
+    calls this). The spent time steps (totp_used) stay: a code that was already accepted is
+    still refused after an unlock."""
+    await redis.delete(fail_key(user_id), lock_key(user_id))

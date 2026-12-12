@@ -30,7 +30,7 @@ MODELS_PY = (APP / "models.py").read_text()
 
 def _func(src: str, name: str) -> str:
     """Source of one top-level (async) function."""
-    m = re.search(rf"^(?:async )?def {name}\(.*?(?=^(?:@|async def |def |class |# ── ))", src, re.S | re.M)
+    m = re.search(rf"^(?:async )?def {name}\(.*?(?=^(?:@|async def |def |class |# ── )|\Z)", src, re.S | re.M)
     assert m, f"{name} not found"
     return m.group(0)
 
@@ -275,7 +275,8 @@ def test_a_disabled_account_is_refused_wherever_the_caller_is_loaded():
     assert req.index("await _refuse_disabled(") < req.index("return user")
     handlers = ("change_password", "mfa_status", "mfa_setup", "mfa_setup_email", "mfa_enable",
                 "mfa_disable_request_code", "mfa_disable", "mfa_verify_login", "mfa_resend",
-                "mfa_reveal_request_code", "mfa_verify", "elevate_request_code", "elevate_verify", "setup_complete")
+                "mfa_reveal_request_code", "mfa_verify", "elevate_request_code", "elevate_verify", "setup_complete",
+                "create_link_token")
     for handler in handlers:
         body = _func(AUTH_PY, handler)
         assert "await _require_user(session, x_user_id, request)" in body, handler
@@ -286,6 +287,50 @@ def test_a_disabled_account_is_refused_wherever_the_caller_is_loaded():
     assert AUTH_PY.count("await _require_user(") == len(handlers)
     # X-User-Id is turned into a ZAUser nowhere else in this module
     assert AUTH_PY.count("ZAUser.id == user_id") == 1 and "session.get(ZAUser" not in AUTH_PY
+
+
+def test_link_token_loads_the_caller_and_changes_nothing_else():
+    """/auth/link-token used to sign a token for whatever X-User-Id said: a deactivated (or
+    deleted) account still got one. The shared check now runs first; the claims are as before."""
+    body = _func(AUTH_PY, "create_link_token")
+    assert "session: AsyncSession = Depends(get_session)" in body
+    assert body.index("await _require_user(session, x_user_id, request)") < body.index("claims: dict") < body.index("pyjwt.encode(")
+    # no second, private wording for the refusal: 401/404/403 all come from _require_user
+    assert "HTTPException" not in body
+    for claim in ('"sub":      x_user_id', '"username": x_user_name or ""', '"role":     x_user_role or "user"',
+                  '"lt":       True', '"exp":      now + 600'):
+        assert claim in body, claim
+
+
+def test_admin_unlock_lifts_the_totp_lock_but_keeps_spent_steps(guard):
+    r = FakeRedis()
+    step = 58_000_000
+    assert run(guard.claim_step(r, "u1", step)) is True              # a code already accepted
+    assert [fail(guard, r)[1] for _ in range(5)] == [False] * 4 + [True]
+    assert fail(guard, r) == (900, False)                             # locked: a correct code is not looked at
+    run(guard.reserve_attempt(r, "u2", **LIMITS)); run(guard.claim_step(r, "u2", step))
+    run(guard.admin_clear(r, "u1"))
+    assert sorted(k for k in r.data if k.split(":")[1] == "u1") == ["totp_used:u1:58000000"]
+    # right away: an attempt is reserved (first of a fresh window) and a fresh code is accepted
+    assert run(guard.reserve_attempt(r, "u1", **LIMITS)) == (None, False)
+    assert r.data["totp_fail:u1"][0] == "1"
+    assert run(guard.claim_step(r, "u1", step + 1)) is True
+    # ... but the code that was already accepted is still a replay
+    assert run(guard.claim_step(r, "u1", step)) is False
+    # another user's state is untouched
+    assert r.data["totp_fail:u2"][0] == "1" and "totp_used:u2:58000000" in r.data
+    src = _func((APP / "_totpguard.py").read_text(), "admin_clear")
+    assert "used_key" not in src and "scan" not in src
+
+
+def test_admin_unlock_route_clears_the_totp_guard_and_adds_no_account_lock():
+    body = USERS_PY.split("async def unlock_login_lockout", 1)[1].split("@router.", 1)[0]
+    assert body.index("await clear_username(session, username)") < body.index("await guard.admin_clear(redis_client, uid)") \
+        < body.index('action="user.login_unlock"')
+    assert "func.lower(ZAUser.username) == (username or \"\").lower()" in body
+    # still only a throttle being removed: nothing is written to the account, the audit row is as before
+    assert "is_active" not in body and "session.add(" not in body
+    assert 'details={"username": username, "rows_cleared": removed}' in body
 
 
 def test_deactivation_ends_sessions_and_elevation(load_module):

@@ -773,6 +773,15 @@ async fn unlock_login_lockout(s: S, r: Req) -> HResult {
     let username = r.param(0).to_string();
     let a = actor(&r);
     let removed = lockout::clear_username(&s, &username).await?;
+    // The TOTP guard's lock and failure counter too (not the spent steps: a used code stays
+    // refused), for the account(s) with that username, matched as the lockout is keyed: lowercased.
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM za_users WHERE lower(username) = lower($1) ORDER BY id")
+        .bind(&username)
+        .fetch_all(&s.db)
+        .await?;
+    for uid in &ids {
+        crate::r_auth::totp_admin_clear(&s, uid).await?;
+    }
     log(
         &s,
         &a,

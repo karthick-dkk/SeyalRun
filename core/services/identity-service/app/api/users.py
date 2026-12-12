@@ -693,9 +693,21 @@ async def unlock_login_lockout(
 ):
     """Admin unlock: clears every IP row of the username's lockout state. This is not an
     account-wide lock/unlock - it only removes the throttle."""
+    # (Docstring = the OpenAPI description, kept as published.) The TOTP guard's lock and
+    # failure counter of the account(s) with that username are cleared as well; the spent
+    # time steps are not, so an already-used code stays refused.
+    from sqlalchemy import func
+
+    from .. import _totpguard as guard
     from .._lockout import clear_username
 
     removed = await clear_username(session, username)
+    # The lockout is keyed by the lowercased username; match the account(s) the same way.
+    ids = (await session.execute(
+        select(ZAUser.id).where(func.lower(ZAUser.username) == (username or "").lower()).order_by(ZAUser.id)
+    )).scalars().all()
+    for uid in ids:
+        await guard.admin_clear(redis_client, uid)
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="user.login_unlock",
         resource_type="user", resource_id=username, details={"username": username, "rows_cleared": removed},

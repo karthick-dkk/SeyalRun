@@ -1014,6 +1014,7 @@ class LinkTokenResponse(BaseModel):
 async def create_link_token(
     payload: LinkTokenRequest,
     request: Request,
+    session: AsyncSession = Depends(get_session),
     x_user_id:   str | None = Header(default=None, alias="X-User-Id"),
     x_user_name: str | None = Header(default=None, alias="X-User-Name"),
     x_user_role: str | None = Header(default=None, alias="X-User-Role"),
@@ -1027,8 +1028,9 @@ async def create_link_token(
     The client decodes (not verifies) the JWT payload to read target params.
     The server enforces authorization when the SSH session or job is created.
     """
-    if not x_user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not authenticated")
+    # Unknown or deactivated caller: refused like every other signed-in route. The claims
+    # below are unchanged (still the gateway's headers).
+    await _require_user(session, x_user_id, request)
 
     settings = get_settings()
     now = int(time.time())
