@@ -144,6 +144,7 @@ def test_session_deleted_mid_request_is_refused_and_not_written_back(security):
 
 
 def test_session_created_at_or_before_the_revocation_marker_is_refused(security):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     sec, r = security
     now = int(time.time())
     cases = {  # token: (user, created_at, marker, survives)
@@ -175,6 +176,7 @@ def test_session_created_at_or_before_the_revocation_marker_is_refused(security)
 # ───────────────────────── identity-service: revoke_user ─────────────────────────
 
 def test_revoke_user_stamps_the_marker_before_it_walks_the_sessions(load_module):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_marker")
     r = FakeRedis()
     r.data.update({"session:a": _blob("u1", 1), "session:b": _blob("u2", 1)})
@@ -194,6 +196,7 @@ def test_revoke_user_stamps_the_marker_before_it_walks_the_sessions(load_module)
 
 
 def test_a_session_minted_during_the_walk_is_dead_at_the_gateway(security, load_module):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     """End to end over one fake Redis: identity's revoke_user, then the gateway's lookup of a
     session of that user the walk never saw (written after the SCAN passed it)."""
     sec, r = security
@@ -221,6 +224,7 @@ def _mint(sessions, r, uid="u1", active=True, single=False, on_check=None):
 
 
 def test_create_session_refuses_and_deletes_when_the_account_is_disabled_by_then(load_module):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_mint")
     r = FakeRedis()
     tok = _mint(sessions, r)
@@ -255,6 +259,7 @@ def test_create_session_refuses_and_deletes_when_the_account_is_disabled_by_then
 
 
 def test_the_login_that_races_a_deactivation_never_holds_a_working_session(security, load_module):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     """Every interleaving of mint (read gen, write key, re-read is_active) with a deactivation
     (commit is_active=false, then revoke_user: bump gen, walk). `db` is the committed row."""
     sec, r = security
@@ -294,6 +299,7 @@ def test_the_login_that_races_a_deactivation_never_holds_a_working_session(secur
 
 
 def test_generation_counter_is_exact_inside_one_second(security, load_module):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     """The time marker cannot tell a login just before a revocation from one just after it in
     the same second. The generation can: revoke, re-enable, log in again, all at once."""
     sec, r = security

@@ -344,6 +344,7 @@ def test_admin_unlock_route_clears_the_totp_guard_and_adds_no_account_lock():
 
 
 def test_deactivation_ends_sessions_and_elevation(load_module):
+    pytest.importorskip("redis")  # identity sessions.py imports it; CI keeps minimal deps
     sessions = load_module("services/identity-service/app/sessions.py", "za_sessions_revoke")
 
     class R(FakeRedis):
