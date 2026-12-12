@@ -19,7 +19,6 @@ hex = "0.4"
 base64 = "0.22"
 flate2 = "1"
 tar = "0.4"
-zip = { version = "2", default-features = false, features = ["deflate"] }
 bzip2 = "0.4"
 csv = "1"
 quick-xml = "0.30"
