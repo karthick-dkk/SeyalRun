@@ -1624,6 +1624,13 @@ mod tests {
         let users = include_str!("r_users.rs");
         let body = users.split("async fn unlock_login_lockout").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(body.contains("lockout::clear_username(") && body.contains("r_auth::totp_admin_clear("));
+        // never the caller's own TOTP lock; a superadmin's only by a superadmin, refused before
+        // anything (login lockout rows included) is cleared
+        let at = |n: &str| body.find(n).unwrap_or_else(|| panic!("{n}"));
+        assert!(at("a.id.as_deref() != Some(uid.as_str())") < at("guard_superadmin_target(is_super, &a.role)?"));
+        assert!(at("guard_superadmin_target(is_super, &a.role)?") < at("lockout::clear_username("));
+        assert!(at("lockout::clear_username(") < at("for uid in &others {\n        crate::r_auth::totp_admin_clear("));
+        assert_eq!(body.matches("totp_admin_clear(").count(), 1);
         assert!(body.find("totp_admin_clear(").unwrap() < body.find("\"user.login_unlock\"").unwrap());
     }
 

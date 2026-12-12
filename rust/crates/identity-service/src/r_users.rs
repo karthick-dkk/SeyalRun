@@ -772,14 +772,22 @@ async fn unlock_login_lockout(s: S, r: Req) -> HResult {
     authdeps::require_admin(&r)?;
     let username = r.param(0).to_string();
     let a = actor(&r);
-    let removed = lockout::clear_username(&s, &username).await?;
     // The TOTP guard's lock and failure counter too (not the spent steps: a used code stays
     // refused), for the account(s) with that username, matched as the lockout is keyed: lowercased.
+    // Never the caller's own account (a TOTP-locked admin must not lift their own lock and keep
+    // guessing; their login lockout rows are cleared as before), and a superadmin's only by a
+    // superadmin - refused before anything is cleared, so the action is never half done.
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM za_users WHERE lower(username) = lower($1) ORDER BY id")
         .bind(&username)
         .fetch_all(&s.db)
         .await?;
-    for uid in &ids {
+    let others: Vec<&String> = ids.iter().filter(|uid| a.id.as_deref() != Some(uid.as_str())).collect();
+    for uid in &others {
+        let is_super = rbac::effective_roles(&s, uid).await?.iter().any(|x| x == "superadmin");
+        guard_superadmin_target(is_super, &a.role)?;
+    }
+    let removed = lockout::clear_username(&s, &username).await?;
+    for uid in &others {
         crate::r_auth::totp_admin_clear(&s, uid).await?;
     }
     log(

@@ -414,6 +414,42 @@ def run(h):
         rd.set(f"totp_lock:{uid}-other", "1", ex=60)
         side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)
         out.append(rd.exists(f"totp_lock:{uid}-other")); rd.delete(f"totp_lock:{uid}-other")
+        # 4c) who may lift whose TOTP lock. Self: an admin unlocking their OWN username gets the login lockout
+        #     rows cleared as before, but their TOTP lock and counter stay (no unlocking yourself to keep guessing).
+        rows = lambda name: pg("select count(*) c from za_login_attempts where key like $1", f"{name.lower()}|%")[0]["c"]
+        def lock_by_hand(x, name):
+            rd.set(f"totp_lock:{x}", "1", ex=600); rd.set(f"totp_fail:{x}", "3", ex=600)
+            side.req("POST", A + "/login", json={"username": name, "password": "bad"}, ip=ip)
+        lock_by_hand(uid, u)
+        r = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **H)
+        state = [rows(u), rd.exists(f"totp_lock:{uid}"), rd.get(f"totp_fail:{uid}")]
+        out.append([h.obs(side, r, n), state])
+        ok("self-unlock clears the login lockout rows but leaves the caller's own TOTP lock and counter", r.status == 200 and r.json().get("cleared") == 1 and state == [0, 1, "3"], [r.status, r.text[:120], state])
+        r = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)       # another admin does lift it
+        state = [rd.exists(f"totp_lock:{uid}"), rd.exists(f"totp_fail:{uid}")]
+        out.append([r.status, state])
+        ok("another admin clears a normal user's TOTP lock", r.status == 200 and state == [0, 0], [r.status, state])
+        #     A superadmin's lock: a plain admin is refused (403, the wording of the other user actions) and
+        #     NOTHING is cleared, login lockout rows included; a superadmin clears it.
+        sid, su = mkuser(side, "pt-tguard-sa", roles=("superadmin",), mfa="totp", totp_secret=SEC)
+        lock_by_hand(sid, su)
+        mark = audit_mark()
+        r = side.req("POST", f"/api/v1/users/lockouts/{su.upper()}/unlock", **ADM)
+        state = [rows(su), rd.exists(f"totp_lock:{sid}"), rd.get(f"totp_fail:{sid}"), len(audit_since(mark, n, "user.login_unlock"))]
+        out.append([h.obs(side, r, n), state])
+        ok("a non-superadmin cannot unlock a superadmin: 403, nothing cleared, nothing audited",
+           r.status == 403 and r.json() == {"detail": "only a superadmin may modify a superadmin account"} and state == [1, 1, "3", 0], [r.status, r.text[:160], state])
+        r = side.req("POST", f"/api/v1/users/lockouts/{su}/unlock", user="00000000-0000-4000-8000-0000000000ae", role="superadmin", name="pt-unlock-super")
+        state = [rows(su), rd.exists(f"totp_lock:{sid}"), rd.exists(f"totp_fail:{sid}"), len(audit_since(mark, n, "user.login_unlock"))]
+        out.append([r.status, (r.json() or {}).get("cleared"), state])
+        ok("a superadmin clears a superadmin's login lockout and TOTP lock", r.status == 200 and state == [0, 0, 0, 1], [r.status, r.text[:120], state])
+        #     ... and a superadmin's own TOTP lock stays on self-unlock too
+        lock_by_hand(sid, su)
+        r = side.req("POST", f"/api/v1/users/lockouts/{su}/unlock", user=sid, role="superadmin", name=su)
+        state = [rows(su), rd.exists(f"totp_lock:{sid}")]
+        out.append([r.status, state])
+        ok("a superadmin cannot lift their own TOTP lock either", r.status == 200 and state == [0, 1], [r.status, state])
+        totp_reset(sid)
         # 5) enrolment (/mfa/enable answers 400 for a wrong code) is behind the same lock
         uid2, u2 = mkuser(side, "pt-tguard2")
         H2 = dict(user=uid2, role="user", name=u2)

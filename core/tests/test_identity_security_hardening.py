@@ -327,6 +327,16 @@ def test_admin_unlock_route_clears_the_totp_guard_and_adds_no_account_lock():
     body = USERS_PY.split("async def unlock_login_lockout", 1)[1].split("@router.", 1)[0]
     assert body.index("await clear_username(session, username)") < body.index("await guard.admin_clear(redis_client, uid)") \
         < body.index('action="user.login_unlock"')
+    # never the caller's own TOTP lock (a locked admin must not unlock themselves and keep guessing) ...
+    assert "others = [uid for uid in ids if uid != actor_id]" in body
+    assert body.count("guard.admin_clear(") == 1
+    assert "for uid in others:\n        await guard.admin_clear(redis_client, uid)" in body
+    # ... and a superadmin's only by a superadmin: the shared guard, before anything is cleared
+    g = "for uid in others:\n        _guard_superadmin_target(await _target_is_superadmin(session, uid), actor_role)"
+    assert body.index("others = [") < body.index(g) < body.index("await clear_username(session, username)")
+    assert 'actor_role = request.headers.get("x-user-role") or "user"' in body
+    # the role is not a new Header parameter: the published OpenAPI of the route is unchanged
+    assert "X-User-Role" not in body.split('"""', 1)[0]
     assert "func.lower(ZAUser.username) == (username or \"\").lower()" in body
     # still only a throttle being removed: nothing is written to the account, the audit row is as before
     assert "is_active" not in body and "session.add(" not in body

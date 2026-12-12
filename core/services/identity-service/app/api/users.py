@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Header, status
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -687,6 +687,7 @@ async def list_login_lockouts(session: AsyncSession = Depends(get_session)):
 @router.post("/users/lockouts/{username}/unlock", dependencies=[Depends(require_admin)])
 async def unlock_login_lockout(
     username: str,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
@@ -695,18 +696,27 @@ async def unlock_login_lockout(
     account-wide lock/unlock - it only removes the throttle."""
     # (Docstring = the OpenAPI description, kept as published.) The TOTP guard's lock and
     # failure counter of the account(s) with that username are cleared as well; the spent
-    # time steps are not, so an already-used code stays refused.
+    # time steps are not, so an already-used code stays refused. Two limits on that part:
+    #  - never the caller's own account: a signed-in, TOTP-locked admin must not be able to
+    #    lift their own lock and keep guessing (their login lockout rows are cleared as before);
+    #  - a superadmin's only by a superadmin (_guard_superadmin_target), refused before
+    #    anything is cleared so the action is never half done.
     from sqlalchemy import func
 
     from .. import _totpguard as guard
     from .._lockout import clear_username
 
-    removed = await clear_username(session, username)
+    # X-User-Role read from the request (not a Header parameter: the published OpenAPI is unchanged).
+    actor_role = request.headers.get("x-user-role") or "user"
     # The lockout is keyed by the lowercased username; match the account(s) the same way.
     ids = (await session.execute(
         select(ZAUser.id).where(func.lower(ZAUser.username) == (username or "").lower()).order_by(ZAUser.id)
     )).scalars().all()
-    for uid in ids:
+    others = [uid for uid in ids if uid != actor_id]
+    for uid in others:
+        _guard_superadmin_target(await _target_is_superadmin(session, uid), actor_role)
+    removed = await clear_username(session, username)
+    for uid in others:
         await guard.admin_clear(redis_client, uid)
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="user.login_unlock",
