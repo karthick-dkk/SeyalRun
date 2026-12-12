@@ -1,0 +1,6 @@
+# Scoped, reasoned scan exceptions. Anything not listed here still fails the scan.
+misconfigurations:
+  - id: AVD-DS-0002
+    paths:
+      - "rust/dev/Dockerfile"
+    statement: "Developer/parity image for the Rust port (never published or deployed); it builds into mounted volumes as root. Every shipped image runs as a non-root USER."
