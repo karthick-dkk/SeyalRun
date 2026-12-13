@@ -580,12 +580,12 @@ onMounted(() => { loadAll() })
 /* The name is the column people scan, so it takes the table's slack instead of
    being pinned to 180px while several hundred pixels sit empty to its right.
    Every other column is fixed or min-width, so this is the only one that grows. */
-.col-name   { width: auto; min-width: 200px; }
-.col-ip     { width: 130px; max-width: 130px; }
+.col-name   { width: auto; min-width: 140px; }
+.col-ip     { width: 110px; max-width: 110px; }
 .col-port   { width: 54px; }
-.col-gw       { min-width: 160px; }
-.col-creds  { min-width: 110px; }
-.col-actions { width: 96px; }
+.col-gw       { min-width: 120px; }
+.col-creds  { min-width: 90px; }
+.col-actions { width: auto; min-width: 184px; }
 
 /* ── Name cell ─────────────────────────────────────────────────────────── */
 .col-name { display: table-cell; }
@@ -674,7 +674,8 @@ onMounted(() => { loadAll() })
 .hv-tag-user { background: rgba(34,197,94,0.18); color: var(--accent); }
 
 /* ── Action buttons ─────────────────────────────────────────────────────── */
-.hv-actions { display: flex; gap: 5px; }
+.hv-actions { white-space: nowrap; }
+.hv-actions .hv-btn + .hv-btn { margin-left: 5px; }
 .hv-btn {
   padding: 4px 8px;
   border-radius: 4px;
@@ -811,9 +812,10 @@ onMounted(() => { loadAll() })
 .hv-sess-badge--error      { background: rgba(210,153,34,0.2); color: var(--warn); }
 .hv-sess-badge--expired    { background: rgba(210,153,34,0.2); color: var(--warn); }
 .hv-btn-play { text-decoration: none; }
-.hv-tag-group { background: rgba(31, 111, 235, .16); color: #79c0ff; }
-.col-groups { min-width: 120px; }
-.col-tags { min-width: 140px; }
+/* --link is the readable blue in both themes (the old fixed #79c0ff was pale on the light surface, ~2.4:1) */
+.hv-tag-group { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--link); }
+.col-groups { min-width: 100px; }
+.col-tags { min-width: 120px; }
 .hv-search-tag { max-width: 260px; }
 .hv-input-bad { border-color: var(--bad, #f87171) !important; }
 </style>
