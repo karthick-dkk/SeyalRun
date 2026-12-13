@@ -580,10 +580,11 @@ onMounted(() => { loadAll() })
 /* The name is the column people scan, so it takes the table's slack instead of
    being pinned to 180px while several hundred pixels sit empty to its right.
    Every other column is fixed or min-width, so this is the only one that grows. */
-.col-name   { width: auto; min-width: 140px; }
-.col-ip     { width: 110px; max-width: 110px; }
+.col-name   { width: auto; min-width: 120px; }
+/* .hv-mono (below) also sets max-width: 130px, so this needs the extra specificity to win */
+.hv-table td.col-ip, .hv-table th.col-ip { width: 110px; max-width: 110px; }
 .col-port   { width: 54px; }
-.col-gw       { min-width: 120px; }
+.col-gw       { min-width: 90px; }
 .col-creds  { min-width: 90px; }
 .col-actions { width: auto; min-width: 184px; }
 
