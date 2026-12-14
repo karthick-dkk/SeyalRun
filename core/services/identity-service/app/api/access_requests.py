@@ -7,12 +7,15 @@ signed-in role (api-gateway rbac._ALWAYS); PATs are refused there (no token
 scope maps to "auth"), so an agent cannot file requests in its owner's name.
 
 Note on headers: for a non-GET under /auth the gateway VOUCHES X-User-Role up to
-"admin" (rbac.downstream_role). Nothing here reads a role header — the only role
-question ("does this caller see every host?") is answered from the database.
+"admin" (rbac.downstream_role). Nothing here reads a role header — the role
+questions ("does this caller see every host?", "is this caller a superadmin?")
+are answered from the database.
 
 A request becomes a za_authorizations row (request_kind = "user_request",
 status pending_approval, enabled False), approved or rejected in the existing
-Approvals → Access rules flow. app/accessrequest.py holds what both sides share.
+Approvals → Access rules flow. The one exception: a superadmin's own request is
+the same row approved on creation, by themselves, audited as such; it never
+enters the queue. Admin, support and every other role wait like any user. app/accessrequest.py holds what both sides share.
 """
 
 from __future__ import annotations
@@ -29,7 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from libs.servicetoken import mint
 
-from ..accessrequest import DURATIONS, REQUEST_ACTIONS, USER_REQUEST, clean_reason, display_status
+from ..accessrequest import (
+    AUTO_APPROVE_ROLE, DURATIONS, REQUEST_ACTIONS, USER_REQUEST, clean_reason, display_status,
+)
 from ..audit import log_action
 from ..config import get_settings
 from ..database import get_session
@@ -208,6 +213,13 @@ async def create_request(
 
     minutes, label = DURATIONS[payload.duration]
     now = datetime.now(timezone.utc)
+    # Who needs an approval (app/accessrequest.py): only a superadmin does not —
+    # resolved from the database (effective roles, direct or through a group),
+    # never from a header. Everyone else, admin and support included, is pending
+    # and inert until someone else approves (approve_authorization).
+    from ..rbacresolve import effective_roles
+
+    auto_approved = AUTO_APPROVE_ROLE in await effective_roles(session, user_id)
 
     host_name = inv["host"]["name"] or payload.host_id
     authz = ZAAuthorization(
@@ -216,27 +228,33 @@ async def create_request(
         host_id=payload.host_id, host_ids=[payload.host_id], host_group_id=None, host_group_ids=[],
         credential_id=payload.credential_id, credential_ids=[payload.credential_id],
         actions=list(REQUEST_ACTIONS),
+        # The window is the requested duration from now in both cases; a pending
+        # request gets it restarted at approval (accessrequest.start_window).
         date_start=now, date_expired=now + timedelta(minutes=minutes),
-        # Always pending, always inert, whoever asks — no exempt role, no policy
-        # switch. Activation is approve_authorization's job, by someone else.
-        status="pending_approval", enabled=False,
-        requested_by=user_id, approved_by=None, approved_at=None,
+        # What approve_authorization writes, with the requester as the approver.
+        status="active" if auto_approved else "pending_approval", enabled=auto_approved,
+        requested_by=user_id,
+        approved_by=user_id if auto_approved else None, approved_at=now if auto_approved else None,
         request_kind=USER_REQUEST, reason=payload.reason, request_duration_minutes=minutes,
     )
     session.add(authz)
     await session.commit()
     await session.refresh(authz)
 
+    details = {"host_id": payload.host_id, "host_name": host_name, "credential_id": payload.credential_id,
+               "account": account["username"], "duration": payload.duration, "reason": payload.reason}
+    if auto_approved:
+        # The evidence must not read as if a second person had signed off.
+        details.update({"auto_approved": True, "basis": AUTO_APPROVE_ROLE, "approved_by": user_id})
     await log_action(
         session, user_id=user_id, username=actor_name or user.username, action="access_request.create",
-        resource_type="authorization", resource_id=authz.id,
-        details={"host_id": payload.host_id, "host_name": host_name, "credential_id": payload.credential_id,
-                 "account": account["username"], "duration": payload.duration, "reason": payload.reason},
-        result="success",
+        resource_type="authorization", resource_id=authz.id, details=details, result="success",
     )
-    from .authorizations import _send_approval_request_emails
+    if not auto_approved:
+        # Nothing to decide on an approved request: no approver is mailed a link.
+        from .authorizations import _send_approval_request_emails
 
-    await _send_approval_request_emails(session, authz)
+        await _send_approval_request_emails(session, authz)
     return _out(authz, now)
 
 

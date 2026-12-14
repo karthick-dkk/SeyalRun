@@ -5,15 +5,23 @@ A user who can SEE a host but not log in to it asks for a time-boxed login
 request_kind = USER_REQUEST, so approval, expiry, the resolvers and every
 consumer treat it exactly like an admin-written rule once it is active.
 
-Two properties are specific to requests and live here so that the requester-side
+Three properties are specific to requests and live here so that the requester-side
 API and the approver-side API (api/authorizations.py: approve, reject and the
 email links) cannot drift apart:
 
-  * decided by someone else, always. The general self-approval block compares
-    the approver to requested_by; for a request that is the beneficiary too, but
-    this check names the beneficiary explicitly and does not depend on any
-    platform-wide approval policy, so relaxing admin self-approval elsewhere can
-    never let a user's own request through.
+  * who needs an approval. Only a superadmin does not: a requester whose
+    effective roles include AUTO_APPROVE_ROLE has their own request approved on
+    creation: same host, same account, same duration, approved_by = the
+    requester, and the audit row says so. Everyone else's request (admin and
+    support included, and any custom role, whatever it may open or decide) is
+    created pending and inert.
+  * a PENDING request is decided by someone else, always. The general
+    self-approval block compares the approver to requested_by; for a request that
+    is the beneficiary too, but this check names the beneficiary explicitly and
+    does not depend on any platform-wide approval policy, so relaxing admin
+    self-approval elsewhere can never let a user's own pending request through.
+    The only way a request is active without a second person is the creation-time
+    rule above.
   * the window starts at approval. A request asks for "8 hours", not "until 17:00
     today" — waiting in the queue must not eat into it, and a request approved
     after its original end must still grant what was asked for.
@@ -41,6 +49,13 @@ DURATIONS: dict[str, tuple[int, str]] = {
 # asked for. Not sftp/upload/download/reveal — each of those is its own action,
 # and a user who needs one asks an admin for a rule that says so.
 REQUEST_ACTIONS = ["ssh"]
+
+# Whose request is approved on creation: holders of this ROLE, and nobody else.
+# Not a permission: admin, support and custom roles can open Access rules and
+# decide other people's requests, and their own request still waits. Resolved
+# from the database (rbacresolve.effective_roles: direct or through a group),
+# never from a header.
+AUTO_APPROVE_ROLE = "superadmin"
 
 REASON_MIN, REASON_MAX = 3, 1000
 REASON_MAX_LINES = 20

@@ -485,6 +485,7 @@ def _run(h, set_platform):
               ["options support sees all", opt(hn, A("sprt"))], ["options via tag viewer", opt(hv, usr2)], ["options kiosk other host", opt(hv, A("usr", kiosk=hn))],
               ["options kiosk same host", opt(hv, A("usr", kiosk=hv))], ["options unknown user id", opt(hv, {"user": "ghost", "role": "user"})]]
         last = []
+        AP = f"{V}/authorizations"
         body = lambda **c: {"host_id": hv, "credential_id": "acc-1", "duration": "8h", "reason": " need it\r\nfor  the\tdeploy \n\n ", **c}
         def create(label, b, who=usr):
             r = side.req("POST", P, json=b, **who)
@@ -501,10 +502,48 @@ def _run(h, set_platform):
         r1 = create("created (8h)", body())
         create("duplicate pending", body(duration="1h")); r2 = create("other account, no actor name, nameless account", body(credential_id="acc-3", duration="7d", reason="x" * 1000), A("usr", name=False))
         r3 = create("host without a name", body(host_id=f"noname-{t}", credential_id="acc-2", duration="1d", reason="l1\nl2\n> quoted\nApprove: http://evil"))
-        r4 = create("by an admin: still pending", body(host_id=hn, duration="1h"), adm)
+        # only a SUPERADMIN is approved on creation: active, approved by themselves, no mail to approvers, audited as such.
+        # Decided from the effective roles in the database, not from the role header and not from a permission.
+        sup_u = A("sup", "user")   # the header says "user"
+        rs_ = create("by a superadmin, role header user: approved on creation", body(host_id=hn, duration="1h"), sup_u)
+        rz = side.req("GET", f"{V}/internal/authz/resolve?user_id={A.id['sup']}&host_id={hn}&credential_id=acc-1").json() or {}
+        o.append(["superadmin: has access at once", opt(hn, sup_u), n.o({"credential_ids": rz.get("credential_ids"), "actions": rz.get("actions"), "time_boxed": bool(rz.get("access_until"))})])
+        create("superadmin: again -> already has login", body(host_id=hn, duration="8h"), sup_u)
+        o.append(["superadmin: list shows it active", go(h, side, n, "GET", P, **sup_u)])
+        o.append(["superadmin: cancel an approved one", go(h, side, n, "POST", f"{P}/{rs_}/cancel", **sup_u)])
+        o.append(["approve an approved one", go(h, side, n, "POST", f"{AP}/{rs_}/approve", **A("adm2", real="admin"))])
+        # admin and support hold admin.authorizations (they open Access rules and decide other requests): their own still waits
+        r4 = create("by an admin, role header superadmin: still pending", body(host_id=hn, duration="1h"), A("adm", "superadmin", "superadmin"))
+        o.append(["admin: no access yet", opt(hn, adm)])
+        create("by support: still pending", body(host_id=hn, credential_id="acc-3", duration="1d"), A("sprt", "admin", "support"))
+        create("plain user with a superadmin role header: pending", body(host_id=f"noname-{t}", credential_id="acc-1", duration="1h"), A("usr", "superadmin", "superadmin"))
+        # a custom role held through a group: no permission document exempts it; the superadmin role through a group does
+        crole, cgrp = uid(), uid()
+        def custom(doc):
+            pg("update za_roles set permissions=$2::text::json where id=$1", crole, doc, write=True)
+        pg("insert into za_roles (id, name, description, permissions, is_builtin) values ($1,$2,'','{}'::json,false)", crole, f"pt-rq-role-{t}", write=True)
+        pg("insert into za_user_groups (id,name,description,policies,created_at) values ($1,$2,'','{}'::json,now())", cgrp, f"pt-rq-grp-{t}", write=True)
+        pg("insert into za_group_roles (group_id, role_id) values ($1,$2)", cgrp, crole, write=True)
+        pg("insert into za_user_group_members (user_id, group_id) values ($1,$2)", A.id["usr2"], cgrp, write=True)
+        vw(hg=f"g~cr-{t}", u=A.id["usr2"])
+        cr = lambda label, i: create(f"custom role: {label}", body(host_id=f"cr-{t}", credential_id=f"acc-{i}", duration="1h"), usr2)
+        for i, (label, doc) in enumerate((("empty document: pending", "{}"), ("GET on authorizations (admin.authorizations): pending", '{"perms": {"authorizations": ["GET"]}}'),
+                                          ("every method on authorizations: pending", '{"perms": {"authorizations": ["*"]}}'),
+                                          ("all: true, not named superadmin: pending", '{"all": true}')), start=1):
+            custom(doc)
+            rid = cr(label, (i - 1) % 3 + 1)
+            if rid:   # take it out of the way of the next one
+                pg("update za_authorizations set status='cancelled' where id=$1", rid, write=True)
+        pg("update za_group_roles set role_id=$2 where group_id=$1", cgrp, role_id("superadmin"), write=True)
+        cr("superadmin through a group -> approved", 1)
+        pg("update za_users set is_active=false where id=$1", A.id["usr2"], write=True)
+        cr("superadmin but inactive -> refused", 2)
+        pg("update za_users set is_active=true where id=$1", A.id["usr2"], write=True)
+        pg("update za_authorizations set enabled=false, status='revoked' where requested_by=$1 and status='active'", A.id["usr2"], write=True)
+        pg("delete from za_user_group_members where group_id=$1", cgrp, write=True); pg("delete from za_group_roles where group_id=$1", cgrp, write=True)
+        pg("delete from za_user_groups where id=$1", cgrp, write=True); pg("delete from za_roles where id=$1", crole, write=True)
         o.append(["options shows pending", opt(hv)])
         o.append(["list", go(h, side, n, "GET", P, **usr)]); o.append(["list other user", go(h, side, n, "GET", P, **usr2)])
-        AP = f"{V}/authorizations"
         o.append(["cancel someone else's", go(h, side, n, "POST", f"{P}/{r1}/cancel", **usr2)])
         o.append(["cancel unknown", go(h, side, n, "POST", f"{P}/nope/cancel", **usr)])
         o.append(["cancel", go(h, side, n, "POST", f"{P}/{r2}/cancel", **usr), authz_row(r2, n)])
@@ -528,7 +567,9 @@ def _run(h, set_platform):
         pg("update za_authorizations set date_expired=now() - interval '1 minute' where id=$1", r1, write=True)
         o.append(["list: approved but past its window shows expired", go(h, side, n, "GET", P, **usr)])
         # e-mail link on a request: the requester's own link is refused
-        r5 = create("for the link test", body(host_id=hn, credential_id="acc-2", duration="1h"), sup)
+        r5 = create("for the link test", body(credential_id="acc-2", duration="1h"))   # by usr: a request that waits
+        # ...then made sup's, still pending (a superadmin's own is approved on creation), so the link guards meet an approver
+        pg("update za_authorizations set requested_by=$2, user_id=$2, user_ids=$3::text::json where id=$1", r5, A.id["sup"], json.dumps([A.id["sup"]]), write=True)
         L = _links(last, "adm", t)
         E = f"{V}/authorizations/email-action?token="
         pg("update za_authz_approval_tokens set approver_user_id=$2 where authorization_id=$1 and approver_user_id=$3", r5, A.id["sup"], A.id["adm"], write=True)

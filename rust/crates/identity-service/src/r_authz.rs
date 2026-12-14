@@ -1612,6 +1612,42 @@ async fn ar_options(s: S, r: Req) -> HResult {
     )
 }
 
+/// accessrequest.py AUTO_APPROVE_ROLE: only a requester whose effective roles include this one has
+/// their own request approved on creation. A role, not a permission: admin, support and custom roles
+/// that can open Access rules still wait.
+const AUTO_APPROVE_ROLE: &str = "superadmin";
+
+/// Is this requester approved on creation? (Python: `AUTO_APPROVE_ROLE in effective_roles`.)
+fn auto_approves(effective_roles: &[String]) -> bool {
+    effective_roles.iter().any(|r| r == AUTO_APPROVE_ROLE)
+}
+
+/// (status, enabled, approved_by, approved_at) of a new request: what approve writes, with the
+/// requester as the approver, for a superadmin; pending and inert for everyone else.
+fn request_approval(
+    auto_approved: bool,
+    uid: &str,
+    now: DateTime<Utc>,
+) -> (&'static str, bool, Option<String>, Option<DateTime<Utc>>) {
+    if auto_approved {
+        ("active", true, Some(uid.to_string()), Some(now))
+    } else {
+        ("pending_approval", false, None, None)
+    }
+}
+
+/// The audit details of `access_request.create`; an approval without a second person says so.
+fn request_audit_details(mut details: Value, auto_approved: bool, uid: &str) -> Value {
+    if auto_approved {
+        if let Some(o) = details.as_object_mut() {
+            o.insert("auto_approved".into(), json!(true));
+            o.insert("basis".into(), json!(AUTO_APPROVE_ROLE));
+            o.insert("approved_by".into(), json!(uid));
+        }
+    }
+    details
+}
+
 async fn ar_create(s: S, r: Req) -> HResult {
     let body = fapi::read_body(&r.headers, &r.body)?;
     authdeps::require_service_token(&s, &r)?;
@@ -1683,6 +1719,11 @@ async fn ar_create(s: S, r: Req) -> HResult {
     }
     let (_, minutes, label) = DURATIONS.iter().find(|(k, _, _)| *k == duration).copied().unwrap();
     let now = Utc::now();
+    // Who needs an approval: only a superadmin does not. Resolved from the database (effective roles,
+    // direct or through a group), never from a header. Everyone else, admin and support included, is
+    // pending and inert until someone else approves.
+    let auto_approved = auto_approves(&crate::rbac::effective_roles(&s, &uid).await?);
+    let (status, enabled, approved_by, approved_at) = request_approval(auto_approved, &uid, now);
     let host_name = if inv.host_name.is_empty() { host_id.clone() } else { inv.host_name.clone() };
     let name: String = format!(
         "Access request: {} → {} as {} ({})",
@@ -1703,9 +1744,11 @@ async fn ar_create(s: S, r: Req) -> HResult {
         actions: vec!["ssh".into()],
         date_start: Some(now),
         date_expired: Some(now + Duration::minutes(minutes)),
-        status: "pending_approval".into(),
-        enabled: false,
+        status: status.into(),
+        enabled,
         requested_by: Some(uid.clone()),
+        approved_by,
+        approved_at,
         request_kind: Some(USER_REQUEST.into()),
         reason: Some(reason.clone()),
         request_duration_minutes: Some(minutes as i32),
@@ -1720,11 +1763,18 @@ async fn ar_create(s: S, r: Req) -> HResult {
         "access_request.create",
         "authorization",
         &a.id,
-        Some(json!({"host_id": host_id, "host_name": host_name, "credential_id": credential_id,
-                    "account": acct_username, "duration": duration, "reason": reason})),
+        Some(request_audit_details(
+            json!({"host_id": host_id, "host_name": host_name, "credential_id": credential_id,
+                   "account": acct_username, "duration": duration, "reason": reason}),
+            auto_approved,
+            &uid,
+        )),
     )
     .await?;
-    send_approval_request_emails(&s, &a).await;
+    if !auto_approved {
+        // Nothing to decide on an approved request: no approver is mailed a link.
+        send_approval_request_emails(&s, &a).await;
+    }
     util::ok(201, &ar_out(&a, now))
 }
 
@@ -1764,4 +1814,49 @@ async fn ar_cancel(s: S, r: Req) -> HResult {
     )
     .await?;
     util::ok(200, &ar_out(&a, Utc::now()))
+}
+
+#[cfg(test)]
+mod access_request_tests {
+    use super::*;
+
+    #[test]
+    fn a_superadmin_is_approved_on_creation() {
+        let now = Utc::now();
+        let (status, enabled, by, at) = request_approval(true, "u-super", now);
+        assert_eq!((status, enabled), ("active", true));
+        assert_eq!((by.as_deref(), at), (Some("u-super"), Some(now)));
+    }
+
+    #[test]
+    fn everyone_else_is_pending_and_inert() {
+        let (status, enabled, by, at) = request_approval(false, "u-user", Utc::now());
+        assert_eq!((status, enabled), ("pending_approval", false));
+        assert!(by.is_none() && at.is_none());
+    }
+
+    #[test]
+    fn only_the_superadmin_role_skips_the_approval() {
+        let r = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(AUTO_APPROVE_ROLE, "superadmin");
+        assert!(auto_approves(&r(&["superadmin"])));
+        assert!(auto_approves(&r(&["user", "superadmin"])));
+        // admin and support open Access rules and decide other requests; their own still waits
+        for roles in [r(&[]), r(&["admin"]), r(&["support"]), r(&["user"]), r(&["admin", "support", "user"]),
+                      r(&["Superadmin"]), r(&["superadmin "]), r(&["super-admin"]), r(&["approver"])] {
+            assert!(!auto_approves(&roles), "{roles:?}");
+        }
+    }
+
+    #[test]
+    fn the_auto_approval_is_audited_and_only_then() {
+        let base = json!({"host_id": "h", "reason": "r"});
+        assert_eq!(request_audit_details(base.clone(), false, "u"), base);
+        let d = request_audit_details(base, true, "u");
+        // key order is the Python dict's: the request first, then the approval marker
+        assert_eq!(
+            d.to_string(),
+            r#"{"host_id":"h","reason":"r","auto_approved":true,"basis":"superadmin","approved_by":"u"}"#
+        );
+    }
 }

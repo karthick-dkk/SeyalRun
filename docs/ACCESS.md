@@ -24,7 +24,17 @@ On Hosts, a user who can see a host but not log in to it clicks **Request access
 account, a duration (1 hour, 8 hours, 1 day or 7 days) and gives a reason. The request appears
 in Approvals → Access rules for the admins. The time starts when an admin approves it, and the
 access ends by itself when it runs out. The user sees their requests under "My access requests"
-and can cancel a pending one. Nobody can approve a request for themselves.
+and can cancel a pending one. Nobody can approve a pending request for themselves.
+
+**No approval for a superadmin (4.2).** A user with the superadmin role (directly or through a
+user group) does not wait: their own request is approved when they make it. It is the same grant
+as an approved request (that host, that account, login only, for the duration picked, ending by
+itself), it never appears in Approvals, and no approval mail is sent. The audit log has one
+`access_request.create` row with `auto_approved: true`, `basis: superadmin` and `approved_by` set
+to the requester, and the rule shows the requester as its approver. The role is read from the
+database when the request is made, not from the session. Everyone else is unchanged, including
+admin, support and custom roles that can open Access rules: pending, no access, decided by
+another person. A disabled account is refused either way.
 
 Access rules an admin creates or edits are active at once; one written by support waits for an
 admin. See [PATCHING.md](PATCHING.md#no-second-admin).

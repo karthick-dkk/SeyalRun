@@ -199,6 +199,10 @@ request from anyone else (support, users, a schedule or binding a non-admin touc
 sweep, or anyone while identity-service cannot confirm the roles) still waits for an admin.
 Each skip is in the audit row as `approval: not required (requested by an admin)`.
 
+A user's own access request to a host has its own rule: it waits for another person, also when
+an admin makes it; only a superadmin's own request is approved at once
+([ACCESS.md](ACCESS.md#requesting-access)).
+
 The only other gate is authorization: who may see or log in to a host ([ACCESS.md](ACCESS.md)).
 
 Until 3.0.0-alpha.10 this was the `SEYALRUN_ADMIN_APPROVAL` switch (with `POSTURE_PATCH_APPROVAL`

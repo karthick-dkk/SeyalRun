@@ -5,6 +5,10 @@ Zabbix triggers configured by admins, and access rules an admin creates or edits
 start at once. A non-admin's request is unchanged: a gated job run still waits for
 an admin, and a user's access request is still decided by an admin.
 
+(Access requests have their own rule, not this module's: only a superadmin's own
+request is approved on creation; an admin's waits for someone else —
+identity-service app/accessrequest.py.)
+
 (Until 3.0.0-alpha.10 this was the SEYALRUN_ADMIN_APPROVAL switch; "on" is gone.)
 
 Whatever skipped an approval because the requester is an admin records
