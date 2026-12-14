@@ -12,13 +12,19 @@
       <div class="sr-menu">
         <template v-for="g in navGroups" :key="g.label">
           <section v-if="g.items.length" class="sr-grp" :aria-label="g.label">
-            <div class="grp" aria-hidden="true">{{ g.label }}</div>
+            <button type="button" class="grp" :aria-expanded="isOpen(g)" :aria-controls="'nav-' + g.label" @click="toggleGroup(g)">
+              <span class="grp-l">{{ g.label }}</span>
+              <span v-if="!isOpen(g) && groupHot(g)" class="cnt hot grp-hot">{{ groupHot(g) }}</span>
+              <svg class="grp-chev" :class="{ open: isOpen(g) }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+            <div :id="'nav-' + g.label" class="grp-items" v-show="isOpen(g)">
             <router-link v-for="it in g.items" :key="it.key" :to="it.to" class="nav" :class="{ on: isActive(it) }" :aria-current="isActive(it) ? 'page' : undefined" :title="it.label">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in it.paths" :key="i" :d="d" /></svg>
               <span class="nav-l">{{ it.label }}</span>
               <span v-if="it.hot" class="cnt hot nav-end">{{ it.hot }}</span>
               <span v-else-if="it.tag" class="tag sr-aitag nav-end">{{ it.tag }}</span>
             </router-link>
+            </div>
           </section>
         </template>
       </div>
@@ -124,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
@@ -236,6 +242,19 @@ const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
     ]),
   ]
 })
+// Sidebar groups fold under their heading. The group holding the current page is open and
+// the others fold away as you move between areas (and on every page load, so a deep link
+// always shows where you are). A click on any heading overrides that until the next page.
+const navOpen = ref<Record<string, boolean>>({})
+const hasActive = (g: { items: NavItem[] }) => g.items.some((it) => isActive(it))
+const isOpen = (g: { label: string; items: NavItem[] }) => navOpen.value[g.label] ?? (hasActive(g) || g.label === 'Overview')
+const groupHot = (g: { items: NavItem[] }) => g.items.reduce((n, it) => n + (Number(it.hot) || 0), 0)
+function toggleGroup(g: { label: string; items: NavItem[] }) { navOpen.value = { ...navOpen.value, [g.label]: !isOpen(g) } }
+watch(() => route.path, () => {
+  const next: Record<string, boolean> = {}
+  for (const g of navGroups.value) if (g.items.length) next[g.label] = hasActive(g) || (g.label === 'Overview' && !navGroups.value.some(hasActive))
+  navOpen.value = next
+}, { immediate: true })
 function isActive(it: { key: string; match: string[]; exclude?: string[] }): boolean {
   const p = route.path
   if (it.exclude?.some((x) => p === x || p.startsWith(x + '/'))) return false
@@ -373,7 +392,15 @@ function openTerminal() {
 .sr-brand-t { display: flex; flex-direction: column; line-height: 1.2; }
 .sr-brand-t b { font-size: 15px; letter-spacing: -.01em; }
 .sr-brand-t span { font-size: 11.5px; color: var(--faint); }
-.grp { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--faint); padding: 18px 10px 6px; font-weight: 600; line-height: 1.2; }
+.grp { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; cursor: pointer; text-align: left; font-family: inherit; font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--faint); padding: 14px 10px 6px; font-weight: 600; line-height: 1.2; border-radius: 6px; }
+.grp:hover { color: var(--text); }
+.grp:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.grp-l { flex: 1; }
+.grp-hot { margin-left: auto; }
+.grp-chev { flex: none; transition: transform .15s ease; }
+.grp-chev.open { transform: rotate(90deg); }
+.grp-items { display: flex; flex-direction: column; gap: 1px; }
+@media (prefers-reduced-motion: reduce) { .grp-chev { transition: none; } }
 .sr-grp:first-child .grp { padding-top: 8px; }
 /* Nav item. Active = subtle fill + thin primary bar flush with the sidebar edge (the
    same treatment as the Settings sub-nav, .admin-nav-item.active in style.css). */
@@ -400,7 +427,9 @@ function openTerminal() {
   .sr-brand-t, .nav-l, .sr-ver { display: none; }
   .sr-menu { padding: 2px 8px 12px; }
   .sr-foot { padding: 8px 8px 12px; }
-  .grp { font-size: 0; padding: 10px 0 4px; }
+  .grp { font-size: 0; padding: 10px 0 4px; pointer-events: none; }
+  .grp-chev, .grp-hot { display: none; }
+  .grp-items { display: flex !important; }
   .sr-grp + .sr-grp .grp { border-top: 1px solid var(--border); margin: 6px 6px 0; padding-top: 6px; }
   .nav { justify-content: center; padding: 0; }
   .nav.on::before { left: -8px; }
