@@ -14,6 +14,18 @@
           :class="{ 'hv-input-bad': tagFilterError }" :title="tagFilterError || 'Pairs separated by commas must all match (own or inherited tags)'"
           aria-label="Filter by tag" />
       </div>
+      <div class="hv-cols" ref="colsMenu">
+        <button class="hv-refresh hv-cols-btn" type="button" :aria-expanded="colsOpen" aria-haspopup="true" title="Choose columns" @click="colsOpen = !colsOpen">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          <span>Columns</span>
+        </button>
+        <div v-if="colsOpen" class="hv-cols-pop" role="menu">
+          <label v-for="c in colOptions" :key="c.key" class="hv-cols-opt">
+            <input type="checkbox" :checked="cols[c.key]" @change="setCol(c.key, ($event.target as HTMLInputElement).checked)" /> {{ c.label }}
+          </label>
+          <button type="button" class="hv-cols-reset" @click="resetCols">Reset to default</button>
+        </div>
+      </div>
       <button class="hv-refresh" @click="loadAll" title="Refresh">
         <svg class="u-d-block_h-14_w-14" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
       </button>
@@ -28,11 +40,11 @@
             <th class="col-status"></th>
             <th class="col-name hv-th-sort" @click="toggleSort('name')">Host <span class="hv-sort-arrow" v-if="sortKey==='name'">{{ sortDir===1?'▲':'▼' }}</span></th>
             <th class="col-ip hv-th-sort" @click="toggleSort('ip')">IP <span class="hv-sort-arrow" v-if="sortKey==='ip'">{{ sortDir===1?'▲':'▼' }}</span></th>
-            <th class="col-port">Port</th>
-            <th class="col-gw">Zone</th>
-            <th class="col-groups">Groups</th>
-            <th class="col-tags">Tags</th>
-            <th v-if="isAdmin" class="col-creds">Credentials</th>
+            <th v-if="cols.port" class="col-port">Port</th>
+            <th v-if="cols.zone" class="col-gw">Zone</th>
+            <th v-if="cols.groups" class="col-groups">Groups</th>
+            <th v-if="cols.tags" class="col-tags">Tags</th>
+            <th v-if="isAdmin && cols.creds" class="col-creds">Credentials</th>
             <th class="col-actions">Actions</th>
           </tr>
         </thead>
@@ -47,8 +59,8 @@
                 <span v-if="!host.enabled" class="hv-disabled-badge">off</span>
               </td>
               <td class="col-ip hv-mono" :title="host.ip">{{ host.ip }}</td>
-              <td class="col-port hv-mono">{{ host.port || 22 }}</td>
-              <td class="col-gw">
+              <td v-if="cols.port" class="col-port hv-mono">{{ host.port || 22 }}</td>
+              <td v-if="cols.zone" class="col-gw">
                 <span v-if="host.zone_id" class="hv-gw-cell">
                   <!-- The zone is what an operator configures; its gateway is a
                        property of the zone, and a zone may now hold several, so
@@ -61,18 +73,19 @@
                 </span>
                 <span v-else class="hv-none">—</span>
               </td>
-              <td class="col-groups">
+              <td v-if="cols.groups" class="col-groups">
                 <span v-if="groupNames(host).length" class="hv-tags">
                   <span v-for="g in groupNames(host)" :key="g" class="hv-tag hv-tag-group">{{ g }}</span>
                 </span>
                 <span v-else class="hv-none">—</span>
               </td>
-              <td class="col-tags">
-                <TagChips v-if="Object.keys(host.effective_tags || {}).length" :tags="host.effective_tags"
-                  :sources="host.tag_sources" :group-names="groupNameMap" />
+              <td v-if="cols.tags" class="col-tags">
+                <span v-if="Object.keys(host.effective_tags || {}).length" class="hv-tagline" :title="tagTitle(host)">
+                  <TagChips :tags="host.effective_tags" :sources="host.tag_sources" :group-names="groupNameMap" />
+                </span>
                 <span v-else class="hv-none">—</span>
               </td>
-              <td v-if="isAdmin" class="col-creds">
+              <td v-if="isAdmin && cols.creds" class="col-creds">
                 <span v-if="hostCreds(host.id).length" class="hv-tags">
                   <span v-for="c in hostCreds(host.id)" :key="c.id" class="hv-tag hv-tag-cred" :title="c.name">{{ c.username }}</span>
                 </span>
@@ -92,7 +105,7 @@
             </tr>
           </template>
           <tr v-if="!loading && !filteredHosts.length">
-            <td :colspan="isAdmin ? 10 : 8" class="hv-empty">{{ filter || tagFilter ? 'No hosts match the filter' : 'No hosts available for your account' }}</td>
+            <td :colspan="visibleColCount" class="hv-empty">{{ filter || tagFilter ? 'No hosts match the filter' : 'No hosts available for your account' }}</td>
           </tr>
         </tbody>
       </table>
@@ -136,7 +149,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import MyAccessRequests from '@/components/access/MyAccessRequests.vue'
@@ -177,6 +190,27 @@ const gwPending = reactive(new Set<string>())
 // "Request access" button is offered rather than one on every row.
 const connectable = ref<Set<string> | null>(null)
 const requestHost = ref<{ id: string; name: string } | null>(null)
+
+// Optional columns. Host, IP and Actions always show; the rest can be hidden, and the choice
+// is kept in this browser. Port and Tags are off by default: port is 22 nearly everywhere and
+// tags are long, so they push the row onto several lines.
+const COLS_KEY = 'sr.hosts.cols'
+const COL_DEFAULTS = { zone: true, groups: true, creds: true, port: false, tags: false }
+type ColKey = keyof typeof COL_DEFAULTS
+const cols = reactive<Record<ColKey, boolean>>((() => {
+  try { return { ...COL_DEFAULTS, ...JSON.parse(localStorage.getItem(COLS_KEY) || '{}') } } catch { return { ...COL_DEFAULTS } }
+})())
+const colOptions = computed(() => ([
+  { key: 'port', label: 'Port' }, { key: 'zone', label: 'Zone' }, { key: 'groups', label: 'Groups' }, { key: 'tags', label: 'Tags' },
+  ...(isAdmin.value ? [{ key: 'creds', label: 'Credentials' }] : []),
+] as { key: ColKey; label: string }[]))
+const colsOpen = ref(false)
+const colsMenu = ref<HTMLElement | null>(null)
+function setCol(k: ColKey, on: boolean) { cols[k] = on; try { localStorage.setItem(COLS_KEY, JSON.stringify({ ...cols })) } catch { /* private mode */ } }
+function resetCols() { Object.assign(cols, COL_DEFAULTS); try { localStorage.removeItem(COLS_KEY) } catch { /* private mode */ } }
+const visibleColCount = computed(() => 4 + (cols.port ? 1 : 0) + (cols.zone ? 1 : 0) + (cols.groups ? 1 : 0) + (cols.tags ? 1 : 0) + (isAdmin.value && cols.creds ? 1 : 0))
+const tagTitle = (h: { effective_tags?: Record<string, string> }) => Object.entries(h.effective_tags || {}).sort().map(([k, v]) => `${k}=${v}`).join(', ')
+function closeColsOnOutside(e: MouseEvent) { if (colsOpen.value && colsMenu.value && !colsMenu.value.contains(e.target as Node)) colsOpen.value = false }
 const myRequests = ref<InstanceType<typeof MyAccessRequests> | null>(null)
 const hostNameMap = computed<Record<string, string>>(() => Object.fromEntries(hosts.value.map((h: any) => [h.id, h.name])))
 
@@ -186,6 +220,9 @@ function canRequest(host: any): boolean {
 function onRequested() {
   requestHost.value = null
   myRequests.value?.load()
+  // A request from someone who holds the Authorization permission is approved on the spot, so
+  // reload: the host then counts as connectable and "Request access" gives way to the terminal.
+  loadAll()
 }
 
 const expandedHost = ref<string | null>(null)
@@ -476,7 +513,8 @@ async function saveHost() {
 }
 
 watch(() => route.query.q, (q) => { filter.value = typeof q === 'string' ? q : '' })
-onMounted(() => { loadAll() })
+onMounted(() => { loadAll(); document.addEventListener('click', closeColsOnOutside) })
+onUnmounted(() => document.removeEventListener('click', closeColsOnOutside))
 </script>
 
 <style scoped>
@@ -538,6 +576,17 @@ onMounted(() => { loadAll() })
   transition: color 0.2s;
 }
 .hv-refresh:hover { color: var(--accent2); }
+.hv-cols { position: relative; }
+.hv-cols-btn { gap: 6px; font-size: 12.5px; }
+.hv-cols-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); display: flex; flex-direction: column; gap: 2px; }
+.hv-cols-opt { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
+.hv-cols-opt:hover { background: var(--hover); }
+.hv-cols-reset { margin-top: 4px; padding: 5px 6px; text-align: left; background: none; border: 0; border-top: 1px solid var(--border); color: var(--link); font-size: 12.5px; cursor: pointer; }
+/* One line per host: nothing in a row wraps. Long values clip instead of growing the row. */
+.hv-table td { white-space: nowrap; }
+.hv-table .hv-tags { flex-wrap: nowrap; }
+.hv-tagline { display: block; max-width: 260px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.hv-tagline :deep(.tag-chips) { flex-wrap: nowrap; }
 
 /* ── Loading / Error ────────────────────────────────────────────────────── */
 .hv-loading { color: var(--text2); padding: 32px; text-align: center; }
