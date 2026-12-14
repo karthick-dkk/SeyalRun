@@ -311,7 +311,8 @@ onMounted(async () => {
     const { data } = await api.get('/integration/info')
     if (data?.zabbix_url) zabbixUrl.value = data.zabbix_url
     // Connected = an API URL is configured AND the token is present and not proven invalid.
-    zabbixDown.value = !data?.configured || !data?.token_configured || data?.token_valid === false
+    // `configured` first: with no API URL there is nothing to fix yet, so stay hidden (as the comment above says).
+    zabbixDown.value = !!data?.configured && (!data?.token_configured || data?.token_valid === false)
   } catch { /* keep fallback */ }
 })
 
