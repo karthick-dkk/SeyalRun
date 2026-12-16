@@ -33,3 +33,15 @@ pub fn authz_bypass_role_names() -> Result<Value, String> {
     names.sort_unstable();
     Ok(serde_json::json!({ "$set": names }))
 }
+
+pub fn role_rank(name: String, doc: Option<Value>) -> Result<i64, String> {
+    Ok(rc::role_rank(&name, &doc.unwrap_or(Value::Null)))
+}
+
+pub fn highest_rank(ranks: Vec<i64>) -> Result<i64, String> {
+    Ok(rc::highest_rank(&ranks))
+}
+
+pub fn outranks(actor_rank: i64, actor_is_superadmin: bool, other_rank: i64) -> Result<bool, String> {
+    Ok(rc::outranks(actor_rank, actor_is_superadmin, other_rank))
+}

@@ -6,6 +6,11 @@ Behaviour is keyed on ids so the scenario needs no setup calls:
                      "invlist" -> 200 JSON list (not a dict)
   users/{id}/roles : "admin*" -> active admin; "user*" -> active operator; "inactive*" -> is_active false;
                      "idjunk*" -> 200 non-JSON; anything else -> 404
+  authz/host-ids?user_id= : "user-nohost*" -> no host; "user-authzdown*" -> 500; "user-authzjunk*" -> 200 non-JSON;
+                     "user-authzlist*" -> 200 JSON list; anyone else -> every id the scenarios name except
+                     those starting "deny"
+  authz/resolve?user_id=&host_id= : credential_ids = every id the scenarios name except those starting "c-deny";
+                     host "h-resolvedown*" -> 500
   audit            : user_id starting "noaudit" -> 500, else 200
   hosts/{id}       : "slow*" -> sleep 6 s then 404; "h-ok*" -> a host; "h-junk" -> 200 non-JSON;
                      "h-307" -> 307; else 404
@@ -14,7 +19,9 @@ Behaviour is keyed on ids so the scenario needs no setup calls:
 GET /_log returns the recorded requests, DELETE /_log clears them.
 """
 import asyncio
+import glob
 import json
+import re
 
 import uvicorn
 from starlette.applications import Starlette
@@ -63,6 +70,44 @@ async def check_production(request: Request):
     if any(str(h).startswith("invlist") for h in body):
         return JSONResponse([1])
     return JSONResponse({"production_host_ids": [h for h in body if str(h).startswith("prod")]})
+
+
+def _named_ids() -> list[str]:
+    """Every short quoted string in the parity scenarios: the stub grants "everything the scenarios use"
+    without a list to keep in step. Ids starting deny / c-deny are what a scenario wants refused."""
+    out: set[str] = set()
+    for path in glob.glob("/parity/automation_*.py") + glob.glob("/parity/automation_*.json"):
+        try:
+            with open(path, encoding="utf-8") as f:
+                out.update(re.findall(r"[\"']([A-Za-z0-9][A-Za-z0-9_.:-]{0,39})[\"']", f.read()))
+        except OSError:
+            pass
+    return sorted(out)
+
+
+NAMED = _named_ids()
+
+
+async def authz_host_ids(request: Request):
+    await record(request)
+    uid = request.query_params.get("user_id", "")
+    if uid.startswith("user-authzdown"):
+        return PlainTextResponse("down", status_code=500)
+    if uid.startswith("user-authzjunk"):
+        return PlainTextResponse("not json")
+    if uid.startswith("user-authzlist"):
+        return JSONResponse(["h1"])
+    if uid.startswith("user-nohost"):
+        return JSONResponse({"host_ids": [], "mode": "explicit"})
+    return JSONResponse({"host_ids": [i for i in NAMED if not i.startswith("deny")], "mode": "explicit"})
+
+
+async def authz_resolve(request: Request):
+    await record(request)
+    if request.query_params.get("host_id", "").startswith("h-resolvedown"):
+        return PlainTextResponse("down", status_code=500)
+    ids = [i for i in NAMED if not i.startswith("c-deny")]
+    return JSONResponse({"credential_id": ids[0] if ids else None, "credential_ids": ids, "actions": ["ssh"], "access_until": None})
 
 
 async def roles(request: Request):
@@ -143,6 +188,8 @@ app = Starlette(routes=[
     Route("/_log", log, methods=["GET", "DELETE"]),
     Route("/api/v1/internal/hosts/check-production", check_production, methods=["POST"]),
     Route("/api/v1/internal/users/{uid:path}/roles", roles),
+    Route("/api/v1/internal/authz/host-ids", authz_host_ids),
+    Route("/api/v1/internal/authz/resolve", authz_resolve),
     Route("/api/v1/internal/audit", audit, methods=["POST"]),
     Route("/api/v1/internal/hosts/{hid:path}", host),
     Route("/api/v1/credentials", creds),

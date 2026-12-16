@@ -76,14 +76,18 @@ done
 STALE=""
 docker exec sr-identity-py$SUF grep -q 'login_denied_disabled' /app/app/api/auth.py || STALE="$STALE python-source"
 docker exec sr-identity-rs$SUF grep -q 'login_denied_disabled' /cache/target/debug/identity-service || STALE="$STALE rust-binary"
+# ... and the 4.2 security review fixes (H-1 real-role hierarchy) on both sides
+docker exec sr-identity-py$SUF grep -q 'you may not assign a role at or above your own' /app/app/api/users.py || STALE="$STALE python-source(H-1)"
+docker exec sr-identity-rs$SUF grep -q 'you may not assign a role at or above your own' /cache/target/debug/identity-service || STALE="$STALE rust-binary(H-1)"
 [ "$(docker exec stack-postgres-1 psql -U seyalrun -d sr_identity_parity${SUF//-/_} -Atc "select count(*) from information_schema.columns where table_name='za_mail_settings' and column_name='smtp_tls_verify'")" = 1 ] || STALE="$STALE database-migration"
 if [ -n "$STALE" ]; then echo "STALE:$STALE (not the code under test)"; exit 1; fi
 # 1) route tables: every Python route must be registered in Rust, in the same order
 ROUTES_OK=1
 docker run --rm -v ${BIN_VOLUME:-sr-identity-cache}:/cache seyalrun-rust-dev /cache/target/debug/identity-service --routes > "$T/rs.routes"
 docker exec -i -e PYTHONPATH=/parity:/app sr-identity-py$SUF python /parity/identity_routes_diff.py < "$T/rs.routes" 2>&1 | grep -vE '^\{"ts"' || ROUTES_OK=0
-# 2) behaviour. /auth/sso-init answers 127.0.0.1 only, so it is called from inside each service's own container;
-#    the answers ("<body>\n<status>") go to the auth section, which spends the codes.
+# 2) behaviour. /auth/sso-init used to answer 127.0.0.1 only (removed, security review C-1): it is still called
+#    from inside each service's own container; the answers ("<body>\n<status>") go to the auth section, which
+#    requires both to be a refusal.
 TOK=$(docker exec sr-identity-py$SUF python -c "import jwt,os,time;n=int(time.time());print(jwt.encode({'iss':'api-gateway','aud':'identity-service','iat':n,'exp':n+60},os.environ['SERVICE_JWT_SECRET'],algorithm='HS256'))")
 SSO_PY=$(docker exec -e TOK="$TOK" sr-identity-py$SUF python -c "import httpx,os;r=httpx.post('http://127.0.0.1:8101/api/v1/auth/sso-init',json={'username':'pt-loop-py','zabbix_user_type':3},headers={'X-Service-Token':os.environ['TOK']});print(r.text);print(r.status_code)" 2>/dev/null || true)
 SSO_RS=$(docker exec sr-identity-rs$SUF curl -s -w '\n%{http_code}' -X POST http://127.0.0.1:8201/api/v1/auth/sso-init -H 'content-type: application/json' -H "X-Service-Token: $TOK" -d '{"username":"pt-loop-rs","zabbix_user_type":3}' 2>/dev/null || true)

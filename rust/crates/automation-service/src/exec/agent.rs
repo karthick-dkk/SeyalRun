@@ -388,9 +388,61 @@ pub(crate) fn makedirs(path: &str) -> Result<(), ExecError> {
 
 // ------------------------------------------------------------------ spawning
 
-/// `{**os.environ, **over}`: environ order, overridden keys keep their place, new ones last.
-pub(crate) fn env_with(over: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+// app/_child_env.py (4.2 security review H-3): a child process never inherits this service's
+// environment. It holds AUTOMATION_SIGNING_KEY (it signs the requests that fetch vault
+// credentials), SERVICE_JWT_SECRET and the database and Redis passwords, and a playbook or a
+// run_local script is template-author code. A child starts from an empty environment plus this
+// allowlist, plus what the caller sets itself (HOME, ANSIBLE_*, SSH_AUTH_SOCK, ...). PYTHON* is
+// there because on a bare-metal install ansible-playbook finds Ansible through PYTHONPATH
+// (packaging/seyalrun-run). An operator who needs more names the variables in
+// AUTOMATION_EXEC_ENV_PASSTHROUGH (comma separated); a name that looks like a secret is refused
+// there as well.
+pub(crate) const ENV_ALLOWED: [&str; 19] = [
+    "PATH", "HOME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TEMP", "TMP", "USER", "LOGNAME", "SHELL", "TERM",
+    "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE", "PYTHONUNBUFFERED",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
+];
+const ENV_ALLOWED_PREFIXES: [&str; 1] = ["LC_"];
+pub(crate) const PASSTHROUGH_VAR: &str = "AUTOMATION_EXEC_ENV_PASSTHROUGH";
+const SECRET_WORDS: [&str; 7] = ["SECRET", "PASSWORD", "PASSWD", "TOKEN", "PEPPER", "CREDENTIAL", "PRIVATE"];
+const SECRET_PREFIXES: [&str; 7] = ["DB_", "REDIS_", "VAULT_", "ZA_VAULT_", "S3_", "AWS_", "KMS_"];
+const SECRET_SUFFIXES: [&str; 5] = ["_KEY", "_KEY_ID", "_SALT", "_DSN", "_URL"];
+
+/// A variable name the passthrough list may never re-open.
+pub(crate) fn looks_secret(name: &str) -> bool {
+    let n = name.to_uppercase();
+    SECRET_WORDS.iter().any(|w| n.contains(w))
+        || SECRET_PREFIXES.iter().any(|p| n.starts_with(p))
+        || SECRET_SUFFIXES.iter().any(|x| n.ends_with(x))
+        || n == PASSTHROUGH_VAR
+}
+
+fn passthrough(environ: &[(OsString, OsString)]) -> Vec<String> {
+    let raw = environ
+        .iter()
+        .find(|(k, _)| k == PASSTHROUGH_VAR)
+        .and_then(|(_, v)| v.to_str().map(str::to_string))
+        .unwrap_or_default();
+    raw.split(',')
+        .map(|p| crate::pyval::py_strip(p).to_string())
+        .filter(|n| !n.is_empty() && !looks_secret(n))
+        .collect()
+}
+
+fn env_allowed(name: &str, extra: &[String]) -> bool {
+    ENV_ALLOWED.contains(&name)
+        || ENV_ALLOWED_PREFIXES.iter().any(|p| name.starts_with(p))
+        || extra.iter().any(|e| e == name)
+}
+
+/// `child_env(over, environ)`: the allowlisted part of `environ`, in its order, then `over`
+/// (an overridden name keeps its place, a new one goes last).
+pub(crate) fn child_env_from(environ: Vec<(OsString, OsString)>, over: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+    let extra = passthrough(&environ);
+    let mut env: Vec<(OsString, OsString)> = environ
+        .into_iter()
+        .filter(|(k, _)| k.to_str().is_some_and(|k| env_allowed(k, &extra)))
+        .collect();
     for (k, v) in over {
         match env.iter_mut().find(|(ek, _)| ek == k) {
             Some(slot) => slot.1 = OsString::from(v),
@@ -400,10 +452,31 @@ pub(crate) fn env_with(over: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     env
 }
 
+/// `child_env(over)`: the whole environment of a child of this service. Never `os.environ`.
+pub(crate) fn env_with(over: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+    child_env_from(std::env::vars_os().collect(), over)
+}
+
+/// `harden_process`: mark this process non-dumpable (prctl PR_SET_DUMPABLE 0). A child runs as
+/// the same user, and without this it could read the service's secrets straight out of
+/// /proc/<service pid>/environ or its memory, whatever environment the child itself was given.
+/// execve resets the flag for the child, so children are unaffected.
+pub fn harden_process() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: prctl(PR_SET_DUMPABLE, 0) takes no pointers and only changes a process flag.
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// One `asyncio.create_subprocess_exec(*argv, ...)`.
 pub(crate) struct Spawn<'a> {
     pub argv: Vec<String>,
-    /// The child's whole environment (None = inherit os.environ as is).
+    /// The child's whole environment (None = the allowlisted `env_with(&[])`, never os.environ).
     pub env: Option<Vec<(OsString, OsString)>>,
     pub cwd: Option<&'a Path>,
     pub new_session: bool,
@@ -448,7 +521,7 @@ impl Spawn<'_> {
 
     /// Spawns; an exec failure is the OSError Python raises (`[Errno 2] ...: 'ansible-playbook'`).
     pub fn spawn(self) -> Result<Child, ExecError> {
-        let env: Vec<(OsString, OsString)> = self.env.unwrap_or_else(|| std::env::vars_os().collect());
+        let env: Vec<(OsString, OsString)> = self.env.unwrap_or_else(|| env_with(&[]));
         let prog = self.argv[0].clone();
         // os.get_exec_path(env): the child's own PATH, else os.defpath.
         let path = env
@@ -835,6 +908,71 @@ pub(crate) async fn agent_add_key(sock: &str, private_key: Option<&Value>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn os(v: &serde_json::Value) -> Vec<(OsString, OsString)> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (OsString::from(p[0].as_str().unwrap()), OsString::from(p[1].as_str().unwrap())))
+            .collect()
+    }
+
+    /// The same table as core/services/automation-service/tests/test_security_review_h2_h3.py.
+    #[test]
+    fn child_env_table_matches_python() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../tests/child_env_cases.json")).unwrap();
+        for c in cases["child_env"].as_array().unwrap() {
+            let over: Vec<(String, String)> = c["over"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_str().unwrap().to_string(), p[1].as_str().unwrap().to_string()))
+                .collect();
+            let over: Vec<(&str, &str)> = over.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            assert_eq!(child_env_from(os(&c["environ"]), &over), os(&c["want"]), "{}", c["over"]);
+        }
+        for c in cases["looks_secret"].as_array().unwrap() {
+            assert_eq!(looks_secret(c[0].as_str().unwrap()), c[1].as_bool().unwrap(), "{c}");
+        }
+    }
+
+    /// The property, not the list: whatever this process holds, a child sees no service secret.
+    #[test]
+    fn a_child_never_sees_a_service_secret() {
+        let secrets = ["AUTOMATION_SIGNING_KEY", "SERVICE_JWT_SECRET", "DB_PASSWORD", "DB_HOST", "DB_USER", "REDIS_URL",
+                       "REDIS_PASSWORD", "JWT_SECRET", "ZA_VAULT_PASSWORD", "API_TOKEN_PEPPER", "VAULT_FIELD_SECRET"];
+        let mut environ: Vec<(OsString, OsString)> = secrets.iter().map(|k| (OsString::from(k), OsString::from("leak-me"))).collect();
+        environ.push((OsString::from("PATH"), OsString::from("/usr/bin")));
+        environ.push((OsString::from(PASSTHROUGH_VAR), OsString::from(secrets.join(","))));
+        let env = child_env_from(environ, &[("HOME", "/tmp/x")]);
+        assert_eq!(env, vec![(OsString::from("PATH"), OsString::from("/usr/bin")), (OsString::from("HOME"), OsString::from("/tmp/x"))]);
+        // and no spawn site falls back to the whole environment
+        for (file, src) in [("agent.rs", include_str!("agent.rs")), ("bash.rs", include_str!("bash.rs")),
+                            ("ansible.rs", include_str!("ansible.rs")), ("salt.rs", include_str!("salt.rs"))] {
+            let src = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+            let inherits = src.matches("std::env::vars_os()").count();
+            assert_eq!(inherits, usize::from(file == "agent.rs"), "{file}: only env_with may read the service environment");
+        }
+        let bash = include_str!("bash.rs");
+        assert!(bash.contains("cmd.env_clear()\n        .envs(super::agent::env_with(&[]))"));
+    }
+
+    /// A real child: `env` prints exactly what it was given.
+    #[tokio::test]
+    async fn a_spawned_child_gets_only_the_allowlist() {
+        std::env::set_var("SR_TEST_SIGNING_KEY", "leak-me");
+        std::env::set_var("SR_TEST_DB_PASSWORD", "leak-me");
+        let mut sp = Spawn::new(vec!["env".into()]);
+        sp.stdout = Stdio::piped();
+        let mut child = sp.spawn().expect("env");
+        let mut out = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut out).await.unwrap();
+        child.wait().await.unwrap();
+        assert!(!out.contains("leak-me"), "{out}");
+        assert!(!out.contains("SR_TEST_"), "{out}");
+        assert!(out.contains("PATH="), "{out}");
+    }
+
 
     /// UnicodeDecodeError texts recorded from CPython 3.12 (automation_exec_b2_pyerr_gen.py).
     #[test]

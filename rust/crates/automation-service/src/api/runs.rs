@@ -264,6 +264,18 @@ pub async fn rerun(c: &Ctx, id: &str) -> Res<Response> {
     // Recorded with the new run (a run from before targets were recorded has none): what is
     // gated below is what an approval will start.
     params.insert("_target_host_ids".into(), Value::Array(targets.clone()));
+    // A re-run replays targets and credentials somebody else may have chosen: the person
+    // pressing Re-run needs their own grant on each (run_authz), as for a first run.
+    crate::run_authz::authorize_run(
+        &c.s,
+        crate::fapi::header_str(&c.headers, "x-user-real-role").as_deref(),
+        &user_id,
+        &targets,
+        params.get("_credential_mode").and_then(Value::as_str),
+        params.get("_credential_id"),
+        params.get("_host_credentials"),
+    )
+    .await?;
     let production = crate::approval::any_production_hosts(&c.s, &targets).await?;
     let mut gated = tmpl.requires_approval || production;
     let mut skipped: Vec<String> = vec![];

@@ -13,6 +13,12 @@ import re
 import sys
 
 
+# What the b2 harness exports for the service itself (automation_exec_b2_inner.sh): none of it may reach a child.
+SERVICE_ONLY = {"AUTOMATION_SIGNING_KEY", "SERVICE_JWT_SECRET", "DB_PASSWORD", "REDIS_URL", "INVENTORY_SERVICE_URL",
+                "IDENTITY_SERVICE_URL", "B2_INV", "B2_SCENARIOS", "B2_OUT", "B2_BIN", "AUTOMATION_EXEC_ENV_PASSTHROUGH"}
+CHILDREN = {"py": 0, "rs": 0}
+
+
 def load(p):
     return {r["name"]: r for r in (json.loads(x) for x in open(p) if x.strip())}
 
@@ -94,8 +100,20 @@ def main():
             ok = (rec.get("result") or {}).get("ok") if isinstance(rec.get("result"), dict) else None
             why = ([f"ok is {ok!r}"] if ok is not must["ok"] else []) + [f"missing {t!r}" for t in must.get("has", []) if t not in blob] \
                 + [f"has {t!r}" for t in must.get("hasnt", []) if t in blob]
+            shown = json.dumps([rec.get("lines"), (rec.get("result") or {}).get("output") if isinstance(rec.get("result"), dict) else None])
+            why += [f"output shows {t!r}" for t in must.get("lines_hasnt", []) if t in shown]
             if why:
                 real.append((f"MUST[{side}]", "; ".join(why), blob[:300]))
+        # H-3 (a), absolute and for every scenario: no child was started with the service's environment.
+        for side, rec in (("py", py[name]), ("rs", rs[name])):
+            for st in rec.get("stubs", []):
+                keys = st.get("env_keys")
+                if keys is None:
+                    continue
+                CHILDREN[side] += 1
+                leaked = [k for k in keys if k in SERVICE_ONLY or k.startswith(("DB_", "REDIS_"))]
+                if leaked:
+                    real.append((f"ENV[{side}] {st.get('stub')}", "child saw " + ", ".join(leaked), ""))
         if real:
             bad += 1
             for p, a, b in real[:25]:
@@ -103,6 +121,10 @@ def main():
         else:
             same += 1
             print(f"SAME    {name}" + (" (with known differences)" if known else ""))
+    print(f"children whose environment was checked: py={CHILDREN['py']} rs={CHILDREN['rs']}")
+    if not (CHILDREN["py"] and CHILDREN["rs"]):
+        print("DIFF    no child environment was recorded: the H-3 check did not run")
+        bad += 1
     print(f"\n{same} scenarios identical, {bad} differing, of {len(scen)}")
     sys.exit(1 if bad else 0)
 

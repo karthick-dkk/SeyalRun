@@ -157,6 +157,32 @@ def primary_role(roles: list[str]) -> str:
     return roles[0] if roles else "user"
 
 
+def role_rank(name: str, doc: dict | None) -> int:
+    """Where ONE role sits in PRECEDENCE: 0 = superadmin ... len-1 = user (lower = more
+    privilege). A built-in role ranks by its name. A custom role ranks as 'user', unless
+    its stored permission document is all-access ("all" truthy): then it ranks as
+    superadmin, so nobody below superadmin can hand it out. Pure."""
+    if name in PRECEDENCE:
+        return PRECEDENCE.index(name)
+    if isinstance(doc, dict) and doc.get("all"):
+        return 0
+    return len(PRECEDENCE) - 1
+
+
+def highest_rank(ranks: list[int]) -> int:
+    """The rank of an account (or a group) from the ranks of its roles: the most
+    privileged one. No role at all ranks as 'user'."""
+    return min(list(ranks or []) + [len(PRECEDENCE) - 1])
+
+
+def outranks(actor_rank: int, actor_is_superadmin: bool, other_rank: int) -> bool:
+    """May the actor grant a role of rank `other_rank`, or change an account or group
+    whose highest role has that rank? Only what is strictly BELOW the actor's own
+    highest role; a real superadmin (the built-in role, not a custom all-access one)
+    keeps full rights."""
+    return bool(actor_is_superadmin) or other_rank > actor_rank
+
+
 def role_allows(doc: dict | None, method: str, seg: str) -> bool:
     """Does ONE role's permission doc permit method on segment? Pure."""
     if not doc:

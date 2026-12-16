@@ -1,0 +1,278 @@
+{
+ "runs_on_controller": [
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": true
+   },
+   "script_content": "id",
+   "want": true
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": 1
+   },
+   "script_content": "id",
+   "want": true
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": "yes"
+   },
+   "script_content": "id",
+   "want": true
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": false
+   },
+   "script_content": "id",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": 0
+   },
+   "script_content": "id",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": ""
+   },
+   "script_content": "id",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {},
+   "script_content": "ssh localhost; echo hosts: localhost",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "inline_script": "id"
+   },
+   "script_content": "",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {
+    "run_local": true
+   },
+   "script_content": "- hosts: all\n",
+   "want": true
+  },
+  {
+   "action_type": "account_push",
+   "default_params": {
+    "run_local": true
+   },
+   "script_content": "",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: localhost\n  tasks:\n    - command: id\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: 'localhost'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts:   \"127.0.0.1\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- HOSTS: LocalHost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  connection: local\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  vars:\n    ansible_connection: local\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - command: id\n     delegate_to: localhost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - command: id\n     delegate_to: 127.0.0.1\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - local_action: command id\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - command: id\n     delegate_to: db01\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: localhosts_group\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - debug: msg='connection: locally sourced'\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - debug: msg='my_local_action_x'\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "",
+   "want": false
+  },
+  {
+   "action_type": "chain",
+   "default_params": {},
+   "script_content": "- hosts: localhost\n  tasks:\n    - command: id\n",
+   "want": false
+  }
+ ],
+ "authors": [
+  {
+   "created_by": "u1",
+   "editor_ids": [
+    "u1",
+    "u2"
+   ],
+   "roles": {
+    "u1": [
+     "superadmin"
+    ],
+    "u2": [
+     "superadmin",
+     "user"
+    ]
+   },
+   "want": [
+    "u1",
+    "u2"
+   ],
+   "warn": false
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": [
+    "u2",
+    "u1",
+    "u2"
+   ],
+   "roles": {
+    "u1": [
+     "superadmin"
+    ],
+    "u2": [
+     "admin"
+    ]
+   },
+   "want": [
+    "u1",
+    "u2"
+   ],
+   "warn": true
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": null,
+   "roles": {
+    "u1": null
+   },
+   "want": [
+    "u1"
+   ],
+   "warn": true
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": [],
+   "roles": {},
+   "want": [
+    "u1"
+   ],
+   "warn": true
+  },
+  {
+   "created_by": null,
+   "editor_ids": [],
+   "roles": {},
+   "want": [],
+   "warn": true
+  },
+  {
+   "created_by": "",
+   "editor_ids": [
+    "",
+    "u3"
+   ],
+   "roles": {
+    "u3": [
+     "superadmin"
+    ]
+   },
+   "want": [
+    "u3"
+   ],
+   "warn": false
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": "u2",
+   "roles": {
+    "u1": [
+     "support"
+    ]
+   },
+   "want": [
+    "u1"
+   ],
+   "warn": true
+  }
+ ]
+}

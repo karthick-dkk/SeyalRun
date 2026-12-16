@@ -842,6 +842,18 @@ pub fn state_gates(id: &Identity, path: &str) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Paths the gateway never forwards, whoever asks. `internal/` is service-to-service only.
+/// `auth/sso-init` no longer exists in identity-service (4.2 security review C-1: it trusted the
+/// peer address, which is this gateway on a bare-metal install); refused here as well so an
+/// older identity-service behind a newer gateway cannot be reached through it either.
+const NEVER_PROXIED: [&str; 2] = ["internal", "auth/sso-init"];
+
+fn never_proxied(path: &str) -> bool {
+    NEVER_PROXIED
+        .iter()
+        .any(|p| path == *p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
+}
+
 async fn gateway_inner(
     ctx: &Ctx,
     path: &str,
@@ -860,7 +872,7 @@ async fn gateway_inner(
     if path.chars().any(|c| c == '?' || c == '#' || c.is_control()) {
         return Err(Fail::http(400, "invalid path"));
     }
-    if path == "internal" || path.starts_with("internal/") {
+    if never_proxied(path) {
         return Err(Fail::http(404, "not found"));
     }
     // A module that is switched off does not exist for anyone, signed in or not.
@@ -1019,6 +1031,19 @@ mod gate_tests {
 
     fn id() -> Identity {
         crate::state::Identity::default()
+    }
+
+    #[test]
+    fn internal_and_sso_init_are_never_proxied() {
+        for p in ["internal", "internal/x", "auth/sso-init", "auth/sso-init/", "auth/sso-init/x"] {
+            assert!(never_proxied(p), "{p}");
+        }
+        for p in ["auth/zbx-sso-init", "auth/sso-exchange", "auth/sso-initx", "internals", "auth/login", "x/internal"] {
+            assert!(!never_proxied(p), "{p}");
+        }
+        // the module's signed entry point stays public; the removed route is not
+        assert!(is_public("auth/zbx-sso-init"));
+        assert!(!is_public("auth/sso-init"));
     }
 
     #[test]

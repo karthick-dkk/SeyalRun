@@ -558,6 +558,11 @@ impl Executor for AnsiblePlaybookExecutor {
             } else {
                 None
             };
+            // Every secret value of the credentials is masked out of the run's output: a
+            // playbook can print ansible_ssh_pass / ansible_become_password with one debug task.
+            if let Some(sec) = shared_sudo_cred.as_ref().and_then(|c| c.get("secret")) {
+                publish.register_secret_dict(sec);
+            }
             for hid in &req.target_host_ids {
                 let resp = inv
                     .get(
@@ -570,6 +575,9 @@ impl Executor for AnsiblePlaybookExecutor {
                     continue;
                 }
                 let cred = resolve_login_cred(&inv, &host_cred_map, req.credential_id.as_deref(), hid).await?;
+                if let Some(sec) = cred.as_ref().and_then(|c| c.get("secret")) {
+                    publish.register_secret_dict(sec);
+                }
                 let Some(cred) = cred.filter(|c| truthy(c)) else {
                     publish
                         .line(format!("[host:{hid}] no credential available to connect — skipping host"))

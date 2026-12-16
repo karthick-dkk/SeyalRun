@@ -22,6 +22,7 @@ pub mod ssh_known;
 mod ssh_harness;
 mod ssh_live;
 mod agent;
+pub use agent::harden_process;
 mod pyyaml;
 #[cfg(test)]
 mod ansible_harness;

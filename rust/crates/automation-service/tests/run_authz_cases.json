@@ -1,0 +1,277 @@
+{
+ "pairs": [
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "all",
+   "credential_id": "c1",
+   "host_credentials": {},
+   "want": [
+    [
+     "h1",
+     "c1"
+    ],
+    [
+     "h2",
+     "c1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "all",
+   "credential_id": null,
+   "host_credentials": {
+    "h1": "c9"
+   },
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "all",
+   "credential_id": "",
+   "host_credentials": {},
+   "want": []
+  },
+  {
+   "targets": [],
+   "mode": "all",
+   "credential_id": "c1",
+   "host_credentials": {},
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "per_host",
+   "credential_id": "c1",
+   "host_credentials": {
+    "h1": "c2",
+    "h7": "c3",
+    "h8": ""
+   },
+   "want": [
+    [
+     "h1",
+     "c2"
+    ],
+    [
+     "h7",
+     "c3"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": {},
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": [
+    "h1"
+   ],
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": null,
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": "c1",
+   "host_credentials": {
+    "h1": "c2"
+   },
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "weird",
+   "credential_id": "c1",
+   "host_credentials": {
+    "h1": "c2"
+   },
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": null,
+   "credential_id": "c1",
+   "host_credentials": {
+    "h1": "c2"
+   },
+   "want": []
+  }
+ ],
+ "hosts": [
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "allowed": [
+    "h2",
+    "h1",
+    "h3"
+   ],
+   "want": null
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "allowed": [
+    "h1"
+   ],
+   "want": "not authorized for host h2"
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "allowed": [],
+   "want": "not authorized for host h1"
+  },
+  {
+   "targets": [],
+   "allowed": [],
+   "want": null
+  },
+  {
+   "targets": [
+    "H1"
+   ],
+   "allowed": [
+    "h1"
+   ],
+   "want": "not authorized for host H1"
+  }
+ ],
+ "granted": [
+  {
+   "resolve": {
+    "credential_id": "c1",
+    "credential_ids": [
+     "c1",
+     "c2"
+    ],
+    "actions": [
+     "ssh"
+    ]
+   },
+   "want": [
+    "c1",
+    "c2"
+   ]
+  },
+  {
+   "resolve": {
+    "credential_id": "c1",
+    "credential_ids": []
+   },
+   "want": [
+    "c1"
+   ]
+  },
+  {
+   "resolve": {
+    "credential_id": "c1"
+   },
+   "want": [
+    "c1"
+   ]
+  },
+  {
+   "resolve": {
+    "credential_id": null,
+    "credential_ids": [],
+    "actions": []
+   },
+   "want": []
+  },
+  {
+   "resolve": {},
+   "want": []
+  },
+  {
+   "resolve": {
+    "credential_ids": "c1"
+   },
+   "want": null
+  },
+  {
+   "resolve": [
+    "c1"
+   ],
+   "want": null
+  },
+  {
+   "resolve": null,
+   "want": null
+  }
+ ],
+ "roles": [
+  {
+   "role": "superadmin",
+   "admin": true
+  },
+  {
+   "role": "admin",
+   "admin": true
+  },
+  {
+   "role": "support",
+   "admin": false
+  },
+  {
+   "role": "user",
+   "admin": false
+  },
+  {
+   "role": "Admin",
+   "admin": false
+  },
+  {
+   "role": "",
+   "admin": false
+  },
+  {
+   "role": null,
+   "admin": false
+  },
+  {
+   "role": "helpdesk",
+   "admin": false
+  }
+ ]
+}

@@ -138,6 +138,35 @@ pub fn primary_role<S: AsRef<str>>(roles: &[S]) -> String {
         .map_or_else(|| "user".to_string(), |r| r.as_ref().to_string())
 }
 
+/// Where ONE role sits in `PRECEDENCE`: 0 = superadmin ... len-1 = user (lower = more
+/// privilege). A built-in role ranks by its name. A custom role ranks as 'user', unless its
+/// stored permission document is all-access ("all" truthy): then it ranks as superadmin.
+pub fn role_rank(name: &str, doc: &Value) -> i64 {
+    if let Some(i) = PRECEDENCE.iter().position(|p| *p == name) {
+        return i as i64;
+    }
+    if doc.as_object().and_then(|o| o.get("all")).is_some_and(truthy) {
+        return 0;
+    }
+    LOWEST_RANK
+}
+
+/// The rank of 'user', the lowest built-in role.
+pub const LOWEST_RANK: i64 = PRECEDENCE.len() as i64 - 1;
+
+/// The rank of an account (or a group) from the ranks of its roles: the most privileged one.
+/// No role at all ranks as 'user'.
+pub fn highest_rank(ranks: &[i64]) -> i64 {
+    ranks.iter().copied().fold(LOWEST_RANK, i64::min)
+}
+
+/// May the actor grant a role of rank `other_rank`, or change an account or group whose highest
+/// role has that rank? Only what is strictly BELOW the actor's own highest role; a real
+/// superadmin (the built-in role, not a custom all-access one) keeps full rights.
+pub fn outranks(actor_rank: i64, actor_is_superadmin: bool, other_rank: i64) -> bool {
+    actor_is_superadmin || other_rank > actor_rank
+}
+
 /// Python truthiness of a JSON value.
 pub fn truthy(v: &Value) -> bool {
     match v {
@@ -292,6 +321,29 @@ mod tests {
             Ok(true)
         );
         assert!(role_allows(&json!([1]), "GET", "a").is_err());
+    }
+
+    #[test]
+    fn rank_and_outranks() {
+        assert_eq!(role_rank("superadmin", &Value::Null), 0);
+        assert_eq!(role_rank("admin", &json!({"all": true})), 1);
+        assert_eq!(role_rank("support", &Value::Null), 2);
+        assert_eq!(role_rank("user", &Value::Null), 3);
+        assert_eq!(role_rank("auditor", &json!({"perms": {"users": ["PUT"]}})), 3);
+        assert_eq!(role_rank("root2", &json!({"all": true})), 0);
+        assert_eq!(role_rank("root2", &json!({"all": 0})), 3);
+        assert_eq!(role_rank("x", &json!(["all"])), 3);
+        assert_eq!(role_rank("Admin", &Value::Null), 3);
+        assert_eq!(highest_rank(&[]), 3);
+        assert_eq!(highest_rank(&[3, 1, 2]), 1);
+        // strictly below only
+        assert!(outranks(1, false, 2));
+        assert!(!outranks(1, false, 1));
+        assert!(!outranks(2, false, 1));
+        assert!(!outranks(3, false, 3));
+        // a custom all-access holder ranks 0 but is not exempt; the built-in superadmin is
+        assert!(!outranks(0, false, 0));
+        assert!(outranks(0, true, 0));
     }
 
     #[test]

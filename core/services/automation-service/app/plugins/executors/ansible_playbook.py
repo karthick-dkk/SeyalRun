@@ -101,6 +101,22 @@ def _known_hosts_path() -> str:
     return path
 
 
+def _child_env(over: dict | None = None) -> dict:
+    """A child's whole environment: allowlisted, never this service's secrets
+    (app/_child_env.py). Imported on use, like the helpers above."""
+    from app._child_env import child_env
+    return child_env(over)
+
+
+def _register_secrets(*creds: object) -> None:
+    """Every secret value of these credentials is masked out of the run's output: a
+    playbook can print ansible_ssh_pass / ansible_become_password with one debug task."""
+    from app import _masking
+    for cred in creds:
+        if isinstance(cred, dict):
+            _masking.register_secret_dict(cred.get("secret"))
+
+
 def _markup_keys(extra_vars: dict | None) -> list[str]:
     # Imported on use: tests load this executor by file path, without the app package.
     from app._params import markup_keys
@@ -172,6 +188,7 @@ async def _start_ssh_agent(tmpdir: str) -> tuple[asyncio.subprocess.Process | No
         "ssh-agent", "-D", "-a", sock_path,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True,
+        env=_child_env(),
     )
     for _ in range(50):  # ~5s cap; the socket typically appears in well under 100ms
         if os.path.exists(sock_path):
@@ -187,7 +204,7 @@ async def _agent_add_key(sock_path: str, private_key: str) -> bool:
     proc = await asyncio.create_subprocess_exec(
         "ssh-add", "-",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "SSH_AUTH_SOCK": sock_path},
+        env=_child_env({"SSH_AUTH_SOCK": sock_path}),
     )
     key_bytes = private_key.encode() if private_key.endswith("\n") else (private_key + "\n").encode()
     await proc.communicate(key_bytes)
@@ -223,10 +240,10 @@ async def _write_encrypted_vault_yaml(path: str, data: dict, password: str, tmpd
         proc = await asyncio.create_subprocess_exec(
             "ansible-vault", "encrypt", path, "--vault-password-file", f"/dev/fd/{read_fd}",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            env={
-                **os.environ, "HOME": tmpdir,
+            env=_child_env({
+                "HOME": tmpdir,
                 "ANSIBLE_HOME": ansible_home, "ANSIBLE_LOCAL_TEMP": os.path.join(ansible_home, "tmp"),
-            },
+            }),
             pass_fds=(read_fd,),
         )
     finally:
@@ -288,11 +305,13 @@ class AnsiblePlaybookExecutor(ActionExecutor):
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=10) as client:
             tok = mint("automation-service", "inventory-service", settings.service_jwt_secret)
             shared_sudo_cred = await _resolve_cred(client, tok, sudo_credential_id) if sudo_credential_id else None
+            _register_secrets(shared_sudo_cred)
             for hid in request.target_host_ids:
                 resp = await client.get(f"/api/v1/internal/hosts/{hid}", headers={"X-Service-Token": tok})
                 if resp.status_code != 200:
                     continue
                 login_cid, cred = await _resolve_login_cred(client, tok, hid)
+                _register_secrets(cred)
                 if not cred:
                     await publish_line(f"[host:{hid}] no credential available to connect — skipping host")
                     continue
@@ -421,8 +440,9 @@ async def run_ansible_playbook(
         # The container runs read_only with only /tmp + /playbooks writable, so point
         # ansible's home/temp dirs at /tmp (else it fails creating ~/.ansible/tmp).
         ansible_home = os.path.join(tmpdir, ".ansible")
-        proc_env = {
-            **os.environ,
+        # Allowlisted environment only: a playbook is template-author code and must not
+        # see this service's signing key, service secret or database password.
+        proc_env = _child_env({
             "HOME": tmpdir,
             "PYTHONUNBUFFERED": "1",
             "ANSIBLE_FORCE_COLOR": "0",
@@ -431,7 +451,7 @@ async def run_ansible_playbook(
             "ANSIBLE_HOME": ansible_home,
             "ANSIBLE_LOCAL_TEMP": os.path.join(ansible_home, "tmp"),
             "ANSIBLE_PERSISTENT_CONTROL_PATH_DIR": os.path.join(ansible_home, "pc"),
-        }
+        })
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,

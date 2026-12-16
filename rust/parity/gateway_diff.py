@@ -539,6 +539,7 @@ RBAC_PATHS = [
     ("GET", "foo"), ("GET", "mcp/policy-x"), ("GET", "internal/x"), ("GET", "internal"), ("GET", "../x"), ("GET", "a/./b"),
     ("GET", "auth/nope"), ("POST", "auth/mfa/setup"), ("POST", "auth/mfa/setup-email"), ("GET", "notifications/x"),
     ("GET", "authorizations/email-action?token=x"), ("GET", "changes/email-action?token=x"), ("POST", "auth/zbx-sso-init"),
+    ("POST", "auth/sso-init"), ("GET", "auth/sso-init/x"), ("POST", "auth/sso-initx"),
     ("POST", "auth/jumpserver-login"), ("POST", "auth/sso-exchange"), ("POST", "auth/refresh"), ("GET", "hosts/sync-from-zabbix"),
 ]
 

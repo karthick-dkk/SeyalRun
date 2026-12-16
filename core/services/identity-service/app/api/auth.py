@@ -470,23 +470,19 @@ async def change_password(
     )
 
 
-@router.post("/sso-init", response_model=SSOInitResponse)
-async def sso_init(payload: SSOInitRequest, request: Request):
-    """Called from 127.0.0.1 by the Zabbix module — issues a one-time SSO code."""
-    client_host = request.client.host if request.client else ""
-    if client_host not in ("127.0.0.1", "::1"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="sso-init is only callable from localhost")
-    code = _zabbix_sso.init_sso(payload.username, payload.zabbix_user_type)
-    return SSOInitResponse(sso_code=code)
+# /auth/sso-init is gone (4.2 security review C-1). It trusted the peer address (127.0.0.1),
+# which the api-gateway itself has on a bare-metal install, so any signed-in user could mint
+# an SSO code for any username and Zabbix user type. The Zabbix module only ever calls
+# /auth/zbx-sso-init below, which is authenticated by the module HMAC. Never use the peer
+# address as an authentication signal.
 
 
 @router.post("/zbx-sso-init", response_model=SSOInitResponse)
 async def zbx_sso_init(request: Request):
     """Called by the Zabbix module's server-side PHP controller, authenticated by an
     HMAC signature over the raw body (X-Zabbix-Module-Signature, mirrors the webhook
-    receiver's _authenticate pattern) instead of /auth/sso-init's loopback-only check —
-    the module runs inside Zabbix's own container, so it can never be 127.0.0.1 from
-    identity-service's point of view. This is the identity-assertion anchor for the
+    receiver's _authenticate pattern). The signature is the only authentication: where
+    the request comes from is never trusted. This is the identity-assertion anchor for the
     whole Zabbix-embedded feature: only someone holding ZABBIX_MODULE_SECRET can claim
     "this Zabbix user, at this privilege level" without a prior SeyalRun session."""
     settings = get_settings()

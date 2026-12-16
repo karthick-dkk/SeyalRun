@@ -12,20 +12,20 @@ def b64json(seg):
 def run(h):
     set_mail_settings()
     A = "/api/v1/auth"
-    # sso-init answers 127.0.0.1 only: run_identity_parity.sh called it from inside each service's own
-    # container and hands the raw answers over ("<body>\n<status>"); the code is then spent here.
+    # /auth/sso-init is gone (4.2 security review C-1: it trusted the loopback peer, which the gateway
+    # has on a bare-metal install). run_identity_parity.sh still calls it from inside each service's own
+    # container, the one place the old check let through, and hands the raw answers over
+    # ("<body>\n<status>"): both sides must refuse it there too, and no account may come of it.
     def sso_loop(side, n):
         body, _, st = os.environ["SSO_INIT_" + side.tag.upper()].strip().rpartition("\n")
-        j = json.loads(body)
         HITS.setdefault(side.name, []).append(("POST", A + "/sso-init", int(st)))
-        out = [int(st), sorted(j), bool(re.fullmatch(r"[A-Za-z0-9_-]{32}", j["sso_code"]))]
-        r = side.req("POST", A + "/sso-exchange", json={"sso_code": j["sso_code"]}, ip="10.9.8.3" if side.tag == "py" else "10.9.8.4")
-        out.append(h.obs(side, r, n))
-        out.append(blob_norm(session_blob(r.json()["access_token"])[0], n))
-        out.append(n.o([dict(x) for x in pg("select username, display_name, account_type, is_active from za_users where username=$1", f"pt-loop-{side.tag}")]))
-        out.append(n.o([x["name"] for x in pg("select r.name from za_user_roles ur join za_roles r on r.id=ur.role_id join za_users u on u.id=ur.user_id where u.username=$1 order by 1", f"pt-loop-{side.tag}")]))
+        h.check(f"sso-init from loopback is refused ({side.tag})", int(st) == 404 and "sso_code" not in body, f"{st} {body[:200]}")
+        out = [int(st), json.loads(body)]
+        out.append(h.obs(side, side.req("POST", A + "/sso-init", json={"username": f"pt-loop-{side.tag}", "zabbix_user_type": 3}), n))
+        out.append(h.obs(side, side.req("GET", A + "/sso-init"), n))
+        out.append(n.o([dict(x) for x in pg("select username from za_users where username=$1", f"pt-loop-{side.tag}")]))
         return out
-    h.scenario("sso-init from loopback (code issued, exchanged, account provisioned)", sso_loop)
+    h.scenario("sso-init is gone, from loopback too (no code, no account)", sso_loop)
     # ---- service-token / body gate on every body route -------------------------------------------------
     for path, body in [("/login", {"username": "x", "password": "y"}), ("/change-password", {"current_password": "a", "new_password": "b"}),
                        ("/sso-exchange", {"sso_code": "x"}), ("/jumpserver-login", {"jms_token": "x"}),
@@ -439,7 +439,14 @@ def run(h):
         out.append([h.obs(side, r, n), state])
         ok("a non-superadmin cannot unlock a superadmin: 403, nothing cleared, nothing audited",
            r.status == 403 and r.json() == {"detail": "only a superadmin may modify a superadmin account"} and state == [1, 1, "3", 0], [r.status, r.text[:160], state])
+        # "superadmin" is the caller's REAL role, read from the database (security review H-1): the header alone
+        # (an id nobody holds, X-User-Role: superadmin) is refused like any non-superadmin ...
         r = side.req("POST", f"/api/v1/users/lockouts/{su}/unlock", user="00000000-0000-4000-8000-0000000000ae", role="superadmin", name="pt-unlock-super")
+        ok("X-User-Role: superadmin without the role in the database cannot unlock a superadmin",
+           r.status == 403 and rd.exists(f"totp_lock:{sid}") == 1, [r.status, r.text[:120]])
+        # ... and a real one may
+        sa2, _ = mkuser(side, "pt-unlock-super", roles=("superadmin",))
+        r = side.req("POST", f"/api/v1/users/lockouts/{su}/unlock", user=sa2, role="superadmin", name="pt-unlock-super")
         state = [rows(su), rd.exists(f"totp_lock:{sid}"), rd.exists(f"totp_fail:{sid}"), len(audit_since(mark, n, "user.login_unlock"))]
         out.append([r.status, (r.json() or {}).get("cleared"), state])
         ok("a superadmin clears a superadmin's login lockout and TOTP lock", r.status == 200 and state == [0, 0, 0, 1], [r.status, r.text[:120], state])
@@ -539,10 +546,10 @@ def run(h):
         out.append(n.o(dict(u)))
         out.append(n.o([x["name"] for x in pg("select r.name from za_user_roles ur join za_roles r on r.id=ur.role_id join za_users u on u.id=ur.user_id where u.username=$1", f"pt-zbx-{side.tag}")]))
         out.append([x["action"] for x in pg("select action from za_audit_logs where username=$1 order by seq", f"pt-zbx-{side.tag}")])
-        # sso-init is loopback only (service sees the docker peer, not 127.0.0.1)
+        # sso-init no longer exists
         out.append(h.obs(side, side.req("POST", A + "/sso-init", json={"username": "x"}), n))
         return out
-    h.scenario("zabbix SSO (zbx-sso-init HMAC, exchange, one-time code, provisioning, loopback gate)", sso)
+    h.scenario("zabbix SSO (zbx-sso-init HMAC, exchange, one-time code, provisioning, sso-init gone)", sso)
 
     # IdP switched off
     def idp_off(side, n):

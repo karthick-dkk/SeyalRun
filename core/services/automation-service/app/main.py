@@ -25,6 +25,13 @@ from .api.notifications import router as notifications_router
 
 _settings = get_settings()
 configure_logging("automation-service", _settings.log_level, _settings.log_path)
+# Before any child can exist: a playbook or run_local script runs as this service's own
+# user, and must not be able to read the secrets out of /proc/<this pid>/environ.
+from ._child_env import harden_process  # noqa: E402
+
+if not harden_process():
+    logging.getLogger(__name__).warning(
+        "could not mark the process non-dumpable: child processes can read this service's environment through /proc")
 logger = logging.getLogger(__name__)
 
 

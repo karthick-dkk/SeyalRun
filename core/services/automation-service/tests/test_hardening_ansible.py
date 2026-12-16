@@ -13,6 +13,7 @@ from automation_test_util import load  # noqa: E402
 
 params = load("_params.py", "_automation_params_for_ansible")
 ap = load("plugins/executors/ansible_playbook.py", "_automation_ansible_hardening")
+child_env = load("_child_env.py", "_automation_child_env_for_ansible")
 
 HOST = {"id": "h1", "ip": "10.0.0.1"}
 KEY_CRED = {"username": "ops", "secret_type": "ssh_key", "secret": {"private_key": "k"}}
@@ -65,6 +66,7 @@ def _run(monkeypatch, known_hosts, extra_vars=None):
         lines.append(line)
 
     monkeypatch.setattr(ap, "_markup_keys", params.markup_keys)
+    monkeypatch.setattr(ap, "_child_env", child_env.child_env)
     monkeypatch.setattr(ap, "_known_hosts_path", lambda: known_hosts)
     monkeypatch.setattr(ap.asyncio, "create_subprocess_exec", spawn)
     res = asyncio.run(ap.run_ansible_playbook([(HOST, None, None)], "- hosts: all\n", publish, extra_vars))

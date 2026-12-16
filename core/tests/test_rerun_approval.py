@@ -20,6 +20,8 @@ from types import SimpleNamespace as NS
 import pytest
 from libs import adminapproval
 
+AUTHZ: list = []   # every authorize_run call the rerun under test made
+
 AUTO = Path(__file__).resolve().parent.parent / "services/automation-service/app"
 _spec = importlib.util.spec_from_file_location("_attribution_rerun", AUTO / "_attribution.py")
 attr = importlib.util.module_from_spec(_spec)
@@ -86,13 +88,21 @@ def world(monkeypatch, run, tmpl=None, production=(), role=None):
     for name, mod in (("libs", types.ModuleType("libs")), ("libs.pluginbase", NS(RunRequest=lambda **k: NS(**k))),
                       ("app", NS(runner=NS(execute=execute)))):
         monkeypatch.setitem(sys.modules, name, mod)
+    class RunRefused(Exception):
+        pass
+
+    async def authorize_run(real_role, user_id, targets, mode, credential_id, host_credentials):
+        # H-2 (app/_run_authz.py, tested in the service's own tests): here every caller holds the grant.
+        AUTHZ.append((real_role, user_id, list(targets)))
+
     g = {"HTTPException": HTTPError, "ZAJobRun": Run, "ZAJobTemplate": "tmpl", "uuid": uuid, "asyncio": asyncio, "json": json,
          "datetime": datetime, "timezone": timezone, "get_redis": Redis, "any_production_hosts": prod,
          "template_code_params": lambda t: {}, "ACCOUNTABLE_PARAM": attr.ACCOUNTABLE_PARAM,
          "accountable_ids": attr.accountable_ids, "actor_user_id": attr.actor_user_id,
          # 3.0: patch/reboot runs and rollout hooks are refused separately
          "NO_RERUN_ACTIONS": frozenset({"package_ops", "host_reboot"}), "HOOK_TEMPLATE_PARAM": "_hook_template_updated_at",
-         "APPROVED_BY_PARAM": "_approved_by", **_approval_helpers()}
+         "APPROVED_BY_PARAM": "_approved_by", "authorize_run": authorize_run, "RunRefused": RunRefused,
+         **_approval_helpers()}
     exec(compile(ast.Module(keep, []), "job_runs", "exec"), g)
     request = NS(app=NS(state=NS(executors={"bash_script": object(), "chain": object()})),
                  **({"headers": {"X-User-Real-Role": role}} if role else {}))

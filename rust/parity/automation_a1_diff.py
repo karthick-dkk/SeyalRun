@@ -259,6 +259,12 @@ class Phase:
         tpl("t-ok", "Local ok", "bash_script", default_params=L, script="echo one\necho two >&2\necho three", quick=True,
             created="2026-01-01T00:00:01+00:00")
         tpl("t-fail", "Local fail", "bash_script", default_params=L, script="echo before\nexit 3", created="2026-01-01T00:00:02+00:00")
+        # H-3 (a): what a script on the service host can see of the service's secrets
+        tpl("t-h3env", "Env probe", "bash_script", default_params=L, created="2026-01-01T00:00:50+00:00", script=(
+            "echo \"secrets in env: $(env | grep -c -E 'SECRET|PASSWORD|SIGNING|PEPPER|^DB_|^REDIS_|^VAULT_')\"\n"
+            "if cat /proc/$PPID/environ >/dev/null 2>&1; then echo 'service environ: readable'; else echo 'service environ: denied'; fi\n"
+            "echo \"path set: ${PATH:+yes}\"\n"))
+        tpl("t-h2", "Authz ok", "bash_script", default_params=L, script="echo h2", created="2026-01-01T00:00:51+00:00")
         tpl("t-many", "Many lines", "bash_script", default_params=L, script="for i in $(seq 1 12); do echo line $i; done",
             created="2026-01-01T00:00:03+00:00")
         tpl("t-retry", "Retry", "bash_script", default_params=L, script="echo try\nexit 2", retry=2, delay=1,
@@ -327,6 +333,8 @@ class Phase:
             started="2026-01-03T00:00:09+00:00")
         run("seed-timeout", "t-ok", "timeout", {"run_local": True}, started="2026-01-03T00:00:10+00:00")
         run("seed-gate-old", "t-gate-prod", "success", {}, started="2026-01-03T00:00:12+00:00")   # from before targets were recorded
+        run("seed-done-hosts", "t-ok", "success", {"run_local": True, "_target_host_ids": ["h1"], "_credential_mode": "default"},
+            lines=["one"], exit_code=0, started="2026-01-03T00:00:13+00:00", ended="2026-01-03T00:00:14+00:00")
         pkg = self.q("SELECT id FROM za_job_templates WHERE action_type='package_ops' ORDER BY created_at LIMIT 1")
         self.pkg_tpl = pkg[0]["id"] if pkg else "none"
         if pkg:
@@ -622,8 +630,78 @@ def scenario(p: Phase):
     R("run inventory down fails closed", "POST", run("t-ok"), OPER(), {"target_host_ids": ["invdown-1"]})
     R("run inventory junk", "POST", run("t-ok"), OPER(), {"target_host_ids": ["invjunk-1"]})
 
+    # ------------------------------------------------------------ H-2: a run needs the caller's own grant on its hosts
+    NOHOST = lambda: H("user-nohost", "operator")              # noqa: E731  holds no host grant at all
+    R("authz: host not granted", "POST", run("t-ok"), OPER(), {"target_host_ids": ["h1", "deny-1"]})
+    R("authz: no grant at all", "POST", run("t-ok"), NOHOST(), {"target_host_ids": ["h1"]})
+    R("authz: template's own hosts count too", "POST", run("t-prod"), NOHOST(), {})
+    R("authz: vouched role is not admin", "POST", run("t-ok"), H("user-nohost-2", "admin", real="support"), {"target_host_ids": ["h1"]})
+    R("authz: real admin is not checked", "POST", run("t-h2"), H("admin-nohost", "admin"), {"target_host_ids": ["deny-1"], "dry_run": True})
+    R("authz: real superadmin is not checked", "POST", run("t-h2"), H("admin-9", "superadmin"), {"target_host_ids": ["deny-1"], "dry_run": True})
+    R("authz: credential not granted (all)", "POST", run("t-ok"), OPER(), {"target_host_ids": ["h1", "h2"], "credential_mode": "all", "credential_id": "c-deny-1"})
+    R("authz: credential not granted (per host)", "POST", run("t-ok"), OPER(),
+      {"target_host_ids": ["h1", "h2"], "credential_mode": "per_host", "host_credentials": {"h2": "c-deny-1", "h1": "c1"}})
+    R("authz: credential granted", "POST", run("t-h2"), OPER(),
+      {"target_host_ids": ["h1"], "credential_mode": "per_host", "host_credentials": {"h1": "c1"}, "dry_run": True})
+    R("authz: default mode asks for no credential", "POST", run("t-h2"), OPER(), {"target_host_ids": ["h1"], "credential_id": "c-deny-1", "dry_run": True})
+    R("authz: identity down", "POST", run("t-ok"), H("user-authzdown", "operator"), {"target_host_ids": ["h1"]})
+    R("authz: identity junk", "POST", run("t-ok"), H("user-authzjunk", "operator"), {"target_host_ids": ["h1"]})
+    R("authz: identity list", "POST", run("t-ok"), H("user-authzlist", "operator"), {"target_host_ids": ["h1"]})
+    R("authz: resolve down", "POST", run("t-ok"), OPER(), {"target_host_ids": ["h-resolvedown-1"], "credential_mode": "all", "credential_id": "c1"})
+    R("authz: no targets, nothing to check", "POST", run("t-h2"), H("user-authzdown", "operator"), {"dry_run": True})
+    MUST["authz: host not granted"] = (403, ["not authorized for host deny-1"], ["run_id"])
+    MUST["authz: no grant at all"] = (403, ["not authorized for host h1"], ["run_id"])
+    MUST["authz: template's own hosts count too"] = (403, ["not authorized for host"], ["run_id"])
+    MUST["authz: vouched role is not admin"] = (403, ["not authorized for host h1"], ["run_id"])
+    MUST["authz: real admin is not checked"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz: real superadmin is not checked"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz: credential not granted (all)"] = (403, ["credential not authorized for host h1"], ["run_id"])
+    MUST["authz: credential not granted (per host)"] = (403, ["credential not authorized for host h2"], ["run_id"])
+    MUST["authz: credential granted"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz: default mode asks for no credential"] = (202, ["run_id"], ["not authorized"])
+    for n in ("authz: identity down", "authz: identity junk", "authz: identity list", "authz: resolve down"):
+        MUST[n] = (503, ["host authorization could not be checked"], ["run_id"])
+    MUST["authz: no targets, nothing to check"] = (202, ["run_id"], [])
+    # H-3: what runs on the SeyalRun server is a superadmin's to save
+    R("controller: admin creates run_local", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "h3 local", "action_type": "bash_script",
+                                                                  "script_content": "id", "default_params": {"run_local": True}})
+    R("controller: vouched admin creates run_local", "POST", T, H("user-2", "superadmin", real="admin"),
+      {"project_id": "prj-a1", "name": "h3 local v", "action_type": "bash_script", "script_content": "id", "default_params": {"run_local": 1}})
+    R("controller: admin creates local play", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "h3 play", "action_type": "ansible_playbook",
+                                                                   "script_content": "- hosts: localhost\n  tasks: []\n"})
+    R("controller: admin creates delegate play", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "h3 play d", "action_type": "ansible_playbook",
+                                                                      "script_content": "- hosts: all\n  tasks:\n    - command: id\n      delegate_to: 127.0.0.1\n"})
+    R("controller: admin creates remote play", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "h3 remote", "action_type": "ansible_playbook",
+                                                                    "script_content": "- hosts: all\n  tasks: []\n"})
+    sl = R("controller: superadmin creates run_local", "POST", T, SUPER(), {"project_id": "prj-a1", "name": "h3 local sa", "action_type": "bash_script",
+                                                                            "script_content": "echo sa", "default_params": {"run_local": True}}) or {}
+    R("controller: admin edits a run_local script", "PUT", f"{T}/{sl.get('id', 'missing')}", ADMIN(), {"script_content": "echo pwned"})
+    R("controller: admin renames a run_local template", "PUT", f"{T}/{sl.get('id', 'missing')}", ADMIN(), {"name": "h3 renamed"})
+    R("controller: admin turns run_local on", "PUT", f"{T}/t-edit", ADMIN(), {"default_params": {"run_local": True}})
+    R("controller: admin makes a play local", "PUT", f"{T}/t-ans", ADMIN(), {"script_content": "- hosts: all\n  connection: local\n"})
+    R("controller: superadmin edits it", "PUT", f"{T}/{sl.get('id', 'missing')}", SUPER(), {"script_content": "echo still sa"})
+    R("controller: admin turns run_local off", "PUT", f"{T}/{sl.get('id', 'missing')}", ADMIN(), {"default_params": {}})
+    R("controller: stored script unchanged", "GET", f"{T}/{sl.get('id', 'missing')}", ADMIN())
+    R("controller: an older run_local template still runs", "POST", run("t-h2"), OPER(), {})
+    R("env: a script on the service host sees no service secret", "POST", run("t-h3env"), OPER(), {})
+    MUST["env: a script on the service host sees no service secret"] = (
+        202, ["secrets in env: 0", "service environ: denied", "path set: yes"], ["service environ: readable"])
+    for n in ("controller: admin creates run_local", "controller: vouched admin creates run_local", "controller: admin creates local play",
+              "controller: admin creates delegate play", "controller: admin edits a run_local script", "controller: admin renames a run_local template",
+              "controller: admin turns run_local on", "controller: admin makes a play local"):
+        MUST[n] = (403, ["only a superadmin may save a template that runs on the SeyalRun server"], [])
+    MUST["controller: admin creates remote play"] = (201, ["h3 remote"], [])
+    MUST["controller: superadmin creates run_local"] = (201, ["h3 local sa"], [])
+    MUST["controller: superadmin edits it"] = (200, ["echo still sa"], [])
+    MUST["controller: admin turns run_local off"] = (200, [], ["run_local"])
+    MUST["controller: an older run_local template still runs"] = (202, ["run_id"], [])
+
     # ------------------------------------------------------------ rerun
     RR = lambda r: f"{J}/{r}/rerun"  # noqa: E731
+    R("authz: rerun needs the caller's own grant", "POST", RR("seed-done-hosts"), NOHOST())
+    R("authz: rerun with a grant", "POST", RR("seed-done-hosts"), OPER())
+    MUST["authz: rerun needs the caller's own grant"] = (403, ["not authorized for host h1"], ["run_id"])
+    MUST["authz: rerun with a grant"] = (202, ["run_id"], [])
     R("rerun no user", "POST", RR("seed-done"), H())
     R("rerun empty user", "POST", RR("seed-done"), H(""))
     R("rerun no headers", "POST", RR("seed-done"))

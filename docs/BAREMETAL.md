@@ -115,6 +115,15 @@ too: deleting the vault key would make every stored password unreadable.
   its memory or the token that authorises `seyalrunctl unseal`.
 - Unlike the container install, every service shares this machine's loopback
   interface. Do not run untrusted software on the same host.
+- Playbooks and scripts started by `automation-service` get a small fixed environment
+  (`PATH`, `HOME`, locale, `TMPDIR`, `PYTHONPATH`, CA bundle paths) and none of the
+  service's settings or secrets. If a controller-side task needs another variable (a
+  proxy, say), name it in `AUTOMATION_EXEC_ENV_PASSTHROUGH` (comma separated) in the
+  service's environment; names that look like secrets are ignored there. The service
+  also marks itself non-dumpable so such a process cannot read its environment through
+  `/proc`. This covers `automation-service` only: a template that runs on this machine
+  still runs as `seyalrun`, the user of the other services, which is why only a
+  superadmin may save one.
 - SELinux: `setup` turns on `httpd_can_network_connect` so that nginx may reach
   the local services. This path was not exercised by the automated tests, which
   run in containers where SELinux is off; check it on your first RHEL install.

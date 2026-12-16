@@ -115,3 +115,40 @@ Hosts and host groups can carry **tags**: `key=value` labels such as `env=prod`,
 - SFTP refuses a session when no access rule matches it at all (before alpha.6, it was treated as
   unrestricted).
 - Mirrors and cluster groups in patching still use a group's own hosts only.
+
+## Who may change accounts, groups and roles (4.2)
+
+What a person may change in user management is decided from the roles they really hold
+(directly or through a group), read from the database on every request. Rank, highest first:
+superadmin, admin, support, user. A custom role ranks as user, unless its permissions are
+"all", when it ranks with superadmin (but is not one).
+
+- You cannot give anyone, or bind to a group, a role at or above your own.
+- You cannot change the roles, password, active flag or IP settings of an account whose
+  highest role is at or above your own, nor disable it with a deprovision token. Changing
+  your own password stays in your profile (`/auth/change-password`).
+- You cannot change the roles or members of a group that carries a role at or above your
+  own, nor move an account at or above your own into or out of any group, nor change the IP
+  restriction of a group that has such a member.
+- A superadmin can do all of it. Deleting an account or a group, resetting MFA and group MFA
+  enforcement stay superadmin-only.
+
+A refused change answers 403 and says which rule applied. Sending an account back unchanged
+(the edit form does) is not a change. An admin therefore can no longer create or edit other
+admins: a superadmin does that.
+
+## Running a template needs access to its hosts (4.2)
+
+Running or re-running a job template follows the rule for opening a terminal. Unless you are
+an admin or superadmin, every target host must be one you are authorized for (an approved
+access rule; view-only access does not count), and a credential you pick for a host must be
+one that rule grants there. Otherwise the run is refused with 403 (`not authorized for host
+<id>`, `credential not authorized for host <id>`); if the check itself cannot be made the
+answer is 503 and nothing runs. Schedules take no hosts or credentials from the person who
+creates them and are unchanged.
+
+A template that runs on the SeyalRun server itself (`run_local`, or an Ansible play on
+`localhost` / `connection: local` / `delegate_to: localhost` / `local_action`) can be created
+or edited by a superadmin only. Templates saved earlier keep running; each run writes a
+warning to the automation-service log when someone other than a superadmin wrote or edited
+it, so they can be reviewed and saved again by a superadmin.

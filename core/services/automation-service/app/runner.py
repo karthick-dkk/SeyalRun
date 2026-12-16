@@ -18,6 +18,7 @@ from . import integration_state
 from .config import get_settings
 from . import _masking
 from ._approval import WAIVER_PARAM
+from . import _controller
 from ._attribution import actor_user_id
 from .database import SessionLocal
 from .models import ZAJobRun, ZANotification
@@ -125,6 +126,35 @@ async def execute(run_id: str, executor, request, settings=None, **kw) -> None:
         LIVE_RUNS.discard(run_id)
 
 
+async def _warn_controller_run(run_id: str, request, template_name: str) -> None:
+    """A template that runs on the SeyalRun server itself (run_local, a local Ansible
+    play) may be saved by a superadmin only (_controller.py). One saved before that rule
+    still runs, so nothing breaks on upgrade, but each run says so in the log when the
+    people who wrote or edited it are not all superadmins. Never stops or fails a run."""
+    try:
+        params = getattr(request, "params", None) or {}
+        if not _controller.runs_on_controller(request.action_type, params, params.get("script_content")):
+            return
+        from ._approval import fetch_roles
+        from .models import ZAJobTemplate
+
+        async with SessionLocal() as session:
+            run = await session.get(ZAJobRun, run_id)
+            tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run is not None else None
+        ids = _controller.authors(getattr(tmpl, "created_by", None), getattr(tmpl, "editor_ids", None))
+        try:
+            roles = await fetch_roles(ids)
+        except (httpx.HTTPError, ValueError):
+            roles = {}
+        if _controller.not_all_superadmin(ids, roles):
+            logger.warning(
+                "job run %s: template %r runs on the SeyalRun server (run_local or a local Ansible play) and was "
+                "written or edited by someone who is not a superadmin (%s); have a superadmin review and re-save it",
+                run_id, template_name, ", ".join(ids) or "nobody on record")
+    except Exception:  # noqa: BLE001 - a warning must never cost a run
+        logger.exception("controller-run check failed for job run %s", run_id)
+
+
 def start_details(request, executor, template_name: str) -> dict:
     """The job.start audit row's details."""
     details = {
@@ -188,6 +218,8 @@ async def _execute(
         )
         logger.warning("refused job run %s: %s", run_id, reason)
         return
+
+    await _warn_controller_run(run_id, request, template_name)
 
     effective_timeout = settings.job_exec_timeout_seconds
     if timeout_seconds:

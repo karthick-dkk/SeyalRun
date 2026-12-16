@@ -42,6 +42,7 @@ import yaml
 from libs.pluginbase import ActionExecutor, RunRequest, RunResult
 
 from app import _masking
+from app._child_env import child_env
 
 # Kept in sync with ansible_playbook.py's own SSH posture: without a known_hosts
 # file there is nothing to check a key against, and prompting would hang a job
@@ -364,7 +365,7 @@ async def _run_salt_ssh(targets: list, publish_line: Callable, *,
             await publish_line(f"$ salt-ssh -L {','.join(sorted(roster.keys()))} "
                                f"{'-r ' + shlex.quote(raw_command) if raw_command else 'state.apply ' + state_name}")
 
-            env = dict(os.environ, SSH_AUTH_SOCK=agent_sock)
+            env = child_env({"SSH_AUTH_SOCK": agent_sock})
             proc = await asyncio.create_subprocess_exec(
                 *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env, cwd=tmpdir,
             )

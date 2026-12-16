@@ -96,6 +96,12 @@ ans("a17_cred_list_fallback", {"target_host_ids": ["h1", "h4"], "params": {"scri
     {"playbook_out_hex": hx("ok\n")})
 ans("a18_sudo_shared_not_password", {"target_host_ids": ["h1"], "credential_id": "c-pw",
                                      "params": {"script_content": PB, "use_sudo": True, "sudo_credential_id": "c-key"}})
+# H-3 (c): a playbook that prints the connection secrets (one debug task does it) gets them masked.
+ans("a21_printed_secrets_masked", {"target_host_ids": ["h1"], "credential_id": "c-pw",
+                                   "params": {"script_content": PB, "use_sudo": True, "sudo_credential_id": "c-sudo"}},
+    {"playbook_out_hex": hx('ok: [host_h1] => {"ansible_ssh_pass": "S3cretPassw0rd"}\n',
+                            'ok: [host_h1] => {"ansible_become_password": "SudoPassw0rd!"}\n', "done\n")},
+    must={"ok": True, "has": ["ansible_ssh_pass", "done"], "lines_hasnt": ["S3cretPassw0rd", "SudoPassw0rd!"]})
 # Extra vars are data: Jinja markup (value or key, any depth) is refused before anything is started.
 ans("a20_markup_refused", {"target_host_ids": ["h1"], "credential_id": "c-pw", "params": {
     "script_content": PB, "zeta": {"k": ["fine", {"{% raw %}": 1}]}, "msg": "{{ lookup('pipe', 'id') }}", "ok": "plain { text }"}},

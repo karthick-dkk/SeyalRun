@@ -21,7 +21,7 @@ SERVICES = ["identity-service", "inventory-service", "terminal-service", "record
 
 NO_USER_BY_DESIGN = {
     # Before login there is no user: these authenticate the person.
-    "/api/v1/auth/login", "/api/v1/auth/sso-init", "/api/v1/auth/zbx-sso-init",
+    "/api/v1/auth/login", "/api/v1/auth/zbx-sso-init",
     "/api/v1/auth/sso-exchange", "/api/v1/auth/jumpserver-login",
     # One-time approval links from email; the link's own signed token is the authority.
     "/api/v1/authorizations/email-action", "/api/v1/changes/email-action",

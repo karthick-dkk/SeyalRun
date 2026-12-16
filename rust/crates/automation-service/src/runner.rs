@@ -260,6 +260,34 @@ pub async fn execute(s: S, run_id: String, executor: Arc<dyn Executor>, request:
     execute_inner(&s, &run_id, executor, &request, opts).await;
 }
 
+/// `_warn_controller_run`: a template that runs on the SeyalRun server itself (run_local, a local
+/// Ansible play) may be saved by a superadmin only (controller.rs). One saved before that rule
+/// still runs, so nothing breaks on upgrade, but each run says so in the log when the people who
+/// wrote or edited it are not all superadmins. Never stops or fails a run.
+async fn warn_controller_run(s: &S, run_id: &str, request: &RunRequest, template_name: &str) {
+    let params = Value::Object(request.params.clone());
+    let script = request.params.get("script_content").and_then(Value::as_str);
+    if !crate::controller::runs_on_controller(&request.action_type, &params, script) {
+        return;
+    }
+    let tmpl = match models::get_run(&s.db, run_id).await {
+        Ok(Some(run)) => models::get_template(&s.db, &run.job_template_id).await.ok().flatten(),
+        _ => None,
+    };
+    let ids = crate::controller::authors(
+        tmpl.as_ref().and_then(|t| t.created_by.as_deref()),
+        tmpl.as_ref().and_then(|t| t.editor_ids.as_ref()),
+    );
+    let roles = crate::approval::fetch_roles(s, &ids).await.unwrap_or_default();
+    if crate::controller::not_all_superadmin(&ids, &roles) {
+        let who = if ids.is_empty() { "nobody on record".to_string() } else { ids.join(", ") };
+        tracing::warn!(
+            target: "app.runner",
+            "job run {run_id}: template {template_name:?} runs on the SeyalRun server (run_local or a local Ansible play) and was written or edited by someone who is not a superadmin ({who}); have a superadmin review and re-save it"
+        );
+    }
+}
+
 /// `start_details`: the job.start audit row's details.
 pub fn start_details(request: &RunRequest, executor: &dyn Executor, template_name: &str) -> Value {
     let mut d = Map::new();
@@ -307,6 +335,8 @@ async fn execute_inner(s: &S, run_id: &str, executor: Arc<dyn Executor>, request
         tracing::warn!(target: "app.runner", "refused job run {run_id}: {reason}");
         return;
     }
+
+    warn_controller_run(s, run_id, request, &opts.template_name).await;
 
     let mut effective_timeout = s.cfg.job_exec_timeout_seconds;
     if let Some(t) = opts.timeout_seconds.filter(|t| *t != 0) {

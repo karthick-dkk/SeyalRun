@@ -3,6 +3,7 @@
 use super::projects::{no_content, writer};
 use crate::approval::{any_production_hosts, caller_waiver, without_internal, PRODUCTION, TEMPLATE, WAIVER_PARAM};
 use crate::attribution::with_editor;
+use crate::controller;
 use crate::deps::Deps;
 use crate::exec::RunRequest;
 use crate::fapi::{
@@ -182,6 +183,17 @@ pub async fn create_template(c: &Ctx, raw: &[u8]) -> Res<Response> {
     }
     let p = parsed.ok_or(Fail::Unhandled)?;
     check_template(&p.action_type, Some(&p.default_params))?;
+    // Code that runs on the SeyalRun server itself is a superadmin's to write (real role, never
+    // the write-vouched X-User-Role).
+    let real_role = crate::fapi::header_str(&c.headers, "x-user-real-role");
+    if !controller::may_save(
+        real_role.as_deref(),
+        &p.action_type,
+        &Value::Object(p.default_params.clone()),
+        Some(&p.script_content),
+    ) {
+        return http(403, controller::SUPERADMIN_ONLY);
+    }
     let id = models::new_id();
     let t = now();
     sqlx::query(
@@ -446,6 +458,12 @@ pub async fn update_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
             _ => {}
         }
     }
+    // Judged on the template as it would be saved: editing one that runs on the SeyalRun server
+    // (its script included) is a superadmin's to do, as creating it is.
+    let real_role = crate::fapi::header_str(&c.headers, "x-user-real-role");
+    if !controller::may_save(real_role.as_deref(), &t.action_type, &t.default_params, Some(&t.script_content)) {
+        return http(403, controller::SUPERADMIN_ONLY);
+    }
     t.editor_ids = Some(Value::Array(with_editor(t.editor_ids.as_ref(), &user_id)));
     sqlx::query(
         "UPDATE za_job_templates SET name=$2, description=$3, action_type=$4, playbook_path=$5, script_content=$6, \
@@ -697,6 +715,19 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     } else {
         (None, Map::new())
     };
+
+    // The same rule as a terminal session (run_authz): a non-admin needs a grant on every target
+    // host, and on the credential they chose for it.
+    crate::run_authz::authorize_run(
+        &c.s,
+        crate::fapi::header_str(&c.headers, "x-user-real-role").as_deref(),
+        &user_id,
+        &target_host_ids,
+        Some(mode.as_str()),
+        payload.credential_id.clone().map(Value::String).as_ref(),
+        Some(&Value::Object(payload.host_credentials.clone())),
+    )
+    .await?;
 
     let force_approval = any_production_hosts(&c.s, &target_host_ids).await?;
 

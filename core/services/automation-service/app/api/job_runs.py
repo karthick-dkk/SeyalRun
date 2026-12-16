@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
 from app._approval import PRODUCTION, TEMPLATE, WAIVER_PARAM, caller_waiver
+from app._run_authz import RunRefused, authorize_run
 from app._attribution import ACCOUNTABLE_PARAM, accountable_ids, actor_user_id, is_requester
 from app._host_ops import APPROVED_BY_PARAM, HOOK_TEMPLATE_PARAM, NO_RERUN_ACTIONS
 from app._posture import HOST_OP_TEMPLATES, mutating_host_ops
@@ -133,6 +134,14 @@ async def rerun(
     # Recorded with the new run (a run from before targets were recorded has none): what
     # is gated below is what an approval will start.
     params["_target_host_ids"] = targets
+    # A re-run replays targets and credentials somebody else may have chosen: the person
+    # pressing Re-run needs their own grant on each (_run_authz), as for a first run.
+    try:
+        await authorize_run((getattr(request, "headers", None) or {}).get("X-User-Real-Role"), user_id, targets,
+                            params.get("_credential_mode"), params.get("_credential_id"),
+                            params.get("_host_credentials"))
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     # A re-run is a new run: an approval covered the run it was given for, and a run can
     # have ended (cancelled) without ever being approved.
     production = await any_production_hosts(targets)

@@ -11,6 +11,7 @@
 mod api;
 mod approval;
 mod attribution;
+mod controller;
 mod cron;
 mod deps;
 mod exec;
@@ -22,6 +23,7 @@ mod models;
 mod params;
 mod posture;
 mod pyval;
+mod run_authz;
 mod runner;
 mod scheduler;
 mod serverpolicy;
@@ -585,6 +587,11 @@ async fn run() {
                 &env("LOG_PATH", "/var/log/seyalrun/automation-service.jsonl"),
             ))
             .init();
+    }
+    // Before any child can exist: a playbook or run_local script runs as this service's own user,
+    // and must not be able to read the secrets out of /proc/<this pid>/environ.
+    if !exec::harden_process() {
+        tracing::warn!("could not mark the process non-dumpable: child processes can read this service's environment through /proc");
     }
     let cfg = load_cfg();
     if env("DB_ENGINE", "postgres") != "postgres" {

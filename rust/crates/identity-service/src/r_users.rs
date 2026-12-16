@@ -11,7 +11,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 pub fn register(r: &mut Router) {
     let g = "/api/v1/users/groups/{group_id}";
@@ -98,8 +98,11 @@ async fn set_group_roles(s: S, r: Req) -> HResult {
     if !group_exists(&mut tx, &gid).await? {
         return fapi::http(404, "group not found");
     }
+    let real = real_actor(&s, &a).await?;
     let sid = superadmin_role_id(&mut tx).await?;
-    guard_superadmin_bind(&role_ids, &sid, &a.role)?;
+    guard_superadmin_bind(&role_ids, &sid, real.role())?;
+    guard_group(&s, &gid, &real).await?; // what the group carries today
+    guard_grant(&s, &role_ids, &real).await?; // what it would carry
     sqlx::query("DELETE FROM za_group_roles WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
     for rid in dedup(&role_ids) {
         sqlx::query("INSERT INTO za_group_roles (group_id, role_id) VALUES ($1, $2)")
@@ -136,7 +139,13 @@ async fn set_group_policies(s: S, r: Req) -> HResult {
     };
     let cur: Option<Value> = row.try_get("policies")?;
     let cur_mfa = cur.as_ref().and_then(|p| p.get("mfa_enforced")).is_some_and(pyval::truthy);
-    guard_group_mfa_enforce(cur_mfa, mfa, &a.role)?;
+    let real = real_actor(&s, &a).await?;
+    guard_group_mfa_enforce(cur_mfa, mfa, real.role())?;
+    // Switching the group's IP restriction on or off is an IP setting of every member.
+    let cur_ipr = cur.as_ref().and_then(|p| p.get("ip_restriction_enabled")).is_some_and(pyval::truthy);
+    if cur_ipr != ipr {
+        guard_users(&s, &group_member_ids(&s, &gid).await?, &real, DENY_GROUP_IP).await?;
+    }
     let pol = json!({
         "mfa_enforced": mfa, "setup_wizard": wiz, "notifications_enabled": notif,
         "single_session_enabled": single, "ip_restriction_enabled": ipr,
@@ -194,6 +203,17 @@ async fn put_group_ip_restriction(s: S, r: Req) -> HResult {
     let mut c = s.db.acquire().await?;
     if !group_exists(&mut c, &gid).await? {
         return fapi::http(404, "group not found");
+    }
+    // The group's allowlist is an IP setting of every member: a changed list needs every member
+    // to be below the caller. Checked before anything is created or written.
+    let stored: Option<Option<Value>> = sqlx::query_scalar("SELECT cidrs FROM za_group_ip_restrictions WHERE group_id = $1")
+        .bind(&gid)
+        .fetch_optional(&mut *c)
+        .await?;
+    let stored = stored.flatten().filter(pyval::truthy).unwrap_or_else(|| json!([]));
+    if stored != jstrs(&cidrs) {
+        let real = real_actor(&s, &a).await?;
+        guard_users(&s, &group_member_ids(&s, &gid).await?, &real, DENY_GROUP_IP).await?;
     }
     let cur = get_or_create_ip(&mut c, &gid).await?;
     let new = jstrs(&cidrs);
@@ -289,7 +309,7 @@ async fn create_role(s: S, r: Req) -> HResult {
     f.done()?;
     let (name, desc, perms) = (name.unwrap(), desc.unwrap(), Value::Object(perms.unwrap()));
     let a = actor(&r);
-    guard_grants_allpower(&perms, &a.role)?;
+    guard_grants_allpower(&perms, real_actor(&s, &a).await?.role())?;
     let name = pyval::py_strip(&name).to_lowercase();
     if name.is_empty() {
         return fapi::http(400, "role name required");
@@ -344,7 +364,7 @@ async fn update_role(s: S, r: Req) -> HResult {
     let mut new_perms = cur_perms.clone();
     if let Some(p) = perms {
         let p = Value::Object(p);
-        guard_grants_allpower(&p, &a.role)?;
+        guard_grants_allpower(&p, real_actor(&s, &a).await?.role())?;
         new_perms = Some(p);
     }
     if new_desc != cur_desc || new_perms != cur_perms {
@@ -429,7 +449,11 @@ async fn create_user(s: S, r: Req) -> HResult {
         let mut c = s.db.acquire().await?;
         superadmin_role_id(&mut c).await?
     };
-    guard_superadmin_bind(&role_ids, &sid, &a.role)?;
+    let real = real_actor(&s, &a).await?;
+    guard_superadmin_bind(&role_ids, &sid, real.role())?;
+    let mut granted = role_ids.clone();
+    granted.extend(rid_nonempty.iter().cloned());
+    guard_grant(&s, &granted, &real).await?;
     let hash = security::hash_password(&password).await;
     let legacy_role = rid_nonempty.or_else(|| role_ids.first().cloned());
     let id = util::new_id();
@@ -482,9 +506,30 @@ async fn update_user(s: S, r: Req) -> HResult {
         return fapi::http(404, "user not found");
     };
     let pw_truthy = password.as_ref().is_some_and(|p| !p.is_empty());
+    let real = real_actor(&s, &a).await?;
     if pw_truthy || is_active.is_some() || role_ids.is_some() || role_id.is_some() {
         let is_super = rbac::effective_roles(&s, &uid).await?.iter().any(|x| x == "superadmin");
-        guard_superadmin_target(is_super, &a.role)?;
+        guard_superadmin_target(is_super, real.role())?;
+    }
+    // The same for every rank (H-1): what the request would really CHANGE. The edit form sends
+    // the whole account back, so a value equal to the stored one is not a change.
+    let current_role_ids: Vec<String> = sqlx::query_scalar("SELECT role_id FROM za_user_roles WHERE user_id = $1")
+        .bind(&uid)
+        .fetch_all(&s.db)
+        .await?;
+    let roles_change = role_ids.as_ref().is_some_and(|ids| {
+        let (new, cur): (HashSet<&String>, HashSet<&String>) = (ids.iter().collect(), current_role_ids.iter().collect());
+        new != cur
+    });
+    let role_id_change = role_id.is_some() && role_id != user.role_id;
+    if pw_truthy
+        || roles_change
+        || role_id_change
+        || is_active.is_some_and(|x| x != user.is_active)
+        || allowed.as_ref().is_some_and(|l| *l != user.allowed_ips_list())
+        || ipr.is_some_and(|x| x != user.ip_restriction_enabled)
+    {
+        guard_target(&s, &uid, &real).await?;
     }
     let mut n_role_id = user.role_id.clone();
     if let Some(rid) = &role_id {
@@ -495,9 +540,19 @@ async fn update_user(s: S, r: Req) -> HResult {
             let mut c = s.db.acquire().await?;
             superadmin_role_id(&mut c).await?
         };
-        guard_superadmin_bind(ids, &sid, &a.role)?;
+        guard_superadmin_bind(ids, &sid, real.role())?;
         n_role_id = ids.first().cloned();
     }
+    let mut granted: Vec<String> = role_ids
+        .iter()
+        .flatten()
+        .filter(|x| !current_role_ids.contains(x))
+        .cloned()
+        .collect();
+    if role_id_change {
+        granted.extend(role_id.iter().cloned());
+    }
+    guard_grant(&s, &granted, &real).await?;
     let n_display = display.clone().unwrap_or_else(|| user.display_name.clone());
     let n_email = email.clone().unwrap_or_else(|| user.email.clone());
     let n_active = is_active.unwrap_or(user.is_active);
@@ -654,6 +709,7 @@ async fn delete_user(s: S, r: Req) -> HResult {
     authdeps::require_superadmin(&r)?;
     let uid = r.param(0).to_string();
     let a = actor(&r);
+    guard_real_superadmin(&real_actor(&s, &a).await?)?;
     let Some(user) = store::user_by_id(&s, &uid).await? else {
         return fapi::http(404, "user not found");
     };
@@ -703,13 +759,16 @@ async fn deprovision_user(s: S, r: Req) -> HResult {
     let Some(user) = store::user_by_id(&s, &uid).await? else {
         return fapi::http(404, "user not found");
     };
+    let a = actor(&r);
+    // The token acts as the account it was issued for: it cannot disable an account at or above
+    // that account's own real role (a superadmin's token can disable anyone).
+    guard_target(&s, &uid, &real_actor(&s, &a).await?).await?;
     let mut tx = s.db.begin().await?;
     if user.is_active {
         sqlx::query("UPDATE za_users SET is_active = false, updated_at = now() WHERE id = $1").bind(&uid).execute(&mut *tx).await?;
     }
     guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
-    let a = actor(&r);
     let uid_actor = a.id.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| "external".into());
     let uname = if a.name.is_empty() { "deprovisioning-webhook".to_string() } else { a.name.clone() };
     // Its web sessions, any elevation window and its live SSH sessions end with it.
@@ -745,6 +804,7 @@ async fn reset_user_mfa(s: S, r: Req) -> HResult {
     authdeps::require_superadmin(&r)?;
     let uid = r.param(0).to_string();
     let a = actor(&r);
+    guard_real_superadmin(&real_actor(&s, &a).await?)?;
     let Some(user) = store::user_by_id(&s, &uid).await? else {
         return fapi::http(404, "user not found");
     };
@@ -781,10 +841,12 @@ async fn unlock_login_lockout(s: S, r: Req) -> HResult {
         .bind(&username)
         .fetch_all(&s.db)
         .await?;
+    // Whether the caller is a superadmin comes from their real roles, not from X-User-Role.
+    let real = real_actor(&s, &a).await?;
     let others: Vec<&String> = ids.iter().filter(|uid| a.id.as_deref() != Some(uid.as_str())).collect();
     for uid in &others {
         let is_super = rbac::effective_roles(&s, uid).await?.iter().any(|x| x == "superadmin");
-        guard_superadmin_target(is_super, &a.role)?;
+        guard_superadmin_target(is_super, real.role())?;
     }
     let removed = lockout::clear_username(&s, &username).await?;
     for uid in &others {
@@ -869,6 +931,7 @@ async fn delete_group(s: S, r: Req) -> HResult {
     authdeps::require_superadmin(&r)?;
     let gid = r.param(0).to_string();
     let a = actor(&r);
+    guard_real_superadmin(&real_actor(&s, &a).await?)?;
     let row = sqlx::query("SELECT name, zabbix_usrgrpid FROM za_user_groups WHERE id = $1").bind(&gid).fetch_optional(&s.db).await?;
     let Some(row) = row else {
         return fapi::http(404, "group not found");
@@ -1088,6 +1151,7 @@ async fn set_group_members(s: S, r: Req) -> HResult {
     if !group_exists(&mut tx, &gid).await? {
         return fapi::http(404, "group not found");
     }
+    let real = real_actor(&s, &a).await?;
     let sid = superadmin_role_id(&mut tx).await?;
     let grants_super = match &sid {
         Some(sid) => {
@@ -1097,9 +1161,20 @@ async fn set_group_members(s: S, r: Req) -> HResult {
         }
         None => false,
     };
-    if grants_super && a.role != "superadmin" {
+    if grants_super && !real.is_super {
         return fapi::http(403, "only a superadmin may change members of a superadmin-granting group");
     }
+    // The same for every rank (H-1): the group's roles, and each account whose membership would
+    // change (joining or leaving changes that account's roles and the group policies it is under).
+    guard_group(&s, &gid, &real).await?;
+    let current = group_member_ids(&s, &gid).await?;
+    let moved: Vec<String> = ids
+        .iter()
+        .chain(current.iter())
+        .filter(|u| ids.contains(u) != current.contains(u))
+        .cloned()
+        .collect();
+    guard_users(&s, &moved, &real, DENY_MEMBER).await?;
     sqlx::query("DELETE FROM za_user_group_members WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
     for uid in dedup(&ids) {
         sqlx::query("INSERT INTO za_user_group_members (user_id, group_id) VALUES ($1, $2)")
@@ -1139,6 +1214,53 @@ mod tests {
             let p = b[at..].find(m).unwrap_or_else(|| panic!("{m:?} missing or out of order"));
             at += p + m.len();
         }
+    }
+
+    /// 4.2 security review H-1: every privileged write reads the caller's REAL roles from the
+    /// database before its first write, and no handler decides from X-User-Role. Parity
+    /// (identity_users.py "H-1" scenario) carries the behaviour.
+    #[test]
+    fn every_privileged_write_decides_from_the_callers_real_roles() {
+        let guarded: [(&str, &[&str]); 13] = [
+            ("set_group_roles", &["real_actor(&s, &a)", "guard_superadmin_bind(", "guard_group(", "guard_grant(", "DELETE FROM za_group_roles"]),
+            ("set_group_policies", &["real_actor(&s, &a)", "guard_group_mfa_enforce(", "guard_users(", "DENY_GROUP_IP"]),
+            ("put_group_ip_restriction", &["real_actor(&s, &a)", "guard_users(", "DENY_GROUP_IP"]),
+            ("create_role", &["guard_grants_allpower(&perms, real_actor(&s, &a).await?.role())"]),
+            ("update_role", &["guard_grants_allpower(&p, real_actor(&s, &a).await?.role())"]),
+            ("create_user", &["real_actor(&s, &a)", "guard_superadmin_bind(", "guard_grant("]),
+            ("update_user", &["real_actor(&s, &a)", "guard_superadmin_target(", "guard_target(", "guard_grant(", "guard_last_superadmin("]),
+            ("delete_user", &["guard_real_superadmin(&real_actor(&s, &a).await?)?", "guard_last_superadmin("]),
+            ("deprovision_user", &["guard_target(&s, &uid, &real_actor(&s, &a).await?)", "begin()"]),
+            ("reset_user_mfa", &["guard_real_superadmin(&real_actor(&s, &a).await?)?"]),
+            ("unlock_login_lockout", &["real_actor(&s, &a)", "guard_superadmin_target(is_super, real.role())"]),
+            ("delete_group", &["guard_real_superadmin(&real_actor(&s, &a).await?)?", "guard_last_superadmin("]),
+            ("set_group_members", &["real_actor(&s, &a)", "guard_group(", "guard_users(", "DENY_MEMBER", "guard_last_superadmin("]),
+        ];
+        for (name, marks) in guarded {
+            in_order(body(name), marks);
+        }
+        let src = include_str!("r_users.rs");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(!src.contains("x-user-role"), "no decision from the vouched role header");
+        assert!(!src.contains("x-user-real-role"), "the database, not another header");
+        let x = include_str!("x_users.rs");
+        assert!(!x.contains("x-user-role") && !x.contains("x-user-real-role"));
+        // the rank comes from sr-rbaccore, one rule for both languages
+        assert!(x.contains("sr_rbaccore::role_rank(") || x.contains("role_rank("));
+        assert_eq!(DENY_GRANT, "you may not assign a role at or above your own");
+        assert_eq!(DENY_TARGET, "you may not change the roles, password, active flag, MFA or IP settings of an account whose role is at or above your own");
+        assert_eq!(DENY_GROUP, "you may not change the roles or members of a group that carries a role at or above your own");
+        assert_eq!(DENY_MEMBER, "you may not change the group membership of an account whose role is at or above your own");
+        assert_eq!(DENY_GROUP_IP, "you may not change the IP restriction of a group with a member whose role is at or above your own");
+    }
+
+    /// C-1: the route that trusted the caller's address is gone.
+    #[test]
+    fn sso_init_is_not_a_route() {
+        let a = include_str!("r_auth.rs");
+        let a = &a[..a.find("#[cfg(test)]").unwrap()];
+        assert!(!a.contains("\"/api/v1/auth/sso-init\"") && !a.contains("is_loopback"));
+        assert!(a.contains("\"/api/v1/auth/zbx-sso-init\""));
     }
 
     #[test]

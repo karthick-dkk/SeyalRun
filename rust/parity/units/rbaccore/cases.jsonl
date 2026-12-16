@@ -1,3 +1,1485 @@
+{"fn": "merge_roles", "args": [["İstanbul😀", "a😀b😀c"], []], "ok": ["İstanbul😀", "a😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["a:b:c", "tab\tseparated"], [".leading", "{name} has {count} itemsemoji 👍🏽 mix", "tab\tseparatedΣΊΣΥΦΟΣ"]], "ok": ["a:b:c", "tab\tseparated", ".leading", "{name} has {count} itemsemoji 👍🏽 mix", "tab\tseparatedΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [[], []], "ok": [], "post": true}
+{"fn": "merge_roles", "args": [[], ["a.b.cΣΊΣΥΦΟΣ", "😀"]], "ok": ["a.b.cΣΊΣΥΦΟΣ", "😀"], "post": true}
+{"fn": "merge_roles", "args": [[], ["hello world", "{name} has {count} items"]], "ok": ["hello world", "{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [["ΣΊΣΥΦΟΣ", "", "ΣΊΣΥΦΟΣ"], ["a:b:c"]], "ok": ["ΣΊΣΥΦΟΣ", "a:b:c"], "post": true}
+{"fn": "merge_roles", "args": [[".leading"], ["hello", "abc", ":"]], "ok": [".leading", "hello", "abc", ":"], "post": true}
+{"fn": "merge_roles", "args": [[":", "ns:key.path", "日本語のテキスト"], ["a", ""]], "ok": [":", "ns:key.path", "日本語のテキスト", "a"], "post": true}
+{"fn": "merge_roles", "args": [[], ["a"]], "ok": ["a"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé", "abc"], ["trailing.", "HELLO", "src/a/b.tsHello World"]], "ok": ["ünïcödé", "abc", "trailing.", "HELLO", "src/a/b.tsHello World"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé.leading", "Hello World"], ["  padded  ", "ΣΊΣΥΦΟΣ"]], "ok": ["ünïcödé.leading", "Hello World", "  padded  ", "ΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [[".leading"], ["a😀b😀c"]], "ok": [".leading", "a😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [[], ["straße", "ünïcödé", "Hello World"]], "ok": ["straße", "ünïcödé", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [["tab\tseparated"], []], "ok": ["tab\tseparated"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul", "emoji 👍🏽 mix", "a"], ["  padded  ", "./x/**/*.json", ":a.b.c"]], "ok": ["İstanbul", "emoji 👍🏽 mix", "a", "  padded  ", "./x/**/*.json", ":a.b.c"], "post": true}
+{"fn": "merge_roles", "args": [["line1\nline2", "trailing.", "emoji 👍🏽 mix"], ["trailing.", "﻿bom"]], "ok": ["line1\nline2", "trailing.", "emoji 👍🏽 mix", "﻿bom"], "post": true}
+{"fn": "merge_roles", "args": [[], ["hellons:key.path"]], "ok": ["hellons:key.path"], "post": true}
+{"fn": "merge_roles", "args": [[], ["tab\tseparated", "emoji 👍🏽 mix", "src/a/b.tsstraße"]], "ok": ["tab\tseparated", "emoji 👍🏽 mix", "src/a/b.tsstraße"], "post": true}
+{"fn": "merge_roles", "args": [[], ["日本語のテキスト"]], "ok": ["日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [[], ["ünïcödé", "İstanbula"]], "ok": ["ünïcödé", "İstanbula"], "post": true}
+{"fn": "merge_roles", "args": [["日本語のテキスト", "ab", ".leading"], []], "ok": ["日本語のテキスト", "ab", ".leading"], "post": true}
+{"fn": "merge_roles", "args": [[], ["日本語のテキスト", "trailing.İstanbul"]], "ok": ["日本語のテキスト", "trailing.İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["a😀b😀c", "ΣΊΣΥΦΟΣ"], [":hello world"]], "ok": ["a😀b😀c", "ΣΊΣΥΦΟΣ", ":hello world"], "post": true}
+{"fn": "merge_roles", "args": [["HELLO"], ["{name} has {count} itemsa:b:c"]], "ok": ["HELLO", "{name} has {count} itemsa:b:c"], "post": true}
+{"fn": "merge_roles", "args": [["ab", "src/a/b.ts", "日本語のテキストΣΊΣΥΦΟΣ"], []], "ok": ["ab", "src/a/b.ts", "日本語のテキストΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [["é", "src/a/b.tstab\tseparated", "a:b:c"], []], "ok": ["é", "src/a/b.tstab\tseparated", "a:b:c"], "post": true}
+{"fn": "merge_roles", "args": [["hello"], []], "ok": ["hello"], "post": true}
+{"fn": "merge_roles", "args": [[], ["hello world", "key_name-1", "straßeΣΊΣΥΦΟΣ"]], "ok": ["hello world", "key_name-1", "straßeΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [[], ["é", "hello worldabc"]], "ok": ["é", "hello worldabc"], "post": true}
+{"fn": "merge_roles", "args": [["HELLO", "  padded  ", "./x/**/*.json"], ["﻿bom", "Hello World"]], "ok": ["HELLO", "  padded  ", "./x/**/*.json", "﻿bom", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [["  padded  ", "ΣΊΣΥΦΟΣ", "line1\nline2"], ["a", ".leading"]], "ok": ["  padded  ", "ΣΊΣΥΦΟΣ", "line1\nline2", "a", ".leading"], "post": true}
+{"fn": "merge_roles", "args": [["hello", "﻿bomΣΊΣΥΦΟΣ"], ["ünïcödé", "a", ":"]], "ok": ["hello", "﻿bomΣΊΣΥΦΟΣ", "ünïcödé", "a", ":"], "post": true}
+{"fn": "merge_roles", "args": [["Hello World", "  padded  "], []], "ok": ["Hello World", "  padded  "], "post": true}
+{"fn": "merge_roles", "args": [["a"], []], "ok": ["a"], "post": true}
+{"fn": "merge_roles", "args": [["HELLO", "emoji 👍🏽 mix", ".leading"], []], "ok": ["HELLO", "emoji 👍🏽 mix", ".leading"], "post": true}
+{"fn": "merge_roles", "args": [["tab\tseparated", ".leadingΣΊΣΥΦΟΣ"], ["src/a/b.ts", "key_name-1"]], "ok": ["tab\tseparated", ".leadingΣΊΣΥΦΟΣ", "src/a/b.ts", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["hello world", "ab"], ["line1\nline2", "Hello Worldİstanbul"]], "ok": ["hello world", "ab", "line1\nline2", "Hello Worldİstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["😀", "ns:key.path"], ["ΣΊΣΥΦΟΣhello world"]], "ok": ["😀", "ns:key.path", "ΣΊΣΥΦΟΣhello world"], "post": true}
+{"fn": "merge_roles", "args": [["src/a/b.ts", "a:b:c"], []], "ok": ["src/a/b.ts", "a:b:c"], "post": true}
+{"fn": "merge_roles", "args": [["", "a", "ΣΊΣΥΦΟΣ"], ["ΣΊΣΥΦΟΣ", "﻿bomé"]], "ok": ["a", "ΣΊΣΥΦΟΣ", "﻿bomé"], "post": true}
+{"fn": "merge_roles", "args": [[""], ["{name} has {count} items"]], "ok": ["{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [["éa😀b😀c", "a:b:cHello World", "key_name-1ünïcödé"], []], "ok": ["éa😀b😀c", "a:b:cHello World", "key_name-1ünïcödé"], "post": true}
+{"fn": "merge_roles", "args": [["Hello World", "tab\tseparated", "😀"], []], "ok": ["Hello World", "tab\tseparated", "😀"], "post": true}
+{"fn": "merge_roles", "args": [["a:b:ca:b:c", "é", "ab"], []], "ok": ["a:b:ca:b:c", "é", "ab"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items"], ["line1\nline2", "﻿bom"]], "ok": ["{name} has {count} items", "line1\nline2", "﻿bom"], "post": true}
+{"fn": "merge_roles", "args": [["a..b", "hello world"], ["a.b.c日本語のテキスト"]], "ok": ["a..b", "hello world", "a.b.c日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["./x/**/*.json"], ["tab\tseparated", "ns:key.path", "line1\nline2"]], "ok": ["./x/**/*.json", "tab\tseparated", "ns:key.path", "line1\nline2"], "post": true}
+{"fn": "merge_roles", "args": [["emoji 👍🏽 mix", "a.b.c"], []], "ok": ["emoji 👍🏽 mix", "a.b.c"], "post": true}
+{"fn": "merge_roles", "args": [["ns:key.path"], ["helloé", ".leading", "line1\nline2"]], "ok": ["ns:key.path", "helloé", ".leading", "line1\nline2"], "post": true}
+{"fn": "merge_roles", "args": [[], [".leading"]], "ok": [".leading"], "post": true}
+{"fn": "merge_roles", "args": [["é", "a", "hello world.leading"], ["{name} has {count} items", "a:b:c"]], "ok": ["é", "a", "hello world.leading", "{name} has {count} items", "a:b:c"], "post": true}
+{"fn": "merge_roles", "args": [["straßea😀b😀c", "Hello World", "İstanbul{name} has {count} items"], ["ΣΊΣΥΦΟΣsrc/a/b.ts"]], "ok": ["straßea😀b😀c", "Hello World", "İstanbul{name} has {count} items", "ΣΊΣΥΦΟΣsrc/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbula..b", "İstanbul"], ["./x/**/*.json"]], "ok": ["İstanbula..b", "İstanbul", "./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [["ns:key.path:", "  padded  "], ["src/a/b.ts", "{name} has {count} items", "hello worldstraße"]], "ok": ["ns:key.path:", "  padded  ", "src/a/b.ts", "{name} has {count} items", "hello worldstraße"], "post": true}
+{"fn": "merge_roles", "args": [["  padded  ", "a:b:cİstanbul"], ["HELLO"]], "ok": ["  padded  ", "a:b:cİstanbul", "HELLO"], "post": true}
+{"fn": "merge_roles", "args": [["HELLOé", "tab\tseparated"], ["日本語のテキスト"]], "ok": ["HELLOé", "tab\tseparated", "日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [[], ["a.b.c", "ΣΊΣΥΦΟΣ", "a:b:c"]], "ok": ["a.b.c", "ΣΊΣΥΦΟΣ", "a:b:c"], "post": true}
+{"fn": "merge_roles", "args": [[], ["line1\nline2"]], "ok": ["line1\nline2"], "post": true}
+{"fn": "merge_roles", "args": [["line1\nline2", "😀", "./x/**/*.json"], ["é"]], "ok": ["line1\nline2", "😀", "./x/**/*.json", "é"], "post": true}
+{"fn": "merge_roles", "args": [[], ["", "straße"]], "ok": ["straße"], "post": true}
+{"fn": "merge_roles", "args": [[], ["hello"]], "ok": ["hello"], "post": true}
+{"fn": "merge_roles", "args": [["akey_name-1"], ["Hello World"]], "ok": ["akey_name-1", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [[], ["a:b:c", "trailing.😀", "😀"]], "ok": ["a:b:c", "trailing.😀", "😀"], "post": true}
+{"fn": "merge_roles", "args": [["hello{name} has {count} items", "straße"], ["a😀b😀c", "key_name-1"]], "ok": ["hello{name} has {count} items", "straße", "a😀b😀c", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["  padded  ", "hello world"], ["ΣΊΣΥΦΟΣ日本語のテキスト"]], "ok": ["  padded  ", "hello world", "ΣΊΣΥΦΟΣ日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["straße", "a..b"], ["key_name-1"]], "ok": ["straße", "a..b", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["./x/**/*.json", "{name} has {count} itemsa..b", "a..b"], ["a", "key_name-1"]], "ok": ["./x/**/*.json", "{name} has {count} itemsa..b", "a..b", "a", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["hello", "emoji 👍🏽 mix", "a..bemoji 👍🏽 mix"], ["日本語のテキストab", "hello world"]], "ok": ["hello", "emoji 👍🏽 mix", "a..bemoji 👍🏽 mix", "日本語のテキストab", "hello world"], "post": true}
+{"fn": "merge_roles", "args": [["src/a/b.ts", "﻿bom"], []], "ok": ["src/a/b.ts", "﻿bom"], "post": true}
+{"fn": "merge_roles", "args": [[".leading", "hello world", "a😀b😀c"], ["a"]], "ok": [".leading", "hello world", "a😀b😀c", "a"], "post": true}
+{"fn": "merge_roles", "args": [["  padded  "], ["trailing.", "HELLO", "ns:key.path"]], "ok": ["  padded  ", "trailing.", "HELLO", "ns:key.path"], "post": true}
+{"fn": "merge_roles", "args": [["abline1\nline2", "ab"], ["a..b", "src/a/b.ts"]], "ok": ["abline1\nline2", "ab", "a..b", "src/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["é"], ["key_name-1"]], "ok": ["é", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["./x/**/*.json", "ünïcödé"], ["line1\nline2", "HELLO", "a😀b😀c"]], "ok": ["./x/**/*.json", "ünïcödé", "line1\nline2", "HELLO", "a😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul  padded  ", "  padded  ", "src/a/b.ts"], ["a😀b😀c", "ΣΊΣΥΦΟΣ"]], "ok": ["İstanbul  padded  ", "  padded  ", "src/a/b.ts", "a😀b😀c", "ΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [["./x/**/*.json", ""], ["İstanbul"]], "ok": ["./x/**/*.json", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["ab"], []], "ok": ["ab"], "post": true}
+{"fn": "merge_roles", "args": [["a.b.c", "ΣΊΣΥΦΟΣ", ":"], ["./x/**/*.json", "İstanbul", "abc"]], "ok": ["a.b.c", "ΣΊΣΥΦΟΣ", ":", "./x/**/*.json", "İstanbul", "abc"], "post": true}
+{"fn": "merge_roles", "args": [["trailing."], ["hello"]], "ok": ["trailing.", "hello"], "post": true}
+{"fn": "merge_roles", "args": [["﻿bom", "日本語のテキスト"], []], "ok": ["﻿bom", "日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["ab"], ["ns:key.path"]], "ok": ["ab", "ns:key.path"], "post": true}
+{"fn": "merge_roles", "args": [["HELLOsrc/a/b.ts", "  padded  straße"], ["İstanbul", "  padded  ", "{name} has {count} items"]], "ok": ["HELLOsrc/a/b.ts", "  padded  straße", "İstanbul", "  padded  ", "{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul"], ["ünïcödé", "日本語のテキストtab\tseparated", "  padded  "]], "ok": ["İstanbul", "ünïcödé", "日本語のテキストtab\tseparated", "  padded  "], "post": true}
+{"fn": "merge_roles", "args": [["HELLO", "ns:key.path"], ["trailing."]], "ok": ["HELLO", "ns:key.path", "trailing."], "post": true}
+{"fn": "merge_roles", "args": [["﻿bomİstanbul"], []], "ok": ["﻿bomİstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["﻿bom", "abc", "İstanbulabc"], ["a😀b😀c"]], "ok": ["﻿bom", "abc", "İstanbulabc", "a😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["abc", ":", "tab\tseparated"], ["  padded  ", "emoji 👍🏽 mix"]], "ok": ["abc", ":", "tab\tseparated", "  padded  ", "emoji 👍🏽 mix"], "post": true}
+{"fn": "merge_roles", "args": [["ab", "tab\tseparated", "straßea:b:c"], ["line1\nline2abc"]], "ok": ["ab", "tab\tseparated", "straßea:b:c", "line1\nline2abc"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items", "straße"], []], "ok": ["{name} has {count} items", "straße"], "post": true}
+{"fn": "merge_roles", "args": [["ab"], ["ünïcödé", "src/a/b.ts", "ünïcödé"]], "ok": ["ab", "ünïcödé", "src/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["a..bé", ":", "é"], [":", ".leading", "ns:key.path"]], "ok": ["a..bé", ":", "é", ".leading", "ns:key.path"], "post": true}
+{"fn": "merge_roles", "args": [["é"], ["Hello World", "hello", "abc"]], "ok": ["é", "Hello World", "hello", "abc"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items", "./x/**/*.jsonhello world", "straße"], ["helloab"]], "ok": ["{name} has {count} items", "./x/**/*.jsonhello world", "straße", "helloab"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé", "hello", "HELLO"], [""]], "ok": ["ünïcödé", "hello", "HELLO"], "post": true}
+{"fn": "merge_roles", "args": [[], ["./x/**/*.json", "日本語のテキスト"]], "ok": ["./x/**/*.json", "日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["line1\nline2"], [":"]], "ok": ["line1\nline2", ":"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbulline1\nline2"], []], "ok": ["İstanbulline1\nline2"], "post": true}
+{"fn": "merge_roles", "args": [["日本語のテキスト", "ab", ":"], ["hello world"]], "ok": ["日本語のテキスト", "ab", ":", "hello world"], "post": true}
+{"fn": "merge_roles", "args": [["src/a/b.ts", "asrc/a/b.ts", "  padded  "], ["trailing."]], "ok": ["src/a/b.ts", "asrc/a/b.ts", "  padded  ", "trailing."], "post": true}
+{"fn": "merge_roles", "args": [[], ["ab", ".leading😀"]], "ok": ["ab", ".leading😀"], "post": true}
+{"fn": "merge_roles", "args": [["a.b.c", "é"], ["ünïcödé", "straße"]], "ok": ["a.b.c", "é", "ünïcödé", "straße"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödéa:b:c"], []], "ok": ["ünïcödéa:b:c"], "post": true}
+{"fn": "merge_roles", "args": [["HELLO", "line1\nline2"], ["İstanbul"]], "ok": ["HELLO", "line1\nline2", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["é😀"], ["{name} has {count} items", "key_name-1", "Hello World"]], "ok": ["é😀", "{name} has {count} items", "key_name-1", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [["a..b", "﻿bom", "line1\nline2"], []], "ok": ["a..b", "﻿bom", "line1\nline2"], "post": true}
+{"fn": "merge_roles", "args": [["ΣΊΣΥΦΟΣa:b:c", "ab", "HELLO"], []], "ok": ["ΣΊΣΥΦΟΣa:b:c", "ab", "HELLO"], "post": true}
+{"fn": "merge_roles", "args": [["Hello World", "abcİstanbul", "a"], [":", "./x/**/*.json", "İstanbul"]], "ok": ["Hello World", "abcİstanbul", "a", ":", "./x/**/*.json", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [[":", "emoji 👍🏽 mix", "hello world"], ["ns:key.path", "😀", "a..b"]], "ok": [":", "emoji 👍🏽 mix", "hello world", "ns:key.path", "😀", "a..b"], "post": true}
+{"fn": "merge_roles", "args": [[".leading", "ünïcödé", "a..b"], ["trailing.", "ΣΊΣΥΦΟΣ", "éa😀b😀c"]], "ok": [".leading", "ünïcödé", "a..b", "trailing.", "ΣΊΣΥΦΟΣ", "éa😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["trailing.", "emoji 👍🏽 mix"], ["é", "./x/**/*.json", "  padded  key_name-1"]], "ok": ["trailing.", "emoji 👍🏽 mix", "é", "./x/**/*.json", "  padded  key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [[], ["a..b"]], "ok": ["a..b"], "post": true}
+{"fn": "merge_roles", "args": [[], ["hello world", "😀"]], "ok": ["hello world", "😀"], "post": true}
+{"fn": "merge_roles", "args": [["HELLOünïcödé"], ["src/a/b.ts"]], "ok": ["HELLOünïcödé", "src/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["é", "", "ΣΊΣΥΦΟΣ"], []], "ok": ["é", "ΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [[], ["./x/**/*.json", "a.b.cab"]], "ok": ["./x/**/*.json", "a.b.cab"], "post": true}
+{"fn": "merge_roles", "args": [["ΣΊΣΥΦΟΣ"], ["😀", "a.b.c", ":trailing."]], "ok": ["ΣΊΣΥΦΟΣ", "😀", "a.b.c", ":trailing."], "post": true}
+{"fn": "merge_roles", "args": [["HELLO", "", "./x/**/*.json"], []], "ok": ["HELLO", "./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [[], ["src/a/b.ts"]], "ok": ["src/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["日本語のテキスト", "é", "a"], ["emoji 👍🏽 mix", "﻿bom", "éns:key.path"]], "ok": ["日本語のテキスト", "é", "a", "emoji 👍🏽 mix", "﻿bom", "éns:key.path"], "post": true}
+{"fn": "merge_roles", "args": [[], ["a.b.c", "a.b.c"]], "ok": ["a.b.c"], "post": true}
+{"fn": "merge_roles", "args": [["é", "a😀b😀c", "日本語のテキスト"], []], "ok": ["é", "a😀b😀c", "日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé", "﻿bom", "İstanbul"], ["ünïcödé"]], "ok": ["ünïcödé", "﻿bom", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["a.b.c", "src/a/b.ts"], ["./x/**/*.jsonhello"]], "ok": ["a.b.c", "src/a/b.ts", "./x/**/*.jsonhello"], "post": true}
+{"fn": "merge_roles", "args": [[], ["{name} has {count} itemsab"]], "ok": ["{name} has {count} itemsab"], "post": true}
+{"fn": "merge_roles", "args": [[".leading", "日本語のテキスト"], ["HELLO", "ΣΊΣΥΦΟΣsrc/a/b.ts"]], "ok": [".leading", "日本語のテキスト", "HELLO", "ΣΊΣΥΦΟΣsrc/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["emoji 👍🏽 mix", "helloünïcödé", "line1\nline2"], ["a.b.c", "key_name-1./x/**/*.json"]], "ok": ["emoji 👍🏽 mix", "helloünïcödé", "line1\nline2", "a.b.c", "key_name-1./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [[], ["./x/**/*.json"]], "ok": ["./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items", "straße"], ["src/a/b.ts", "İstanbul"]], "ok": ["{name} has {count} items", "straße", "src/a/b.ts", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["emoji 👍🏽 mix", ":", "a:b:c"], ["emoji 👍🏽 mix", "  padded  straße"]], "ok": ["emoji 👍🏽 mix", ":", "a:b:c", "  padded  straße"], "post": true}
+{"fn": "merge_roles", "args": [["﻿bom", "{name} has {count} items"], ["./x/**/*.json"]], "ok": ["﻿bom", "{name} has {count} items", "./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [[], ["src/a/b.ts", "", "ünïcödé日本語のテキスト"]], "ok": ["src/a/b.ts", "ünïcödé日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["😀"], ["hello", "ünïcödé"]], "ok": ["😀", "hello", "ünïcödé"], "post": true}
+{"fn": "merge_roles", "args": [[], ["key_name-1﻿bom", "ns:key.pathtab\tseparated"]], "ok": ["key_name-1﻿bom", "ns:key.pathtab\tseparated"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items"], ["Hello World", ":a😀b😀c"]], "ok": ["{name} has {count} items", "Hello World", ":a😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [[], ["😀"]], "ok": ["😀"], "post": true}
+{"fn": "merge_roles", "args": [[":trailing.", "./x/**/*.json", "tab\tseparatedabc"], ["Hello World", ".leading", "😀😀"]], "ok": [":trailing.", "./x/**/*.json", "tab\tseparatedabc", "Hello World", ".leading", "😀😀"], "post": true}
+{"fn": "merge_roles", "args": [[], ["emoji 👍🏽 mix"]], "ok": ["emoji 👍🏽 mix"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé", "trailing.", "{name} has {count} items  padded  "], ["İstanbul", "😀", "ünïcödé"]], "ok": ["ünïcödé", "trailing.", "{name} has {count} items  padded  ", "İstanbul", "😀"], "post": true}
+{"fn": "merge_roles", "args": [["hello worldemoji 👍🏽 mix", "{name} has {count} itemsa:b:c"], ["src/a/b.tsstraße", "a.b.c"]], "ok": ["hello worldemoji 👍🏽 mix", "{name} has {count} itemsa:b:c", "src/a/b.tsstraße", "a.b.c"], "post": true}
+{"fn": "merge_roles", "args": [[""], [".leadingünïcödé", "a.b.cstraße", "./x/**/*.json"]], "ok": [".leadingünïcödé", "a.b.cstraße", "./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [["😀"], ["hello", "Hello World"]], "ok": ["😀", "hello", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [["éa:b:c"], ["a..b"]], "ok": ["éa:b:c", "a..b"], "post": true}
+{"fn": "merge_roles", "args": [["a😀b😀c", "emoji 👍🏽 mix﻿bom", "HELLO{name} has {count} items"], []], "ok": ["a😀b😀c", "emoji 👍🏽 mix﻿bom", "HELLO{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [[], ["", "HELLO"]], "ok": ["HELLO"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé", "  padded  ", "src/a/b.ts"], [":", "﻿bom", "a😀b😀c"]], "ok": ["ünïcödé", "  padded  ", "src/a/b.ts", ":", "﻿bom", "a😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["trailing."], []], "ok": ["trailing."], "post": true}
+{"fn": "merge_roles", "args": [["straße", "a😀b😀c"], ["ünïcödé"]], "ok": ["straße", "a😀b😀c", "ünïcödé"], "post": true}
+{"fn": "merge_roles", "args": [["a.b.csrc/a/b.ts", "ΣΊΣΥΦΟΣ"], ["emoji 👍🏽 mix"]], "ok": ["a.b.csrc/a/b.ts", "ΣΊΣΥΦΟΣ", "emoji 👍🏽 mix"], "post": true}
+{"fn": "merge_roles", "args": [[], ["straße", "straße", "straße{name} has {count} items"]], "ok": ["straße", "straße{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [["a..b  padded  ", "abc", ":"], ["İstanbulhello", "İstanbulhello", ":"]], "ok": ["a..b  padded  ", "abc", ":", "İstanbulhello"], "post": true}
+{"fn": "merge_roles", "args": [["﻿bom", "😀a:b:c", "Hello World"], ["ΣΊΣΥΦΟΣ", "日本語のテキストa😀b😀c"]], "ok": ["﻿bom", "😀a:b:c", "Hello World", "ΣΊΣΥΦΟΣ", "日本語のテキストa😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items", "ab", "İstanbul"], ["{name} has {count} items"]], "ok": ["{name} has {count} items", "ab", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["./x/**/*.jsonİstanbul", "a"], ["trailing.", "a..b", "  padded  "]], "ok": ["./x/**/*.jsonİstanbul", "a", "trailing.", "a..b", "  padded  "], "post": true}
+{"fn": "merge_roles", "args": [["日本語のテキスト"], ["emoji 👍🏽 mix", "ab"]], "ok": ["日本語のテキスト", "emoji 👍🏽 mix", "ab"], "post": true}
+{"fn": "merge_roles", "args": [["abckey_name-1", "Hello World"], ["﻿bom"]], "ok": ["abckey_name-1", "Hello World", "﻿bom"], "post": true}
+{"fn": "merge_roles", "args": [["hello"], [".leading", "emoji 👍🏽 mix"]], "ok": ["hello", ".leading", "emoji 👍🏽 mix"], "post": true}
+{"fn": "merge_roles", "args": [["{name} has {count} items"], []], "ok": ["{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [["emoji 👍🏽 mix"], ["line1\nline2", "straße日本語のテキスト"]], "ok": ["emoji 👍🏽 mix", "line1\nline2", "straße日本語のテキスト"], "post": true}
+{"fn": "merge_roles", "args": [["tab\tseparated"], ["{name} has {count} items  padded  ", "{name} has {count} items", "ab"]], "ok": ["tab\tseparated", "{name} has {count} items  padded  ", "{name} has {count} items", "ab"], "post": true}
+{"fn": "merge_roles", "args": [["line1\nline2src/a/b.ts"], ["hellokey_name-1", "src/a/b.ts"]], "ok": ["line1\nline2src/a/b.ts", "hellokey_name-1", "src/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [[":", "é", "hello world"], [":"]], "ok": [":", "é", "hello world"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé"], []], "ok": ["ünïcödé"], "post": true}
+{"fn": "merge_roles", "args": [[], ["HELLO", "key_name-1"]], "ok": ["HELLO", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["😀", "tab\tseparated", "./x/**/*.jsontab\tseparated"], ["emoji 👍🏽 mix", "trailing."]], "ok": ["😀", "tab\tseparated", "./x/**/*.jsontab\tseparated", "emoji 👍🏽 mix", "trailing."], "post": true}
+{"fn": "merge_roles", "args": [["abc", "./x/**/*.json", "helloHello World"], ["Hello World", "aba.b.c"]], "ok": ["abc", "./x/**/*.json", "helloHello World", "Hello World", "aba.b.c"], "post": true}
+{"fn": "merge_roles", "args": [[":", "hello world", "./x/**/*.json"], []], "ok": [":", "hello world", "./x/**/*.json"], "post": true}
+{"fn": "merge_roles", "args": [["a:b:c"], []], "ok": ["a:b:c"], "post": true}
+{"fn": "merge_roles", "args": [["trailing.", "line1\nline2", "trailing."], ["a"]], "ok": ["trailing.", "line1\nline2", "a"], "post": true}
+{"fn": "merge_roles", "args": [[], ["{name} has {count} itemskey_name-1"]], "ok": ["{name} has {count} itemskey_name-1"], "post": true}
+{"fn": "merge_roles", "args": [[], ["HELLO", "  padded  ", "﻿bomemoji 👍🏽 mix"]], "ok": ["HELLO", "  padded  ", "﻿bomemoji 👍🏽 mix"], "post": true}
+{"fn": "merge_roles", "args": [["ab", "HELLO"], ["a:b:c", "abc", "src/a/b.ts"]], "ok": ["ab", "HELLO", "a:b:c", "abc", "src/a/b.ts"], "post": true}
+{"fn": "merge_roles", "args": [["  padded  ", "ab"], []], "ok": ["  padded  ", "ab"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé"], ["key_name-1"]], "ok": ["ünïcödé", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["emoji 👍🏽 mix", "./x/**/*.json"], ["éa😀b😀c"]], "ok": ["emoji 👍🏽 mix", "./x/**/*.json", "éa😀b😀c"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé"], ["ns:key.pathΣΊΣΥΦΟΣ", "  padded  "]], "ok": ["ünïcödé", "ns:key.pathΣΊΣΥΦΟΣ", "  padded  "], "post": true}
+{"fn": "merge_roles", "args": [[], ["straße", "abc"]], "ok": ["straße", "abc"], "post": true}
+{"fn": "merge_roles", "args": [["hello", "ab"], ["İstanbul"]], "ok": ["hello", "ab", "İstanbul"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul", "key_name-1:", "a..b"], ["src/a/b.tsline1\nline2", "Hello World"]], "ok": ["İstanbul", "key_name-1:", "a..b", "src/a/b.tsline1\nline2", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [[], ["é"]], "ok": ["é"], "post": true}
+{"fn": "merge_roles", "args": [["Hello World"], ["hello world{name} has {count} items"]], "ok": ["Hello World", "hello world{name} has {count} items"], "post": true}
+{"fn": "merge_roles", "args": [["a😀b😀c"], ["hello world", "ünïcödé"]], "ok": ["a😀b😀c", "hello world", "ünïcödé"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul日本語のテキスト"], ["a..b", "Hello World", "hello world"]], "ok": ["İstanbul日本語のテキスト", "a..b", "Hello World", "hello world"], "post": true}
+{"fn": "merge_roles", "args": [["ünïcödé﻿bom", "straße"], ["ünïcödé", "trailing.", "Hello Worlda..b"]], "ok": ["ünïcödé﻿bom", "straße", "ünïcödé", "trailing.", "Hello Worlda..b"], "post": true}
+{"fn": "merge_roles", "args": [["trailing."], ["﻿bom"]], "ok": ["trailing.", "﻿bom"], "post": true}
+{"fn": "merge_roles", "args": [["trailing.é", "abc"], []], "ok": ["trailing.é", "abc"], "post": true}
+{"fn": "merge_roles", "args": [["a", "./x/**/*.json"], ["tab\tseparated"]], "ok": ["a", "./x/**/*.json", "tab\tseparated"], "post": true}
+{"fn": "merge_roles", "args": [[], ["{name} has {count} items", "日本語のテキスト", "é"]], "ok": ["{name} has {count} items", "日本語のテキスト", "é"], "post": true}
+{"fn": "merge_roles", "args": [["a..bΣΊΣΥΦΟΣ", "HELLO"], ["ΣΊΣΥΦΟΣ", "hello"]], "ok": ["a..bΣΊΣΥΦΟΣ", "HELLO", "ΣΊΣΥΦΟΣ", "hello"], "post": true}
+{"fn": "merge_roles", "args": [["ab", "{name} has {count} items"], [".leadingHello World", "straße"]], "ok": ["ab", "{name} has {count} items", ".leadingHello World", "straße"], "post": true}
+{"fn": "merge_roles", "args": [["﻿bom"], ["key_name-1"]], "ok": ["﻿bom", "key_name-1"], "post": true}
+{"fn": "merge_roles", "args": [["abc", "😀", "ünïcödé"], ["a..b", "ns:key.path", "trailing."]], "ok": ["abc", "😀", "ünïcödé", "a..b", "ns:key.path", "trailing."], "post": true}
+{"fn": "merge_roles", "args": [["straße", "./x/**/*.json.leading"], []], "ok": ["straße", "./x/**/*.json.leading"], "post": true}
+{"fn": "merge_roles", "args": [["ΣΊΣΥΦΟΣ"], ["ΣΊΣΥΦΟΣ"]], "ok": ["ΣΊΣΥΦΟΣ"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul", "line1\nline2"], ["emoji 👍🏽 mix", "src/a/b.ts", "HELLO"]], "ok": ["İstanbul", "line1\nline2", "emoji 👍🏽 mix", "src/a/b.ts", "HELLO"], "post": true}
+{"fn": "merge_roles", "args": [["a😀b😀c", "ab", ":"], ["HELLOΣΊΣΥΦΟΣ", "a😀b😀c", "trailing."]], "ok": ["a😀b😀c", "ab", ":", "HELLOΣΊΣΥΦΟΣ", "trailing."], "post": true}
+{"fn": "merge_roles", "args": [["é", "a..b", ""], [":"]], "ok": ["é", "a..b", ":"], "post": true}
+{"fn": "merge_roles", "args": [["Hello World"], ["日本語のテキスト", "﻿bom", ""]], "ok": ["Hello World", "日本語のテキスト", "﻿bom"], "post": true}
+{"fn": "merge_roles", "args": [["HELLO", "hello world"], ["{name} has {count} items", "Hello World"]], "ok": ["HELLO", "hello world", "{name} has {count} items", "Hello World"], "post": true}
+{"fn": "merge_roles", "args": [["Hello Worlda..b", "src/a/b.ts", "line1\nline2ünïcödé"], ["ab", "hello world", "a..b"]], "ok": ["Hello Worlda..b", "src/a/b.ts", "line1\nline2ünïcödé", "ab", "hello world", "a..b"], "post": true}
+{"fn": "merge_roles", "args": [["ΣΊΣΥΦΟΣ", "trailing."], ["hello", "ünïcödé"]], "ok": ["ΣΊΣΥΦΟΣ", "trailing.", "hello", "ünïcödé"], "post": true}
+{"fn": "merge_roles", "args": [["b", "a", "B", "é", "10", "9", "a"], []], "ok": ["b", "a", "B", "é", "10", "9"], "post": true}
+{"fn": "merge_roles", "args": [["İstanbul😀", "a😀b😀c"], ["b", "a", "B", "é", "10", "9", "a"]], "ok": ["İstanbul😀", "a😀b😀c", "b", "a", "B", "é", "10", "9"], "post": true}
+{"fn": "primary_role", "args": [["a.b.c", "straße"]], "ok": "a.b.c", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "  padded  ", "hellohello world"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [[]], "ok": "user", "post": true}
+{"fn": "primary_role", "args": [["ünïcödé", "abc"]], "ok": "ünïcödé", "post": true}
+{"fn": "primary_role", "args": [["é", "key_name-1", "ünïcödé"]], "ok": "é", "post": true}
+{"fn": "primary_role", "args": [["src/a/b.ts:", "emoji 👍🏽 mix"]], "ok": "src/a/b.ts:", "post": true}
+{"fn": "primary_role", "args": [["İstanbultab\tseparated", "ab", "éabc"]], "ok": "İstanbultab\tseparated", "post": true}
+{"fn": "primary_role", "args": [["", "abc", "key_name-1😀"]], "ok": "", "post": true}
+{"fn": "primary_role", "args": [["ab", "trailing.", ":"]], "ok": "ab", "post": true}
+{"fn": "primary_role", "args": [["src/a/b.ts", "Hello World", "İstanbul"]], "ok": "src/a/b.ts", "post": true}
+{"fn": "primary_role", "args": [["Hello World😀"]], "ok": "Hello World😀", "post": true}
+{"fn": "primary_role", "args": [["abc", "ΣΊΣΥΦΟΣ日本語のテキスト", "  padded  "]], "ok": "abc", "post": true}
+{"fn": "primary_role", "args": [["a.b.c", "a.b.ctrailing."]], "ok": "a.b.c", "post": true}
+{"fn": "primary_role", "args": [["ns:key.patha.b.c", "a", "日本語のテキスト"]], "ok": "ns:key.patha.b.c", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "Hello World", ":"]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [[":", "é"]], "ok": ":", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "src/a/b.ts", "./x/**/*.json"]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["a..b", "a..b"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path", "./x/**/*.jsonstraße", "Hello World日本語のテキスト"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [["a.b.cé", "src/a/b.ts😀", "a.b.c"]], "ok": "a.b.cé", "post": true}
+{"fn": "primary_role", "args": [["a..b", "emoji 👍🏽 mix"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["😀key_name-1", "﻿bom", "a..b"]], "ok": "😀key_name-1", "post": true}
+{"fn": "primary_role", "args": [["ns:key.patha..b", "a..b", "straße"]], "ok": "ns:key.patha..b", "post": true}
+{"fn": "primary_role", "args": [["  padded  abc"]], "ok": "  padded  abc", "post": true}
+{"fn": "primary_role", "args": [["tab\tseparated"]], "ok": "tab\tseparated", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "hello"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [[":line1\nline2", "", "tab\tseparated"]], "ok": ":line1\nline2", "post": true}
+{"fn": "primary_role", "args": [["trailing.HELLO", "tab\tseparated", ""]], "ok": "trailing.HELLO", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} items{name} has {count} items", "tab\tseparated", ""]], "ok": "{name} has {count} items{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["a..b"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["  padded  ", "ΣΊΣΥΦΟΣ"]], "ok": "  padded  ", "post": true}
+{"fn": "primary_role", "args": [[":", ".leading", "﻿bom"]], "ok": ":", "post": true}
+{"fn": "primary_role", "args": [["İstanbul", "İstanbul"]], "ok": "İstanbul", "post": true}
+{"fn": "primary_role", "args": [["line1\nline2"]], "ok": "line1\nline2", "post": true}
+{"fn": "primary_role", "args": [["a:b:c", "日本語のテキストtab\tseparated", "a.b.ca.b.c"]], "ok": "a:b:c", "post": true}
+{"fn": "primary_role", "args": [["a", "trailing.src/a/b.ts"]], "ok": "a", "post": true}
+{"fn": "primary_role", "args": [["a", ".leading", "aba😀b😀c"]], "ok": "a", "post": true}
+{"fn": "primary_role", "args": [["é"]], "ok": "é", "post": true}
+{"fn": "primary_role", "args": [["é", "日本語のテキスト", "hello world"]], "ok": "é", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ", "abc", "a:b:c.leading"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c", "日本語のテキスト"]], "ok": "a😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["ns:key.patha😀b😀c", "", "HELLO"]], "ok": "ns:key.patha😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["HELLO", "a.b.c"]], "ok": "HELLO", "post": true}
+{"fn": "primary_role", "args": [["abc", "ns:key.pathtrailing."]], "ok": "abc", "post": true}
+{"fn": "primary_role", "args": [["ünïcödé"]], "ok": "ünïcödé", "post": true}
+{"fn": "primary_role", "args": [["a..b", "HELLO{name} has {count} items", "hello"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["hello"]], "ok": "hello", "post": true}
+{"fn": "primary_role", "args": [["line1\nline2", "tab\tseparatedHELLO"]], "ok": "line1\nline2", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "Hello World"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [["key_name-1"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [["", "straße", "ns:key.path"]], "ok": "", "post": true}
+{"fn": "primary_role", "args": [["trailing."]], "ok": "trailing.", "post": true}
+{"fn": "primary_role", "args": [["src/a/b.ts"]], "ok": "src/a/b.ts", "post": true}
+{"fn": "primary_role", "args": [[""]], "ok": "", "post": true}
+{"fn": "primary_role", "args": [["abca:b:c", ":", ""]], "ok": "abca:b:c", "post": true}
+{"fn": "primary_role", "args": [["é", "日本語のテキスト", "a😀b😀c"]], "ok": "é", "post": true}
+{"fn": "primary_role", "args": [["ab", "{name} has {count} items"]], "ok": "ab", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "line1\nline2"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} items", "straße", ""]], "ok": "{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["a:b:c", ".leading", "./x/**/*.json"]], "ok": "a:b:c", "post": true}
+{"fn": "primary_role", "args": [["hello world"]], "ok": "hello world", "post": true}
+{"fn": "primary_role", "args": [["a:b:c"]], "ok": "a:b:c", "post": true}
+{"fn": "primary_role", "args": [[":"]], "ok": ":", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path", "ns:key.path"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [["İstanbul", "{name} has {count} items"]], "ok": "İstanbul", "post": true}
+{"fn": "primary_role", "args": [["😀abc", "ns:key.path"]], "ok": "😀abc", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path﻿bom"]], "ok": "ns:key.path﻿bom", "post": true}
+{"fn": "primary_role", "args": [["ab", "İstanbulab"]], "ok": "ab", "post": true}
+{"fn": "primary_role", "args": [["HELLO.leading"]], "ok": "HELLO.leading", "post": true}
+{"fn": "primary_role", "args": [["Hello World"]], "ok": "Hello World", "post": true}
+{"fn": "primary_role", "args": [["trailing.HELLO", ""]], "ok": "trailing.HELLO", "post": true}
+{"fn": "primary_role", "args": [[".leading", "a"]], "ok": ".leading", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c:"]], "ok": "a😀b😀c:", "post": true}
+{"fn": "primary_role", "args": [["trailing.", "src/a/b.ts"]], "ok": "trailing.", "post": true}
+{"fn": "primary_role", "args": [["ab﻿bom"]], "ok": "ab﻿bom", "post": true}
+{"fn": "primary_role", "args": [[".leadingkey_name-1", "ab", "﻿bom"]], "ok": ".leadingkey_name-1", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "ΣΊΣΥΦΟΣ", "  padded  key_name-1"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [["ünïcödé  padded  "]], "ok": "ünïcödé  padded  ", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path", "ns:key.pathHELLO"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [["a", "src/a/b.ts", "ns:key.path"]], "ok": "a", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c", "trailing.", "ns:key.path"]], "ok": "a😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["./x/**/*.json", "éé", "abc"]], "ok": "./x/**/*.json", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c"]], "ok": "a😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["trailing.", "a:b:c"]], "ok": "trailing.", "post": true}
+{"fn": "primary_role", "args": [[":", "ünïcödé:"]], "ok": ":", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀csrc/a/b.ts", "key_name-1", "a😀b😀c"]], "ok": "a😀b😀csrc/a/b.ts", "post": true}
+{"fn": "primary_role", "args": [[".leading", "line1\nline2", "a..b"]], "ok": ".leading", "post": true}
+{"fn": "primary_role", "args": [["straße", "a"]], "ok": "straße", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path", "ab", "line1\nline2"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [[":", "﻿bom", "a😀b😀c"]], "ok": ":", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [["line1\nline2", "ab", "HELLO"]], "ok": "line1\nline2", "post": true}
+{"fn": "primary_role", "args": [["İstanbulns:key.path", ":", ":"]], "ok": "İstanbulns:key.path", "post": true}
+{"fn": "primary_role", "args": [["İstanbul"]], "ok": "İstanbul", "post": true}
+{"fn": "primary_role", "args": [["a", "a😀b😀c", "HELLOa😀b😀c"]], "ok": "a", "post": true}
+{"fn": "primary_role", "args": [["hello world😀", "ab", "  padded  İstanbul"]], "ok": "hello world😀", "post": true}
+{"fn": "primary_role", "args": [["😀a:b:c", "tab\tseparated"]], "ok": "😀a:b:c", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト"]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["tab\tseparatedtab\tseparated"]], "ok": "tab\tseparatedtab\tseparated", "post": true}
+{"fn": "primary_role", "args": [["abca"]], "ok": "abca", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト{name} has {count} items"]], "ok": "日本語のテキスト{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "src/a/b.ts", "a.b.c"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "straße"]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "abline1\nline2", "{name} has {count} items"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [[":", "a..b:"]], "ok": ":", "post": true}
+{"fn": "primary_role", "args": [["  padded  "]], "ok": "  padded  ", "post": true}
+{"fn": "primary_role", "args": [["é", ".leading"]], "ok": "é", "post": true}
+{"fn": "primary_role", "args": [["straße", "Hello World"]], "ok": "straße", "post": true}
+{"fn": "primary_role", "args": [["a..b", "HELLO"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [[".leadingkey_name-1", "a..b"]], "ok": ".leadingkey_name-1", "post": true}
+{"fn": "primary_role", "args": [["./x/**/*.json", "a..b"]], "ok": "./x/**/*.json", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c", "{name} has {count} items"]], "ok": "a😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["a", "HELLO"]], "ok": "a", "post": true}
+{"fn": "primary_role", "args": [["  padded  ", "ns:key.path", "./x/**/*.json:"]], "ok": "  padded  ", "post": true}
+{"fn": "primary_role", "args": [["abc"]], "ok": "abc", "post": true}
+{"fn": "primary_role", "args": [["﻿bomstraße"]], "ok": "﻿bomstraße", "post": true}
+{"fn": "primary_role", "args": [["İstanbul", "﻿bom", "src/a/b.ts"]], "ok": "İstanbul", "post": true}
+{"fn": "primary_role", "args": [["İstanbul", "  padded  "]], "ok": "İstanbul", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "./x/**/*.json"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [[".leading"]], "ok": ".leading", "post": true}
+{"fn": "primary_role", "args": [["a.b.c", "a"]], "ok": "a.b.c", "post": true}
+{"fn": "primary_role", "args": [["tab\tseparated", "./x/**/*.json"]], "ok": "tab\tseparated", "post": true}
+{"fn": "primary_role", "args": [["", "straße"]], "ok": "", "post": true}
+{"fn": "primary_role", "args": [["emoji 👍🏽 mix", "ab"]], "ok": "emoji 👍🏽 mix", "post": true}
+{"fn": "primary_role", "args": [["", "trailing.  padded  ", "Hello Worlda:b:c"]], "ok": "", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c", "hello world", "abline1\nline2"]], "ok": "a😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["emoji 👍🏽 mix", "  padded  "]], "ok": "emoji 👍🏽 mix", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "ΣΊΣΥΦΟΣ", "trailing."]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["😀"]], "ok": "😀", "post": true}
+{"fn": "primary_role", "args": [["a..ba"]], "ok": "a..ba", "post": true}
+{"fn": "primary_role", "args": [["ünïcödé", "a:b:c"]], "ok": "ünïcödé", "post": true}
+{"fn": "primary_role", "args": [["emoji 👍🏽 mix", "a:b:c"]], "ok": "emoji 👍🏽 mix", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "İstanbul", "  padded  "]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["😀😀", "HELLO"]], "ok": "😀😀", "post": true}
+{"fn": "primary_role", "args": [["a.b.c", "😀", "hello"]], "ok": "a.b.c", "post": true}
+{"fn": "primary_role", "args": [["a..b", "  padded  ", "a😀b😀c"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "tab\tseparated", ".leading"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [["./x/**/*.json"]], "ok": "./x/**/*.json", "post": true}
+{"fn": "primary_role", "args": [["emoji 👍🏽 mix", ":Hello World"]], "ok": "emoji 👍🏽 mix", "post": true}
+{"fn": "primary_role", "args": [["trailing.😀", "tab\tseparated"]], "ok": "trailing.😀", "post": true}
+{"fn": "primary_role", "args": [["İstanbul", "hello world"]], "ok": "İstanbul", "post": true}
+{"fn": "primary_role", "args": [["  padded  ", "abc"]], "ok": "  padded  ", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "﻿bom", "abc"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [["a..b", "tab\tseparated"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["hello", "日本語のテキスト"]], "ok": "hello", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path", "a..b😀", "key_name-1"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [["line1\nline2", "ΣΊΣΥΦΟΣ"]], "ok": "line1\nline2", "post": true}
+{"fn": "primary_role", "args": [["HELLO"]], "ok": "HELLO", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} items", "emoji 👍🏽 mix", "line1\nline2İstanbul"]], "ok": "{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["a", ".leading"]], "ok": "a", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "HELLO", "HELLO"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [[".leading", "ünïcödéstraße"]], "ok": ".leading", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣé"]], "ok": "ΣΊΣΥΦΟΣé", "post": true}
+{"fn": "primary_role", "args": [["trailing.", "ΣΊΣΥΦΟΣ", "ab"]], "ok": "trailing.", "post": true}
+{"fn": "primary_role", "args": [["", "hello world", "İstanbul"]], "ok": "", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "é"]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "src/a/b.tssrc/a/b.ts", "a"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [["ns:key.path", "a😀b😀c"]], "ok": "ns:key.path", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ", "İstanbul", "İstanbul"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ", "tab\tseparated", "﻿bom"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ", "straße", "ünïcödé"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ", "tab\tseparated﻿bom", ".leading.leading"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} itemskey_name-1", "İstanbul", "emoji 👍🏽 mix"]], "ok": "{name} has {count} itemskey_name-1", "post": true}
+{"fn": "primary_role", "args": [["a.b.c", "a:b:c", ".leading"]], "ok": "a.b.c", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} items", "a.b.ca😀b😀c"]], "ok": "{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "straße"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} items"]], "ok": "{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["src/a/b.ts", "日本語のテキスト"]], "ok": "src/a/b.ts", "post": true}
+{"fn": "primary_role", "args": [["trailing.", "😀"]], "ok": "trailing.", "post": true}
+{"fn": "primary_role", "args": [["abHello World", "a😀b😀c"]], "ok": "abHello World", "post": true}
+{"fn": "primary_role", "args": [["tab\tseparated", "tab\tseparated"]], "ok": "tab\tseparated", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", ".leading"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [["😀", "line1\nline2a..b"]], "ok": "😀", "post": true}
+{"fn": "primary_role", "args": [["é", "hello world"]], "ok": "é", "post": true}
+{"fn": "primary_role", "args": [["HELLO日本語のテキスト", "ns:key.path", "İstanbul"]], "ok": "HELLO日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["key_name-1", "hello world", "é"]], "ok": "key_name-1", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c./x/**/*.json", "İstanbul"]], "ok": "a😀b😀c./x/**/*.json", "post": true}
+{"fn": "primary_role", "args": [["ΣΊΣΥΦΟΣ", "﻿bom"]], "ok": "ΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["HELLO", "ΣΊΣΥΦΟΣ"]], "ok": "HELLO", "post": true}
+{"fn": "primary_role", "args": [["{name} has {count} items", "ünïcödé", "a😀b😀c"]], "ok": "{name} has {count} items", "post": true}
+{"fn": "primary_role", "args": [["İstanbulHELLO", "straße", ""]], "ok": "İstanbulHELLO", "post": true}
+{"fn": "primary_role", "args": [["a..b", "src/a/b.ts"]], "ok": "a..b", "post": true}
+{"fn": "primary_role", "args": [["key_name-1:"]], "ok": "key_name-1:", "post": true}
+{"fn": "primary_role", "args": [["emoji 👍🏽 mix  padded  ", "İstanbul", "ΣΊΣΥΦΟΣİstanbul"]], "ok": "emoji 👍🏽 mix  padded  ", "post": true}
+{"fn": "primary_role", "args": [[".leading", "{name} has {count} items", ":"]], "ok": ".leading", "post": true}
+{"fn": "primary_role", "args": [["src/a/b.ts", "a:b:c"]], "ok": "src/a/b.ts", "post": true}
+{"fn": "primary_role", "args": [[":a..b", "emoji 👍🏽 mix", "é"]], "ok": ":a..b", "post": true}
+{"fn": "primary_role", "args": [["日本語のテキスト", "emoji 👍🏽 mix"]], "ok": "日本語のテキスト", "post": true}
+{"fn": "primary_role", "args": [["tab\tseparated", "trailing."]], "ok": "tab\tseparated", "post": true}
+{"fn": "primary_role", "args": [["﻿bom", "ünïcödé"]], "ok": "﻿bom", "post": true}
+{"fn": "primary_role", "args": [["trailing.", "a😀b😀c﻿bom"]], "ok": "trailing.", "post": true}
+{"fn": "primary_role", "args": [["a😀b😀c", "a😀b😀ca😀b😀c", "hello"]], "ok": "a😀b😀c", "post": true}
+{"fn": "primary_role", "args": [["Hello World", "é"]], "ok": "Hello World", "post": true}
+{"fn": "primary_role", "args": [["Hello WorldΣΊΣΥΦΟΣ", "  padded  "]], "ok": "Hello WorldΣΊΣΥΦΟΣ", "post": true}
+{"fn": "primary_role", "args": [["ab"]], "ok": "ab", "post": true}
+{"fn": "primary_role", "args": [["Hello World", "hello", "İstanbul"]], "ok": "Hello World", "post": true}
+{"fn": "primary_role", "args": [["a:b:c", "straße", "  padded  ns:key.path"]], "ok": "a:b:c", "post": true}
+{"fn": "primary_role", "args": [["straße", "ns:key.path", "a..b"]], "ok": "straße", "post": true}
+{"fn": "primary_role", "args": [["a:b:c", "﻿bom"]], "ok": "a:b:c", "post": true}
+{"fn": "primary_role", "args": [["b", "a", "B", "é", "10", "9", "a"]], "ok": "b", "post": true}
+{"fn": "role_rank", "args": ["key_name-1", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["😀", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["line1\nline2", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.tsstraße", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Hello World", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["trailing.", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["日本語のテキスト:", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ünïcödé", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["key_name-1", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["tab\tseparated", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Hello Worlda.b.c", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.ts:", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ab", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["line1\nline2ab", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} items", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["HELLO", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["tab\tseparatedline1\nline2", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello{name} has {count} items", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ünïcödéabc", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.ts", "/"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["HELLO﻿bom", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abc", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["trailing.", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["HELLO", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hellons:key.path", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} items", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["😀", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["😀", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} itemsa.b.c", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["x", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ab", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ünïcödéa..b", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a:b:c", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["tab\tseparated", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["  padded  ", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.ts", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Hello World", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["emoji 👍🏽 mix", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} items", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Hello World", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣ", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a:b:c", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["trailing.", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣ", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abc﻿bom", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..b", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣ", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.c", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["emoji 👍🏽 mix", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["HELLO", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["tab\tseparated", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["./x/**/*.json", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abctrailing.", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣ", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["line1\nline2", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.path", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["  padded  ", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ab", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abc", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße  padded  ", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["emoji 👍🏽 mix", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.path", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.pathab", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} items", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abcabc", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [":", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.ts", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.path", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["  padded  ", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["﻿bom", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.c", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abc", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.c", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..btab\tseparated", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ab﻿bom", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["日本語のテキスト", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["emoji 👍🏽 mix", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.c", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣ", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leadinga😀b😀c", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abc", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straßesrc/a/b.ts", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ab./x/**/*.json", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..b", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["trailing.﻿bom", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["X", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..b", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} items", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["tab\tseparatedHELLO", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣa:b:c", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["  padded  HELLO", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ΣΊΣΥΦΟΣ﻿bom", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ünïcödé", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.path", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.path{name} has {count} items", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [":İstanbul", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["😀", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..b", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀cHELLO", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c﻿bom", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["line1\nline2", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [":", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leadinga..b", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a:b:c", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["éünïcödé", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["key_name-1ΣΊΣΥΦΟΣ", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["./x/**/*.json", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world{name} has {count} items", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["./x/**/*.json", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["key_name-1", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straßeab", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.tsa", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["key_name-1", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ab", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..b", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ünïcödé", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["emoji 👍🏽 mix", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["src/a/b.ts", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ünïcödé", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["{name} has {count} items", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..b", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["﻿bom", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.c:", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["HELLOa.b.c", "EL"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["日本語のテキスト", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["trailing.", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbulΣΊΣΥΦΟΣ", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbulns:key.path", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["./x/**/*.json", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Hello World", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ns:key.path", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world", "x"], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["日本語のテキストHello World", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.c", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", true], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a:b:c", ["a", 1]], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello worldİstanbul", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é  padded  ", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["﻿bom", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [":", []], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading.leading", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b😀c", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": [".leading", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a.b.ca..b", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["hello world", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["abcé", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["﻿bom", {"$undefined": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße", 0], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a", {"a": "b"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a..bHELLO", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["straße", {"a": {"b": "c"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a:b:c", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["héllo wörld", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["👍🏽 thumbs", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["日本語", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["é", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["İstanbul", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ılık ırmak", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["👨‍👩‍👧 family", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a b", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a😀b", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a²b x½ y①", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["aⅠb Ⅻ", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["a𐐀b 𝐀bc", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["कि ٣٤", null], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[42, 2, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[255, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, 42]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[42]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[1, 9223372036854775807]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[-100, 255]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[0, 255, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[7, 9223372036854775807, 42]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[7, 2147483647, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[7, 42]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 2]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-1, -1, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[42, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[7, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[1, -100, 100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-1, -100, 2]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 42, 42]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 9223372036854775807, 0]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[0, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 7, 42]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[0, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[1, 0, 2147483647]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[255, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 9223372036854775807]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2147483647]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, -100, 1]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[1, 1, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-1, 2, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, -100]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-100, 2]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[-100, 2, 1]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[-1, 42, 42]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 9223372036854775807, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[100, 100, 42]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-1, 2, 2]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 9223372036854775807]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-100, 2147483647, 2]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[100, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 255]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[1, 255, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 100, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[42, -100, 2147483647]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2, -2147483648, 255]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 100, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 42, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 9223372036854775807]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 1, 7]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[2, -1, 2]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[0, 2147483647]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[255, 2147483647, 7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[7, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[0, 2, 2147483647]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 100, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 255, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-1, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-1, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[0, 9223372036854775807, 7]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, 255]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 2, 9223372036854775807]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[1, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-1, 0, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[100, 2147483647]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2, 2147483647]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2, 7, 255]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[255]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[0, 2]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[7, 42, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-100, 7]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[7, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[42, -1, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[7, 2147483647]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, 9223372036854775807]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[255, 9223372036854775807, 7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-100, 100, -1]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[7, 42, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[42, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[42, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[42, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[100, 2, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-100, 9223372036854775807]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-1, 7]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-100, -100, 7]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[42, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 100, 255]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, -1, 255]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[1, -1, 42]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-1, 42]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 255, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 2147483647, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[42, -2147483648, -1]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[1, -100, 1]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-1, 100, 255]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[100, 0, 2]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 9223372036854775807, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[42, 2, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 1, 7]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, -2147483648, 2]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2, 2, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 255, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 2147483647]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[100, 9223372036854775807, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-1, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[7, 0, 100]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, -100, 0]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[7, 7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-1, -1, 0]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[42, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 42]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[255, 0, 2]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, -1, 1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 2147483647, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-1, 2]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[255, 0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[-1, 7, 9223372036854775807]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 2, 100]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 0, 42]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[1, -2147483648, 7]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 255, 2]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-1, 255]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-100, 1, 2147483647]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[7, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[1, 7]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[-1, -2147483648, 0]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[0, 2147483647, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[7, -100, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[100, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[-100, -1, 255]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[255, -100, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-1, 9223372036854775807, 42]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[100, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[-100, -1, 1]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[100, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-1, 42, 2147483647]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 7]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 2147483647]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[100, 7]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, -1, 0]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 42]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 255]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[100, -100, 42]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[42, 7, 9223372036854775807]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[7, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[-1, 0, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 2, 7]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-1, -2147483648, 9223372036854775807]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[7, -1, 1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[0, -100, 7]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, -2147483648, 0]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, 0, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 2, 0]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2, 7, 2147483647]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 255]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, 2, 100]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[2, 42, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 2, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[0, 7, -1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[2, 42]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2147483647, 9223372036854775807, 100]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[255, 0, 255]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[1, -1, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[1, -1, 2147483647]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[100, 255]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[9223372036854775807, 100, 9223372036854775807]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[255, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-1, 1]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[255, 42, -100]], "ok": -100, "post": true}
+{"fn": "highest_rank", "args": [[-1, 100]], "ok": -1, "post": true}
+{"fn": "highest_rank", "args": [[-2147483648, -2147483648, 100]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[255, 100, -2147483648]], "ok": -2147483648, "post": true}
+{"fn": "highest_rank", "args": [[-7, 3, 0, 9223372036854775807, -1]], "ok": -7, "post": true}
+{"fn": "outranks", "args": [1, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, -1], "ok": false, "post": true}
+{"fn": "outranks", "args": [255, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 42], "ok": false, "post": true}
+{"fn": "outranks", "args": [100, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 7], "ok": false, "post": true}
+{"fn": "outranks", "args": [255, false, 42], "ok": false, "post": true}
+{"fn": "outranks", "args": [2147483647, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, false, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [0, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, false, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, false, 7], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [0, false, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, 2], "ok": false, "post": true}
+{"fn": "outranks", "args": [7, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, false, 7], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, false, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, -1], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [255, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, false, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, false, -1], "ok": false, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [7, false, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, -1], "ok": false, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [-100, false, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [42, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, false, 2], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, false, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 9223372036854775807], "ok": false, "post": true}
+{"fn": "outranks", "args": [-100, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, 7], "ok": false, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 255], "ok": false, "post": true}
+{"fn": "outranks", "args": [7, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, 42], "ok": false, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, false, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 100], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [7, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [-100, false, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, -2147483648], "ok": false, "post": true}
+{"fn": "outranks", "args": [7, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, false, 100], "ok": false, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 2], "ok": false, "post": true}
+{"fn": "outranks", "args": [-1, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, false, -1], "ok": false, "post": true}
+{"fn": "outranks", "args": [7, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, false, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, false, 255], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, false, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, 2147483647], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, false, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483648, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, true, -1], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483647, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 100], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [7, false, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [42, false, -100], "ok": false, "post": true}
+{"fn": "outranks", "args": [0, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [-100, false, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [100, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, 7], "ok": true, "post": true}
+{"fn": "outranks", "args": [255, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, true, 42], "ok": true, "post": true}
+{"fn": "outranks", "args": [9223372036854775807, false, 2147483647], "ok": false, "post": true}
+{"fn": "outranks", "args": [255, false, 255], "ok": false, "post": true}
+{"fn": "outranks", "args": [42, false, 255], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, -2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 9223372036854775807], "ok": true, "post": true}
+{"fn": "outranks", "args": [-7, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-1, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [2147483648, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-2147483649, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [9007199254740993, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [-9223372036854775808, true, -100], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, -7], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 2147483648], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, -2147483649], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 9007199254740993], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, -9223372036854775808], "ok": true, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "HELLOhello world", "line1\nline2a😀b😀c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "./x/**/*.jsoné", "hello"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "﻿bomemoji 👍🏽 mix", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "key_name-1", "emoji 👍🏽 mix﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json:", "ΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ΣΊΣΥΦΟΣ", "ΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, ".", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], "ns:key.path", "s:key.path"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "tab\tseparateda.b.c", "ΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ünïcödé", "straße"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, ":", "a😀b😀c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "﻿bom", "a"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "{name} has {count} items", "HELLO"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "straßeé", "str"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "a", "hello"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, ".leading😀", "line1\nline2"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "a.b.c", ".leadingsrc/a/b.ts"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [[], "B.C", "a.b.c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "日本語のテキスト", "line1\nline2hello world"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "aili", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "", "Hello World"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a", "a.b.c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "key_name-1", "İstanbul"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], ":", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "emoji 👍🏽 mixtrailing.", "key_name-1"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "b", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "  padded  ", "ns:key.path"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello", "Hello Worldtrailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a😀b😀c", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "b:", "a..b:"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "1\nl", "line1\nline2ns:key.path"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello world", "key_name-1"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "line1\nline2", "\n"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "emoji 👍🏽 mix", "İstanbul"], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "ΣΊΣΥΦΟΣ", "emoji 👍🏽 mix"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "line1\nline2ab", "key_name-1"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "llo", "Hello World"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "日本語のテキスト", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "﻿bom", "emoji 👍🏽 mix"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [["a", 1], "日本語のテキス", "日本語のテキストünïcödé"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": ["x", "😀", "😀"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{}, "/B", "src/a/b.ts"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "﻿bom", "hello world"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "Hello World", "a.b.cHELLO"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "Hello World", "d"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "é", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "HELLO", "😀"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "key_name-1", "a:b:c"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [0, "hello  padded  ", "a.b.c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "İstanbul", "a.b.c"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [[], "line1\nline2", "\nl"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "ab", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "hello world", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "﻿bom", "emoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], ".leading", "é"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello world", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ΣΊΣΥΦΟΣ", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ΣΊΣΥΦΟΣ", "HELLOé"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "C", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "b😀", "a😀b😀c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "tab\tseparatedünïcödé", "a..b"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "İstanbul", "a"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello", "İstanbul"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, ":B", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, ":", ".leading"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "😀", "ab"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a/b.t", "src/a/b.ts"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "a:b:c", ":"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "straße", "{name} has {count} items"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "src/a/b.ts", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a:b:cé", "straße"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "trailing.", "line1\nline2"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "trailing.", "😀"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "abc", "a:b:c"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [[], "line1\nline2", "key_name-1"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ab", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, ":", "ünïcödéab"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [true, "key_name-1", "hello"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [null, "a", "a😀b😀c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "H", "a..bhello"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "src/a/b.ts", "ab"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "ünïcödésrc/a/b.ts"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ünïcödé", "ünïcödé"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "a", "a"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "😀", ""], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "HELLO", ""], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{}, "emoji 👍🏽 mix", "hello world"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], "g", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "hello world", ":"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], "İstanbul", "ünïcödé"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "ΣΊΣΥΦΟΣ", "straßeHello World"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": ["x", "日本語のテキスト", "İstanbul"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "line1\nline2hello world", "İstanbul"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, ".leading", "a😀b😀c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "straße", "line1\nline2"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a:b:c", ""], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "aHello World", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "Hello WorldHELLO", "src/a/b.ts"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "HELLO", "key_name-1abc"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "ΣΊΣΥΦΟΣ", "  padded  "], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], ":", "é"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "tab\tseparated", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["AS {COUN", "﻿bom", "{name} has {count} items"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "c", "a.b.c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ab", ":"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "é", "HELLO"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "HELLO", "ΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "} i", "{name} has {count} items"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a.b.cab", "  padded  "], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "İstanbul", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "ト", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "abc", "hello"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "é", "  padded  "], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "😀", "a:b:c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "ab", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "emoji 👍🏽 mix", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "HELLOhello world", "😀"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "HELLO", "ΣΊΣΥΦΟΣ"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a..b", "abc"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "﻿bom", "﻿B"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "HELLOHello World", "ab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a..b", "a."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "b😀c", "a😀b😀c"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "ns:key.path", "ünïcödé"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", ""], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, ":", ":"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "﻿bom", ":"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "line1\nline2hello", "2hello"], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "a:b:c", "a..b"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "straße", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ΣΊΣΥΦΟΣ", "emoji 👍🏽 mix"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "a", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "H", "hello"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "😀a..b", "hello world"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "hello world", "src/a/b.ts"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "ΣΊΣΥΦΟΣ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "a:b:c", "a.b.c"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "tab\tseparated", "\tsepar"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "", "abc"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "HELLO", "straße"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "src/a/b.ts", "hello worldé"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "ünïcödé", "ab"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [null, "  padded  a:b:c", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "  padded  ", "line1\nline2line1\nline2"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ΣΊΣΥΦΟΣ", "ΦΟΣ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello worldünïcödé", "rldün"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "abHello World", "a"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "😀", "😀"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": ["x", "g", ".leading"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "ΣΊΣΥΦΟΣ", "ΣΊΣΥΦΟΣé"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a.b.cé", "tab\tseparatedhello"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "﻿bom", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "a.b.ctab\tseparated", ""], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, ".leading", "ng"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "hello world", "l"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "a:b:c", "hello world"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [[], "😀", "😀"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "İstanbul", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, ":", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "ΣΊΣΥΦΟΣ", "a"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "ns:key.path", "ns:key.path"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, "hello", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [true, "tab\tseparated", "😀"], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "/**/*.j"], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "line1\nline2", "ns:key.path"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a:b:c", "trailing."], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], "ünïcödé", ".leading"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a.b.c", "./x/**/*.json  padded  "], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "hello", "key_name-1"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": ["cödé", "ünïcödéhello world", "ünïcödé"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "tab\tseparated", "a"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "ΣΊΣΥΦΟΣ", "ΊΣΥΦ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ünïcödé", "a..bab"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, ".leading", "abcHELLO"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{}, ".leading", "Hello World"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "日本語のテキスト", "trailing."], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, ":", ":"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], "キ", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "abc", ":"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "é", "́"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "本語のテキスト", "日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"a": {"b": "c"}}, "語のテキ", "é日本語のテキスト"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "ünïcödéİstanbul", "HELLO"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "ab", "Hello World"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"a": "b"}, "Hello World.leading", ".leading"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [0, "ab", ""], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "日本語のテキスト", "😀"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{}, "a..b", "{name} has {count} items"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a:b:cline1\nline2", "\nLIN"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [[], "trailing.", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [["a", 1], "./x/**/*.json", "/**/*.js"], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "Hello World", "o W"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [null, "key_name-1emoji 👍🏽 mix", ".leading"], "ok": false, "post": true}
+{"fn": "role_allows", "args": ["x", "😀", "Hello World"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": ["x", "a", "x"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "emoji 👍🏽 mix", ""], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "héllo wörld", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "👍🏽 thumbs", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "日本語", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "é", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "İstanbul", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "straße", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ılık ırmak", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "👨‍👩‍👧 family", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a b", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "ΣΊΣΥΦΟΣ", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a😀b", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "﻿bom", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a²b x½ y①", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "aⅠb Ⅻ", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "a𐐀b 𝐀bc", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "कि ٣٤", "tab\tseparated"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "héllo wörld"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "👍🏽 thumbs"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "日本語"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "é"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "İstanbul"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "straße"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "ılık ırmak"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "👨‍👩‍👧 family"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "a b"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "a😀b"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "﻿bom"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "a²b x½ y①"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "aⅠb Ⅻ"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "a𐐀b 𝐀bc"], "ok": false, "post": true}
+{"fn": "role_allows", "args": [{"$undefined": true}, "./x/**/*.json", "कि ٣٤"], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": [0], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": [{"$undefined": true}], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": ["x"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "doc_can_reveal", "args": [true], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "doc_can_reveal", "args": [{"a": "b"}], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": [["a", 1]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "doc_can_reveal", "args": [null], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": [{}], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": [{"a": {"b": "c"}}], "ok": false, "post": true}
+{"fn": "doc_can_reveal", "args": [[]], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [{}], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [{"$undefined": true}], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [["a", 1]], "error": "AttributeError: 'list' object has no attribute 'get'", "post": true}
+{"fn": "doc_can_mfa", "args": [null], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [true], "error": "AttributeError: 'bool' object has no attribute 'get'", "post": true}
+{"fn": "doc_can_mfa", "args": [0], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [[]], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [{"a": "b"}], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": [{"a": {"b": "c"}}], "ok": false, "post": true}
+{"fn": "doc_can_mfa", "args": ["x"], "error": "AttributeError: 'str' object has no attribute 'get'", "post": true}
+{"fn": "bypasses_authz", "args": [[]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["key_name-1hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "key_name-1", "src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["HELLO", ""]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "aa:b:c", "ab"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "HELLO{name} has {count} items"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "İstanbul"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.path", "{name} has {count} items", "tab\tseparated.leading"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json", "Hello World", ":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} itemsabc", "hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello World", "a", "emoji 👍🏽 mixa..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["é", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["emoji 👍🏽 mix", "a..b", "a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["emoji 👍🏽 mix", "hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["trailing.", "{name} has {count} items"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["emoji 👍🏽 mix", "a.b.c", "a:b:c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[".leading./x/**/*.json", ".leadingab"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ab", "日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["straße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキスト", "é"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.tsemoji 👍🏽 mix"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["tab\tseparated", "  padded  ", "ΣΊΣΥΦΟΣ"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello world😀", "ab", "a.b.cstraße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["trailing.", "key_name-1", "a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello worldΣΊΣΥΦΟΣ", "key_name-1"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["line1\nline2", "straße", "Hello World"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["İstanbul", "", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello World", "  padded  ", "é"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.path", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello Worldsrc/a/b.ts", "日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a:b:c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ab"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["İstanbul", "a:b:c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.path", "é", "line1\nline2"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom", ":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.path", "emoji 👍🏽 mix", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["trailing.ab", "abc", "src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a", "line1\nline2"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts", "Hello World"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} items", "abc"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts", "﻿bom", "a:b:cstraße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["😀", "é", "a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello worldabc", "a..bhello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello World", "a😀b😀c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} items"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "key_name-1", "a😀b😀c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.pathΣΊΣΥΦΟΣ", "ünïcödé", "ns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["", "abkey_name-1"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c😀", "tab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c", "key_name-1"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello", "trailing.", "ünïcödékey_name-1"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキスト", "a:b:c", ".leading  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a:b:cünïcödé", "aba:b:c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts", "hello", "é"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["trailing..leading", "trailing.", "{name} has {count} items"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["é", "trailing."]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json", "./x/**/*.json", ".leading"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a.b.ctab\tseparated", "trailing.", "abkey_name-1"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["HELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["key_name-1", "emoji 👍🏽 mix"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["abc", "{name} has {count} itemsab", "﻿bom"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ΣΊΣΥΦΟΣ", "aba:b:c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["😀", "./x/**/*.json", "{name} has {count} items"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello world", "ns:key.pathünïcödé"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom", "ns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json", "emoji 👍🏽 mix"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキスト", "éHELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["line1\nline2", "a"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello world", "./x/**/*.jsonline1\nline2", "tab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["tab\tseparatedhello", "line1\nline2"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "HELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c", "a:b:ca😀b😀c", "abcé"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["emoji 👍🏽 mix"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello World", ":  padded  ", "İstanbul:"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", ":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["straße", "{name} has {count} items", "é"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello World", "key_name-1line1\nline2", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["", "emoji 👍🏽 mix", "😀"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "aba..b", "./x/**/*.json"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ΣΊΣΥΦΟΣ", "ékey_name-1", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["😀", ":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödéabc", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ΣΊΣΥΦΟΣline1\nline2", "abc:"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["HELLO", "{name} has {count} items", "ns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} items", ".leadingΣΊΣΥΦΟΣ"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["İstanbul", "src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["Hello World"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["line1\nline2line1\nline2", "line1\nline2"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello", "a.b.ca"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[":", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["", "😀", ".leading"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["tab\tseparatedemoji 👍🏽 mix", "hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["trailing.", "HELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["trailing.", "é"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} items", "emoji 👍🏽 mix", "src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts", "a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "line1\nline2", "日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.pathabc"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "emoji 👍🏽 mix", "trailing."]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "a", "ns:key.pathkey_name-1"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a.b.c", "./x/**/*.json"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["😀", "é", "src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json", "{name} has {count} itemsé", "hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello", "hello", "hello worldİstanbul"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} items", "./x/**/*.jsoné", "ΣΊΣΥΦΟΣab"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a", "hellohello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom", "ΣΊΣΥΦΟΣ", "straße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom", ".leading", "straße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a:b:c", "日本語のテキスト", "ünïcödé"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ΣΊΣΥΦΟΣ", ""]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[".leading", "", "line1\nline2"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキストstraße", "Hello World", "ns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["İstanbul", "straße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a:b:c", "Hello World", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["İstanbul"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["key_name-1", "İstanbul"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "日本語のテキスト", ".leadinga"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["tab\tseparated", "hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["é", "{name} has {count} items", "hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "./x/**/*.jsonhello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..bİstanbul"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["key_name-1", "ΣΊΣΥΦΟΣemoji 👍🏽 mix"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ab", "HELLOHELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello./x/**/*.json", "﻿bom", "tab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキストstraße", "a"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hellotrailing."]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["straße", "trailing.", "😀"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[":", "a..b", "emoji 👍🏽 mix"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[""]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello{name} has {count} items", "key_name-1abc", "abhello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["line1\nline2a", "hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["😀", "a", "./x/**/*.json"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[".leadingΣΊΣΥΦΟΣ", "tab\tseparated:"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a", "İstanbul:", "ünïcödé.leading"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "abcns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c", "a", ":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom", "a:b:c", "HELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "tab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "ΣΊΣΥΦΟΣİstanbul", "hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts", "hello world"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["﻿bom{name} has {count} items", "abab", "😀"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a.b.c", "src/a/b.ts", "./x/**/*.jsonline1\nline2"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキストtab\tseparated", "ab"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödéline1\nline2", "abHello World", "trailing."]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c", "ns:key.path"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["hello", "hello"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキストkey_name-1", "tab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["abchello", "a😀b😀c", "a😀b😀c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ab", "HELLO"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "﻿bom"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["emoji 👍🏽 mixa.b.c", "tab\tseparated", ""]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["aa:b:c", "straße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a.b.c", "a.b.c", "日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json", "é"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödé", "a:b:ca..b", "日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a", ":Hello World", "straße"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["é.leading"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["é", "abc"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ns:key.path", "﻿bom", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a😀b😀c", "😀src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["İstanbul", "😀"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  ", "é", "  padded  "]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ünïcödéa.b.c", "﻿bom./x/**/*.json", "a:b:c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["straße", "Hello World", "a.b.c😀"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a.b.c", "Hello World日本語のテキスト", ":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[":ünïcödé", "a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["ab", "İstanbul日本語のテキスト"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json", ":", "atab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a..b", "{name} has {count} items", "ab"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["  padded  {name} has {count} items", "Hello World", "aünïcödé"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.json:"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["line1\nline2", "", "Hello World"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["src/a/b.ts{name} has {count} items"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["{name} has {count} items", "a.b.ca", "tab\tseparated"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["日本語のテキスト", "İstanbul"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["key_name-1", "a", "a..b"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["😀", "İstanbul", "﻿bom"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["a:b:c", "key_name-1😀"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[".leading"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["straße", "a:b:c日本語のテキスト", "ünïcödé"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[":", "trailing."]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["./x/**/*.jsonline1\nline2", "a.b.c"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [[":"]], "ok": false, "post": true}
+{"fn": "bypasses_authz", "args": [["b", "a", "B", "é", "10", "9", "a"]], "ok": false, "post": true}
+{"fn": "authz_bypass_role_names", "args": [], "ok": {"$set": ["admin", "superadmin"]}, "post": true}
 {"fn": "merge_roles", "args": [["auditor", "superadmin", "dba", "superadmin"], ["superadmin", "", "user", "admin "]], "ok": ["superadmin", "user", "auditor", "dba", "admin "], "post": true}
 {"fn": "primary_role", "args": [["auditor", "superadmin", "dba", "superadmin", "superadmin", "", "user", "admin "]], "ok": "superadmin", "post": true}
 {"fn": "bypasses_authz", "args": [["auditor", "superadmin", "dba", "superadmin", "superadmin", "", "user", "admin "]], "ok": true, "post": true}
@@ -2378,6 +3860,547 @@
 {"fn": "role_allows", "args": [{"extra": 1}, "DELETE", "hosts"], "ok": false, "post": true}
 {"fn": "doc_can_reveal", "args": [{"extra": 1}], "ok": false, "post": true}
 {"fn": "doc_can_mfa", "args": [{"extra": 1}], "ok": false, "post": true}
+{"fn": "role_rank", "args": ["superadmin", null], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": false}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": null}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"*": ["*"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"*": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": [], "*": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["*"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": "GET"}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": "GET,POST"}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": {"GET": 1}}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["get"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["reveal"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["mfa"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["reveal", "mfa"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": null}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": "reveal"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": "mfa,reveal"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["REVEAL"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": {"reveal": 0}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": ""}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": null, "flags": ["mfa"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"extra": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["admin", null], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": true}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": false}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": null}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"*": ["*"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"*": ["GET"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": [], "*": ["GET"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": ["*"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": "GET"}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": "GET,POST"}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": {"GET": 1}}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": ["get"]}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": ["reveal"]}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": ["mfa"]}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": ["reveal", "mfa"]}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": []}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": null}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": "reveal"}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": "mfa,reveal"}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": ["REVEAL"]}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"flags": {"reveal": 0}}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": true, "flags": []}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": 1}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": "yes"}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": ""}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"all": null, "flags": ["mfa"]}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["admin", {"extra": 1}], "ok": 1, "post": true}
+{"fn": "role_rank", "args": ["support", null], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": true}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": false}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": null}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"*": ["*"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"*": ["GET"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": [], "*": ["GET"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": ["*"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": "GET"}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": "GET,POST"}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": {"GET": 1}}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": ["get"]}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": ["reveal"]}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": ["mfa"]}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": ["reveal", "mfa"]}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": []}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": null}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": "reveal"}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": "mfa,reveal"}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": ["REVEAL"]}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"flags": {"reveal": 0}}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": true, "flags": []}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": 1}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": "yes"}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": ""}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"all": null, "flags": ["mfa"]}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["support", {"extra": 1}], "ok": 2, "post": true}
+{"fn": "role_rank", "args": ["user", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": true}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": true, "flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": "yes"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["user", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["auditor", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["dba", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["custom-1", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["Admin", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["ADMIN", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["admin ", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["superadmin", null], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": false}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": null}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"*": ["*"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"*": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": [], "*": ["GET"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["*"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": "GET"}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": "GET,POST"}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": {"GET": 1}}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["get"]}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["reveal"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["mfa"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["reveal", "mfa"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": null}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": "reveal"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": "mfa,reveal"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": ["REVEAL"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"flags": {"reveal": 0}}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": ""}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"all": null, "flags": ["mfa"]}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["superadmin", {"extra": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["root2", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["root2", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", null], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": true}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": false}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": 0, "perms": {"a": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"*": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": ["POST"], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": [], "*": ["GET"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": ["*"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": "GET"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": "GET,POST"}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": {"GET": 1}}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": ["get"]}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"perms": {"a": ["GET"]}, "flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": ["reveal"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": ["reveal", "mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": []}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": null}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": "reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": "mfa,reveal"}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": ["REVEAL"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"flags": {"reveal": 0}}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": true, "flags": []}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": 1}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": "yes"}], "ok": 0, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": ""}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"all": null, "flags": ["mfa"]}], "ok": 3, "post": true}
+{"fn": "role_rank", "args": ["helpdesk", {"extra": 1}], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 3, 2, 3]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[1, 1, 2]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[2, 1, 2, 2]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[3, 3, 2, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[3, 0, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[3]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 2]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[3, 0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, 0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, 2, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[2, 3, 3, 3]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[0, 1, 3]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[2, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[3, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[2, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[0, 0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[3, 3]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[3, 1, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[2, 3, 2, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[2, 1, 0, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[2, 2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[0, 1, 0, 3]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[3, 3, 1, 3]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[1, 2, 3]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[0, 2]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[3]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[1, 3]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[2]], "ok": 2, "post": true}
+{"fn": "highest_rank", "args": [[0, 2, 0, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[1, 0, 2]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[3]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 3, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "highest_rank", "args": [[1, 2]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[0, 3, 2, 1]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[0, 2, 0, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[2, 1]], "ok": 1, "post": true}
+{"fn": "highest_rank", "args": [[0, 1, 3]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[3, 3, 0, 0]], "ok": 0, "post": true}
+{"fn": "highest_rank", "args": [[]], "ok": 3, "post": true}
+{"fn": "outranks", "args": [0, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [0, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, false, 3], "ok": true, "post": true}
+{"fn": "outranks", "args": [0, true, 3], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [1, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, false, 3], "ok": true, "post": true}
+{"fn": "outranks", "args": [1, true, 3], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 2], "ok": false, "post": true}
+{"fn": "outranks", "args": [2, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, false, 3], "ok": true, "post": true}
+{"fn": "outranks", "args": [2, true, 3], "ok": true, "post": true}
+{"fn": "outranks", "args": [3, false, 0], "ok": false, "post": true}
+{"fn": "outranks", "args": [3, true, 0], "ok": true, "post": true}
+{"fn": "outranks", "args": [3, false, 1], "ok": false, "post": true}
+{"fn": "outranks", "args": [3, true, 1], "ok": true, "post": true}
+{"fn": "outranks", "args": [3, false, 2], "ok": false, "post": true}
+{"fn": "outranks", "args": [3, true, 2], "ok": true, "post": true}
+{"fn": "outranks", "args": [3, false, 3], "ok": false, "post": true}
+{"fn": "outranks", "args": [3, true, 3], "ok": true, "post": true}
 {"fn": "bypasses_authz", "args": [["superadmin"]], "ok": true, "post": true}
 {"fn": "bypasses_authz", "args": [["admin", "user"]], "ok": true, "post": true}
 {"fn": "bypasses_authz", "args": [["support"]], "ok": false, "post": true}

@@ -15,6 +15,8 @@ from app._approval import PRODUCTION, TEMPLATE, WAIVER_PARAM, caller_waiver, wit
 from app._attribution import with_editor
 from app._host_ops import NO_RERUN_ACTIONS
 from app._concurrency import live_run_id
+from app._controller import SUPERADMIN_ONLY, may_save
+from app._run_authz import RunRefused, authorize_run
 from app._params import ParamNotAllowedError, filter_caller_params, template_code_params
 from app._production_gate import any_production_hosts as _any_production_hosts
 from app.database import get_session
@@ -147,6 +149,7 @@ async def list_templates(
 @router.post("/job-templates", status_code=status.HTTP_201_CREATED)
 async def create_template(
     payload: TemplateCreate,
+    request: Request,
     role: str = Depends(get_user_role),
     user_id: str = Depends(get_user_id),
     session: AsyncSession = Depends(get_session),
@@ -154,6 +157,11 @@ async def create_template(
     if role not in ("superadmin", "admin", "automation"):
         raise HTTPException(status_code=403, detail="automation write access required")
     _check_template(payload.action_type, payload.default_params)
+    # Code that runs on the SeyalRun server itself is a superadmin's to write (real role,
+    # never the write-vouched X-User-Role).
+    if not may_save(request.headers.get("X-User-Real-Role"), payload.action_type,
+                    payload.default_params, payload.script_content):
+        raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
     tmpl = ZAJobTemplate(**payload.model_dump(), created_by=user_id, editor_ids=[user_id])
     session.add(tmpl)
     await session.commit()
@@ -214,6 +222,7 @@ async def get_template(template_id: str, session: AsyncSession = Depends(get_ses
 async def update_template(
     template_id: str,
     payload: TemplateUpdate,
+    request: Request,
     role: str = Depends(get_user_role),
     user_id: str = Depends(get_user_id),
     session: AsyncSession = Depends(get_session),
@@ -231,6 +240,11 @@ async def update_template(
         _check_template(payload.action_type or tmpl.action_type, payload.default_params)
     for k, v in changes.items():
         setattr(tmpl, k, v)
+    # Judged on the template as it would be saved: editing one that runs on the SeyalRun
+    # server (its script included) is a superadmin's to do, as creating it is.
+    if not may_save(request.headers.get("X-User-Real-Role"), tmpl.action_type,
+                    tmpl.default_params, tmpl.script_content):
+        raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
     tmpl.editor_ids = with_editor(tmpl.editor_ids, user_id)
     tmpl.updated_at = datetime.now(timezone.utc)
     await session.commit()
@@ -343,6 +357,14 @@ async def run_template(
         # pinned credential is the sensible fallback so those templates still run.
         if tmpl.action_type in ("ansible_playbook", "bash_script"):
             eff_credential_id = tmpl.credential_id
+
+    # The same rule as a terminal session (_run_authz): a non-admin needs a grant on every
+    # target host, and on the credential they chose for it.
+    try:
+        await authorize_run(request.headers.get("X-User-Real-Role"), user_id, target_host_ids,
+                            mode, payload.credential_id, payload.host_credentials)
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
     force_approval = await _any_production_hosts(target_host_ids)
 

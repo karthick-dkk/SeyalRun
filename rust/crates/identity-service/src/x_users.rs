@@ -7,24 +7,178 @@ use crate::{
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, Row};
+use std::collections::HashMap;
 use store::UserRow;
 
 pub const RESERVED_ROLE_NAMES: [&str; 7] =
     ["superadmin", "admin", "automation", "support", "audit", "guest", "user"];
 
 /// The caller as Python's Header(...) params see it: ids stay Option (absent vs empty).
+/// X-User-Role is deliberately not here: privilege comes from `real_actor`, never that header.
 pub struct Actor {
     pub id: Option<String>,
     pub name: String,
-    pub role: String,
 }
 
 pub fn actor(r: &Req) -> Actor {
     Actor {
         id: r.header("x-user-id"),
         name: r.header("x-user-name").unwrap_or_default(),
-        role: r.header("x-user-role").unwrap_or_else(|| "user".into()),
     }
+}
+
+// ---- Real-role hierarchy for user management (4.2 security review H-1) ---------------------
+// api-gateway forwards X-User-Role: admin for EVERY write it allows, so that header says "the
+// gateway let this through", never "this caller is an admin". Who may do what to whom is
+// decided from the caller's REAL effective roles, read from the database by X-User-Id:
+//   - nobody grants or binds a role at or above their own highest role;
+//   - nobody changes the roles, password, active flag, MFA or IP settings of an account whose
+//     highest role is at or above their own;
+//   - nobody changes the roles or members of a group that carries such a role;
+//   - a real superadmin (the built-in role) keeps full rights.
+// Ranks: sr_rbaccore::role_rank (superadmin > admin > support > user; a custom role ranks as
+// user unless its stored document is all-access, then as superadmin).
+pub const DENY_GRANT: &str = "you may not assign a role at or above your own";
+pub const DENY_TARGET: &str = "you may not change the roles, password, active flag, MFA or IP settings of an account whose role is at or above your own";
+pub const DENY_GROUP: &str = "you may not change the roles or members of a group that carries a role at or above your own";
+pub const DENY_MEMBER: &str = "you may not change the group membership of an account whose role is at or above your own";
+pub const DENY_GROUP_IP: &str = "you may not change the IP restriction of a group with a member whose role is at or above your own";
+
+/// The caller, as the database knows them.
+pub struct Real {
+    pub rank: i64,
+    pub is_super: bool,
+}
+
+impl Real {
+    /// For the superadmin-only guards: "superadmin" only for a real one.
+    pub fn role(&self) -> &'static str {
+        if self.is_super {
+            "superadmin"
+        } else {
+            "user"
+        }
+    }
+
+    pub fn outranks(&self, other_rank: i64) -> bool {
+        sr_rbaccore::outranks(self.rank, self.is_super, other_rank)
+    }
+}
+
+/// (rank, holds the built-in superadmin role) of each user, from every role they hold directly
+/// or through a group. Two queries, whatever the number of users.
+pub async fn user_ranks(s: &S, ids: &[String]) -> Res<HashMap<String, (i64, bool)>> {
+    let mut roles: HashMap<String, Vec<(String, Value)>> = ids.iter().map(|u| (u.clone(), Vec::new())).collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    for sql in [
+        "SELECT ur.user_id, r.name, r.permissions FROM za_user_roles ur JOIN za_roles r ON r.id = ur.role_id WHERE ur.user_id = ANY($1)",
+        "SELECT m.user_id, r.name, r.permissions FROM za_user_group_members m JOIN za_group_roles gr ON gr.group_id = m.group_id \
+         JOIN za_roles r ON r.id = gr.role_id WHERE m.user_id = ANY($1)",
+    ] {
+        for row in sqlx::query(sql).bind(ids).fetch_all(&s.db).await? {
+            let uid: String = row.try_get("user_id")?;
+            let doc: Option<Value> = row.try_get("permissions")?;
+            roles.entry(uid).or_default().push((row.try_get("name")?, doc.unwrap_or(Value::Null)));
+        }
+    }
+    Ok(roles
+        .into_iter()
+        .map(|(u, rs)| {
+            let ranks: Vec<i64> = rs.iter().map(|(n, d)| sr_rbaccore::role_rank(n, d)).collect();
+            (u, (sr_rbaccore::highest_rank(&ranks), rs.iter().any(|(n, _)| n == "superadmin")))
+        })
+        .collect())
+}
+
+/// The caller's rank from their REAL roles. No id, an unknown id or no role at all ranks as
+/// 'user' and is never a superadmin.
+pub async fn real_actor(s: &S, a: &Actor) -> Res<Real> {
+    let Some(id) = a.id.clone().filter(|x| !x.is_empty()) else {
+        return Ok(Real { rank: sr_rbaccore::LOWEST_RANK, is_super: false });
+    };
+    let (rank, is_super) = user_ranks(s, std::slice::from_ref(&id))
+        .await?
+        .remove(&id)
+        .unwrap_or((sr_rbaccore::LOWEST_RANK, false));
+    Ok(Real { rank, is_super })
+}
+
+pub fn guard_real_superadmin(actor: &Real) -> Res<()> {
+    if actor.is_super {
+        Ok(())
+    } else {
+        http(403, "superadmin role required")
+    }
+}
+
+async fn role_rows_outranked(rows: Vec<sqlx::postgres::PgRow>, actor: &Real) -> Res<bool> {
+    for row in rows {
+        let name: String = row.try_get("name")?;
+        let doc: Option<Value> = row.try_get("permissions")?;
+        if !actor.outranks(sr_rbaccore::role_rank(&name, &doc.unwrap_or(Value::Null))) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// None of these roles may sit at or above the caller's own highest role.
+pub async fn guard_grant(s: &S, role_ids: &[String], actor: &Real) -> Res<()> {
+    let ids: Vec<String> = dedup(role_ids).into_iter().filter(|r| !r.is_empty()).cloned().collect();
+    if actor.is_super || ids.is_empty() {
+        return Ok(());
+    }
+    let rows = sqlx::query("SELECT name, permissions FROM za_roles WHERE id = ANY($1)")
+        .bind(&ids)
+        .fetch_all(&s.db)
+        .await?;
+    if !role_rows_outranked(rows, actor).await? {
+        return http(403, DENY_GRANT);
+    }
+    Ok(())
+}
+
+/// None of these accounts may sit at or above the caller.
+pub async fn guard_users(s: &S, user_ids: &[String], actor: &Real, detail: &str) -> Res<()> {
+    if actor.is_super || user_ids.is_empty() {
+        return Ok(());
+    }
+    let ranks = user_ranks(s, user_ids).await?;
+    if ranks.values().any(|(rank, _)| !actor.outranks(*rank)) {
+        return http(403, detail);
+    }
+    Ok(())
+}
+
+/// The account's highest role must be below the caller's.
+pub async fn guard_target(s: &S, user_id: &str, actor: &Real) -> Res<()> {
+    guard_users(s, &[user_id.to_string()], actor, DENY_TARGET).await
+}
+
+/// The group must not carry a role at or above the caller's.
+pub async fn guard_group(s: &S, group_id: &str, actor: &Real) -> Res<()> {
+    if actor.is_super {
+        return Ok(());
+    }
+    let rows = sqlx::query(
+        "SELECT r.name, r.permissions FROM za_roles r JOIN za_group_roles gr ON gr.role_id = r.id WHERE gr.group_id = $1",
+    )
+    .bind(group_id)
+    .fetch_all(&s.db)
+    .await?;
+    if !role_rows_outranked(rows, actor).await? {
+        return http(403, DENY_GROUP);
+    }
+    Ok(())
+}
+
+pub async fn group_member_ids(s: &S, group_id: &str) -> Res<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT user_id FROM za_user_group_members WHERE group_id = $1")
+        .bind(group_id)
+        .fetch_all(&s.db)
+        .await?)
 }
 
 pub async fn superadmin_role_id(c: &mut PgConnection) -> Res<Option<String>> {

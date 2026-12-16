@@ -25,7 +25,6 @@ const MFA_OTP_RESEND_COOLDOWN: i64 = 30;
 pub fn register_auth(r: &mut Router) {
     r.post("/api/v1/auth/login", login);
     r.post("/api/v1/auth/change-password", change_password);
-    r.post("/api/v1/auth/sso-init", sso_init);
     r.post("/api/v1/auth/zbx-sso-init", zbx_sso_init);
     r.post("/api/v1/auth/sso-exchange", sso_exchange);
     r.post("/api/v1/auth/jumpserver-login", jumpserver_login);
@@ -778,19 +777,10 @@ fn init_sso(s: &S, username: &str, ztype: i64) -> String {
     code
 }
 
-async fn sso_init(s: S, r: Req) -> HResult {
-    model!(s, r, body, f);
-    let username = f.req_str("username", None, None);
-    let zt = f.def_int("zabbix_user_type", 1);
-    f.done()?;
-    let _ = &body;
-    if r.peer != "127.0.0.1" && r.peer != "::1" {
-        return fapi::http(403, "sso-init is only callable from localhost");
-    }
-    let code = init_sso(&s, &username.unwrap(), zt.unwrap() as i64);
-    util::ok(200, &json!({"sso_code": code}))
-}
-
+// /auth/sso-init is gone (4.2 security review C-1): it trusted the peer address (127.0.0.1),
+// which the api-gateway itself has on a bare-metal install. The Zabbix module calls
+// /auth/zbx-sso-init, authenticated by the module HMAC. The peer address is never an
+// authentication signal.
 async fn zbx_sso_init(s: S, r: Req) -> HResult {
     authdeps::require_service_token(&s, &r)?;
     let secret = &s.cfg.zabbix_module_secret;
@@ -1627,8 +1617,8 @@ mod tests {
         // never the caller's own TOTP lock; a superadmin's only by a superadmin, refused before
         // anything (login lockout rows included) is cleared
         let at = |n: &str| body.find(n).unwrap_or_else(|| panic!("{n}"));
-        assert!(at("a.id.as_deref() != Some(uid.as_str())") < at("guard_superadmin_target(is_super, &a.role)?"));
-        assert!(at("guard_superadmin_target(is_super, &a.role)?") < at("lockout::clear_username("));
+        assert!(at("a.id.as_deref() != Some(uid.as_str())") < at("guard_superadmin_target(is_super, real.role())?"));
+        assert!(at("guard_superadmin_target(is_super, real.role())?") < at("lockout::clear_username("));
         assert!(at("lockout::clear_username(") < at("for uid in &others {\n        crate::r_auth::totp_admin_clear("));
         assert_eq!(body.matches("totp_admin_clear(").count(), 1);
         assert!(body.find("totp_admin_clear(").unwrap() < body.find("\"user.login_unlock\"").unwrap());

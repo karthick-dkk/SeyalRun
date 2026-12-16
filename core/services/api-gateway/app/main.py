@@ -647,6 +647,17 @@ async def gateway(path: str, request: Request):
     return response
 
 
+# Paths the gateway never forwards, whoever asks. internal/ is service-to-service only.
+# auth/sso-init no longer exists in identity-service (4.2 security review C-1: it trusted the
+# peer address, which is this gateway on a bare-metal install); it is refused here as well so
+# an older identity-service behind a newer gateway cannot be reached through it either.
+_NEVER_PROXIED = ("internal", "auth/sso-init")
+
+
+def _never_proxied(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in _NEVER_PROXIED)
+
+
 async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None):
     # Dot segments would let the RBAC/scope check see one path while the
     # upstream (after URL normalisation) serves another. Refuse them outright.
@@ -657,7 +668,7 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
     # at the "?"). Refuse them so authorization sees exactly what is forwarded.
     if "?" in path or "#" in path or any(ord(c) < 32 or ord(c) == 127 for c in path):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid path")
-    if path == "internal" or path.startswith("internal/"):
+    if _never_proxied(path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
 
     # A module that is switched off does not exist for anyone, signed in or not

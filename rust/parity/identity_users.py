@@ -270,6 +270,9 @@ def run(h):
         others = [x for x in active_superadmins() if x != side.ids["sup"]]
         for x in others: pg("update za_users set is_active=false where id=$1", x, write=True)
         try:
+            # a real superadmin's token (H-1: the caller's rank is read from the database), so the last-superadmin guard is reached
+            o.append(go(h, side, n, "POST", f"/api/v1/users/{side.ids['sup']}/deprovision", extra_id={"X-User-Scopes": "deprovision"}, user=side.ids["sup"], role="admin"))
+            # ... while an id that holds no role cannot disable a superadmin at all
             o.append(go(h, side, n, "POST", f"/api/v1/users/{side.ids['sup']}/deprovision", extra_id={"X-User-Scopes": "deprovision"}, user="u1", role="admin"))
         finally:
             for x in others: pg("update za_users set is_active=true where id=$1", x, write=True)
@@ -397,6 +400,131 @@ def run(h):
         o.append(pg("select action,resource_type,details::text d,result from za_audit_logs where action like 'group.%' and resource_id in ($1,$2) order by seq", g1, g2))
         return json.loads(TAGRE[t].sub("@", json.dumps(o, default=str)))
     h.scenario("groups CRUD/policies/ip/notify/members/roles + db", groups)
+
+    # ---------------------------------------------------------------- H-1: the caller's REAL rank decides
+    def rank(side, n):
+        """Every request carries X-User-Role: admin, as api-gateway vouches it for any write it lets through.
+        What may be done is decided from the roles the caller really holds."""
+        t = side.tag; o = []
+        DENY_GRANT = {"detail": "you may not assign a role at or above your own"}
+        DENY_TARGET = {"detail": "you may not change the roles, password, active flag, MFA or IP settings of an account whose role is at or above your own"}
+        DENY_GROUP = {"detail": "you may not change the roles or members of a group that carries a role at or above your own"}
+        DENY_MEMBER = {"detail": "you may not change the group membership of an account whose role is at or above your own"}
+        DENY_GROUP_IP = {"detail": "you may not change the IP restriction of a group with a member whose role is at or above your own"}
+        rid = {r: role_id(r) for r in ("superadmin", "admin", "support", "user")}
+        ids = {k: mkuser(side, f"rk-{k}", r) for k, r in (("sup", "support"), ("sup2", "support"), ("usr", "user"), ("adm", "admin"), ("adm2", "admin"), ("sa", "superadmin"), ("none", None))}
+        SA = {"user": ids["sa"], "role": "superadmin", "name": f"pt-rk-sa-{t}"}
+        side.req("POST", "/api/v1/roles", json={"name": f"pt-rk-helpdesk-{t}", "permissions": {"read": ["users"], "write": ["users"]}}, **SA)
+        side.req("POST", "/api/v1/roles", json={"name": f"pt-rk-all-{t}", "permissions": {"all": True}}, **SA)
+        cust, allr = role_id(f"pt-rk-helpdesk-{t}"), role_id(f"pt-rk-all-{t}")
+        ids["cust"] = mkuser(side, "rk-cust"); pg("insert into za_user_roles (user_id, role_id) values ($1,$2)", ids["cust"], cust, write=True)
+        ids["all"] = mkuser(side, "rk-all"); pg("insert into za_user_roles (user_id, role_id) values ($1,$2)", ids["all"], allr, write=True)
+        # an admin only through a group
+        ids["gadm"] = mkuser(side, "rk-gadm")
+        for g in ("gadm", "plain"):
+            side.req("POST", "/api/v1/users/groups", json={"name": f"pt-rk-{g}-{t}"}, **SA)
+        gadm, gplain = (pg("select id from za_user_groups where name=$1", f"pt-rk-{g}-{t}")[0]["id"] for g in ("gadm", "plain"))
+        pg("insert into za_group_roles (group_id, role_id) values ($1,$2)", gadm, rid["admin"], write=True)
+        pg("insert into za_user_group_members (group_id, user_id) values ($1,$2)", gadm, ids["gadm"], write=True)
+
+        def as_(k):   # the vouched header says admin, whoever is asking
+            return {"user": ids[k], "role": "admin", "name": f"pt-rk-{k}-{t}"}
+
+        def roles_of(u):
+            return sorted(r["name"] for r in pg("select r.name from za_user_roles ur join za_roles r on r.id=ur.role_id where ur.user_id=$1", u))
+
+        def call(label, want, body, k, method, path, **kw):
+            r = side.req(method, path, **as_(k), **kw)
+            o.append(h.obs(side, r, n))
+            h.check(f"rank: {label} on {t}", r.status == want and (body is None or r.json() == body), [r.status, r.text[:160]])
+            return r
+
+        U = "/api/v1/users"
+        # --- granting: nothing at or above your own rank
+        call("support cannot make itself admin (its own account is at its own rank)", 403, DENY_TARGET, "sup", "PUT", f"{U}/{ids['sup']}", json={"role_ids": [rid["support"], rid["admin"]]})
+        call("support cannot make a user admin", 403, DENY_GRANT, "sup", "PUT", f"{U}/{ids['usr']}", json={"role_ids": [rid["admin"]]})
+        call("support cannot grant its own rank", 403, DENY_GRANT, "sup", "PUT", f"{U}/{ids['usr']}", json={"role_ids": [rid["user"], rid["support"]]})
+        call("support cannot grant an all-access custom role", 403, DENY_GRANT, "sup", "PUT", f"{U}/{ids['usr']}", json={"role_ids": [rid["user"], allr]})
+        call("support cannot set the legacy role_id to admin", 403, DENY_GRANT, "sup", "PUT", f"{U}/{ids['usr']}", json={"role_id": rid["admin"]})
+        call("support cannot create an admin", 403, DENY_GRANT, "sup", "POST", U, json={"username": f"pt-rk-new1-{t}", "password": "Passw0rd!x-Long1", "role_ids": [rid["admin"]]})
+        call("support cannot create an admin through role_id", 403, DENY_GRANT, "sup", "POST", U, json={"username": f"pt-rk-new2-{t}", "password": "Passw0rd!x-Long1", "role_id": rid["admin"]})
+        call("admin cannot create another admin", 403, DENY_GRANT, "adm", "POST", U, json={"username": f"pt-rk-new3-{t}", "password": "Passw0rd!x-Long1", "role_ids": [rid["admin"]]})
+        call("a custom-role holder ranks as user: changes nobody's roles", 403, DENY_TARGET, "cust", "PUT", f"{U}/{ids['none']}", json={"role_ids": [rid["user"]]})
+        call("a custom-role holder creates no account with a role", 403, DENY_GRANT, "cust", "POST", U, json={"username": f"pt-rk-new4-{t}", "password": "Passw0rd!x-Long1", "role_ids": [rid["user"]]})
+        call("an id with no role grants nothing", 403, None, "none", "PUT", f"{U}/{ids['usr']}", json={"role_ids": [rid["support"]]})
+        call("an all-access custom role is not a superadmin: cannot grant admin's peer rank 0", 403, None, "all", "PUT", f"{U}/{ids['usr']}", json={"role_ids": [allr]})
+        o.append([roles_of(ids[k]) for k in ("sup", "usr", "none")])
+        h.check(f"rank: nothing was granted on {t}", [roles_of(ids[k]) for k in ("sup", "usr", "none")] == [["support"], ["user"], []], o[-1])
+        o.append(pg("select count(*) c from za_users where username like $1", f"pt-rk-new%-{t}")[0]["c"])
+        h.check(f"rank: no account was created on {t}", o[-1] == 0, o[-1])
+        # --- what stays allowed
+        call("support may grant user and a plain custom role", 200, None, "sup", "PUT", f"{U}/{ids['none']}", json={"role_ids": [rid["user"], cust]})
+        call("admin may grant support", 200, None, "adm", "PUT", f"{U}/{ids['none']}", json={"role_ids": [rid["support"]]})
+        call("admin may create a support account", 201, None, "adm", "POST", U, json={"username": f"pt-rk-ok-{t}", "password": "Passw0rd!x-Long1", "role_ids": [rid["support"]]})
+        call("superadmin may grant admin", 200, None, "sa", "PUT", f"{U}/{ids['none']}", json={"role_ids": [rid["admin"]]})
+        call("superadmin may take it away again", 200, None, "sa", "PUT", f"{U}/{ids['none']}", json={"role_ids": []})
+        # --- changing an account at or above your own rank
+        for label, body in (("password", {"password": "N3w-Passw0rd!x"}), ("active flag", {"is_active": False}), ("roles", {"role_ids": [rid["user"]]}),
+                            ("allowed_ips", {"allowed_ips": ["10.0.0.0/8"]}), ("ip_restriction_enabled", {"ip_restriction_enabled": True})):
+            call(f"support cannot change an admin's {label}", 403, DENY_TARGET, "sup", "PUT", f"{U}/{ids['adm']}", json=body)
+            call(f"support cannot change a peer's {label}", 403, DENY_TARGET, "sup", "PUT", f"{U}/{ids['sup2']}", json=body)
+            call(f"admin cannot change another admin's {label}", 403, DENY_TARGET, "adm", "PUT", f"{U}/{ids['adm2']}", json=body)
+            call(f"admin cannot change a group-made admin's {label}", 403, DENY_TARGET, "adm", "PUT", f"{U}/{ids['gadm']}", json=body)
+        call("admin cannot change a superadmin's password (the older guard answers)", 403, {"detail": "only a superadmin may modify a superadmin account"}, "adm", "PUT", f"{U}/{ids['sa']}", json={"password": "N3w-Passw0rd!x"})
+        call("admin cannot restrict a superadmin's IPs", 403, DENY_TARGET, "adm", "PUT", f"{U}/{ids['sa']}", json={"allowed_ips": ["10.0.0.0/8"]})
+        o.append(pg("select username, is_active, allowed_ips::text a, ip_restriction_enabled e from za_users where id = any($1::text[]) order by username", [ids[k] for k in ("adm", "adm2", "sup2", "gadm", "sa")]))
+        h.check(f"rank: none of those accounts changed on {t}", all(x["is_active"] and x["a"] in ("[]", "null", None) and not x["e"] for x in o[-1]), o[-1])
+        # the edit form resends the account as it is: that is not a change
+        call("support may rename an admin when nothing guarded changes", 200, None, "sup", "PUT", f"{U}/{ids['adm']}",
+             json={"display_name": "renamed", "is_active": True, "role_ids": [rid["admin"]], "allowed_ips": [], "ip_restriction_enabled": False})
+        call("support may reset a user's password", 200, None, "sup", "PUT", f"{U}/{ids['usr']}", json={"password": "N3w-Passw0rd!x"})
+        call("admin may deactivate a support account", 200, None, "adm", "PUT", f"{U}/{ids['sup2']}", json={"is_active": False})
+        call("admin may reactivate it", 200, None, "adm", "PUT", f"{U}/{ids['sup2']}", json={"is_active": True})
+        # --- superadmin-only writes look at the real role too
+        call("header-admin support cannot delete a user", 403, None, "sup", "DELETE", f"{U}/{ids['usr']}")
+        call("admin cannot reset MFA", 403, None, "adm", "POST", f"{U}/{ids['usr']}/mfa/reset")
+        call("admin cannot delete a group", 403, None, "adm", "DELETE", f"{U}/groups/{gplain}")
+        r = side.req("DELETE", f"{U}/{ids['usr']}", user=ids["sup"], role="superadmin", name="x")
+        o.append(h.obs(side, r, n)); h.check(f"rank: X-User-Role superadmin without the role deletes nothing on {t}", r.status == 403 and r.json() == {"detail": "superadmin role required"}, [r.status, r.text[:120]])
+        for k, path in (("sup", f"{U}/{ids['usr']}/mfa/reset"),):
+            r = side.req("POST", path, user=ids[k], role="superadmin", name="x")
+            o.append(h.obs(side, r, n)); h.check(f"rank: nor resets MFA on {t}", r.status == 403, [r.status, r.text[:120]])
+        r = side.req("DELETE", f"{U}/groups/{gplain}", user=ids["adm"], role="superadmin", name="x")
+        o.append(h.obs(side, r, n)); h.check(f"rank: nor deletes a group on {t}", r.status == 403, [r.status, r.text[:120]])
+        call("support cannot disable an admin by deprovision", 403, DENY_TARGET, "sup", "POST", f"{U}/{ids['adm']}/deprovision", extra_id={"X-User-Scopes": "deprovision"})
+        # --- roles: only a real superadmin defines an all-access or reveal role
+        call("admin cannot create an all-access role", 403, None, "adm", "POST", "/api/v1/roles", json={"name": f"pt-rk-x-{t}", "permissions": {"all": True}})
+        call("admin cannot turn a role into all-access", 403, None, "adm", "PUT", f"/api/v1/roles/{cust}", json={"permissions": {"all": True}})
+        # --- groups: roles
+        G = f"{U}/groups"
+        call("support cannot bind admin to a group", 403, DENY_GRANT, "sup", "PUT", f"{G}/{gplain}/roles", json={"role_ids": [rid["admin"]]})
+        call("admin cannot bind admin to a group", 403, DENY_GRANT, "adm", "PUT", f"{G}/{gplain}/roles", json={"role_ids": [rid["admin"]]})
+        call("admin cannot bind superadmin to a group (the older guard answers)", 403, None, "adm", "PUT", f"{G}/{gplain}/roles", json={"role_ids": [rid["superadmin"]]})
+        call("admin cannot unbind roles from a group that makes admins", 403, DENY_GROUP, "adm", "PUT", f"{G}/{gadm}/roles", json={"role_ids": []})
+        call("admin may bind support to a group", 200, None, "adm", "PUT", f"{G}/{gplain}/roles", json={"role_ids": [rid["support"]]})
+        call("support cannot touch a group that carries its own rank", 403, DENY_GROUP, "sup", "PUT", f"{G}/{gplain}/roles", json={"role_ids": []})
+        call("superadmin may bind admin to a group", 200, None, "sa", "PUT", f"{G}/{gplain}/roles", json={"role_ids": [rid["admin"]]})
+        # --- groups: members
+        call("support cannot join the admin group", 403, DENY_GROUP, "sup", "PUT", f"{G}/{gadm}/members", json={"user_ids": [ids["gadm"], ids["sup"]]})
+        call("admin cannot add a user to the admin group", 403, DENY_GROUP, "adm", "PUT", f"{G}/{gadm}/members", json={"user_ids": [ids["gadm"], ids["usr"]]})
+        call("admin cannot empty the admin group", 403, DENY_GROUP, "adm", "PUT", f"{G}/{gadm}/members", json={"user_ids": []})
+        call("superadmin clears the roles of the plain group", 200, None, "sa", "PUT", f"{G}/{gplain}/roles", json={"role_ids": []})
+        call("support cannot move an admin into a group", 403, DENY_MEMBER, "sup", "PUT", f"{G}/{gplain}/members", json={"user_ids": [ids["adm"]]})
+        call("support may put a user into a plain group", 200, None, "sup", "PUT", f"{G}/{gplain}/members", json={"user_ids": [ids["usr"]]})
+        call("admin may add a support account next to it", 200, None, "adm", "PUT", f"{G}/{gplain}/members", json={"user_ids": [ids["usr"], ids["sup2"]]})
+        call("support cannot remove its peer, though the user stays", 403, DENY_MEMBER, "sup", "PUT", f"{G}/{gplain}/members", json={"user_ids": [ids["usr"]]})
+        call("support resending the same members changes nothing and is allowed", 200, None, "sup", "PUT", f"{G}/{gplain}/members", json={"user_ids": [ids["sup2"], ids["usr"]]})
+        o.append(sorted(x["user_id"] == ids["gadm"] for x in pg("select user_id from za_user_group_members where group_id=$1", gadm)))
+        h.check(f"rank: the admin group still has exactly its one member on {t}", o[-1] == [True], o[-1])
+        # --- groups: IP restriction and its switch reach every member
+        call("support cannot restrict a group with a peer in it", 403, DENY_GROUP_IP, "sup", "PUT", f"{G}/{gplain}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
+        call("support cannot switch the restriction on either", 403, DENY_GROUP_IP, "sup", "PUT", f"{G}/{gplain}/policies", json={"ip_restriction_enabled": True})
+        call("admin may restrict a group of support and users", 200, None, "adm", "PUT", f"{G}/{gplain}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
+        call("support resending the same list is not a change", 200, None, "sup", "PUT", f"{G}/{gplain}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
+        call("admin cannot restrict the admin group", 403, DENY_GROUP_IP, "adm", "PUT", f"{G}/{gadm}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
+        call("superadmin may", 200, None, "sa", "PUT", f"{G}/{gadm}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
+        return [json.loads(TAGRE[t].sub("@", json.dumps(x, default=str))) for x in o]
+    h.scenario("H-1: privilege from the caller's real roles", rank)
 
     # ---------------------------------------------------------------- sync-from-zabbix
     srv = HTTPServer(("0.0.0.0", 9911), ZH)

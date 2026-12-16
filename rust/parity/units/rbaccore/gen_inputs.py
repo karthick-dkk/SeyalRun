@@ -42,4 +42,15 @@ for doc in CUSTOM:
         for seg in ["a", "b", "*", "hosts"]:
             add("role_allows", doc, m, seg)
     add("doc_can_reveal", doc); add("doc_can_mfa", doc)
+# the user-management hierarchy (4.2 security review H-1)
+for name in ROLES + ["root2", "helpdesk"]:
+    for doc in CUSTOM:
+        add("role_rank", name, doc)
+for _ in range(60):
+    add("highest_rank", [rnd.randint(0, 3) for _ in range(rnd.randint(0, 4))])
+add("highest_rank", [])
+for a in range(4):
+    for o in range(4):
+        for sup in (False, True):
+            add("outranks", a, sup, o)
 for l in out: print(json.dumps(l))

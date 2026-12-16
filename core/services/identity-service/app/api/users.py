@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from libs.rbaccore import highest_rank, outranks, role_rank
 from libs.servicetoken import mint
 
 from ..audit import log_action
@@ -111,6 +112,127 @@ def _guard_group_mfa_enforce(current: bool, new: bool, actor_role: str) -> None:
                             detail="only a superadmin may change MFA enforcement for a group")
 
 
+# ── Real-role hierarchy for user management (4.2 security review H-1) ─────────
+# api-gateway forwards X-User-Role: admin for EVERY write it allows (that is how Support
+# and custom roles get to write at all), so that header says "the gateway let this
+# through", never "this caller is an admin". Who may do what to whom is decided here from
+# the caller's REAL effective roles, read from the database by X-User-Id:
+#   - nobody grants or binds a role at or above their own highest role;
+#   - nobody changes the roles, password, active flag, MFA or IP settings of an account
+#     whose highest role is at or above their own;
+#   - nobody changes the roles or members of a group that carries such a role;
+#   - a real superadmin (the built-in role) keeps full rights.
+# Ranks: libs.rbaccore.role_rank (superadmin > admin > support > user; a custom role
+# ranks as user unless its stored document is all-access, then as superadmin).
+_DENY_GRANT = "you may not assign a role at or above your own"
+_DENY_TARGET = ("you may not change the roles, password, active flag, MFA or IP settings "
+                "of an account whose role is at or above your own")
+_DENY_GROUP = "you may not change the roles or members of a group that carries a role at or above your own"
+_DENY_MEMBER = "you may not change the group membership of an account whose role is at or above your own"
+_DENY_GROUP_IP = "you may not change the IP restriction of a group with a member whose role is at or above your own"
+
+
+class _Actor:
+    """The caller, as the database knows them."""
+
+    def __init__(self, rank: int, is_super: bool):
+        self.rank, self.is_super = rank, is_super
+
+    @property
+    def role(self) -> str:
+        """For the superadmin-only guards: 'superadmin' only for a real one."""
+        return "superadmin" if self.is_super else "user"
+
+    def outranks(self, other_rank: int) -> bool:
+        return outranks(self.rank, self.is_super, other_rank)
+
+
+async def _user_role_docs(session: AsyncSession, user_ids: list[str]) -> dict[str, list[tuple[str, dict | None]]]:
+    """(role name, permission document) of every role each user holds, directly or
+    through a group. Two queries, whatever the number of users."""
+    out: dict[str, list[tuple[str, dict | None]]] = {u: [] for u in user_ids}
+    if not user_ids:
+        return out
+    direct = await session.execute(
+        select(ZAUserRole.user_id, ZARole.name, ZARole.permissions)
+        .join(ZARole, ZARole.id == ZAUserRole.role_id)
+        .where(ZAUserRole.user_id.in_(user_ids)))
+    via_group = await session.execute(
+        select(ZAUserGroupMember.user_id, ZARole.name, ZARole.permissions)
+        .join(ZAGroupRole, ZAGroupRole.group_id == ZAUserGroupMember.group_id)
+        .join(ZARole, ZARole.id == ZAGroupRole.role_id)
+        .where(ZAUserGroupMember.user_id.in_(user_ids)))
+    for uid, name, doc in list(direct.all()) + list(via_group.all()):
+        out[uid].append((name, doc))
+    return out
+
+
+async def _user_ranks(session: AsyncSession, user_ids: list[str]) -> dict[str, int]:
+    docs = await _user_role_docs(session, list(dict.fromkeys(user_ids)))
+    return {u: highest_rank([role_rank(n, d) for n, d in roles]) for u, roles in docs.items()}
+
+
+async def _real_actor(session: AsyncSession, actor_id: str | None) -> _Actor:
+    """The caller's rank from their REAL roles. No id, an unknown id or no role at all
+    ranks as 'user' and is never a superadmin."""
+    roles = (await _user_role_docs(session, [actor_id]))[actor_id] if actor_id else []
+    return _Actor(highest_rank([role_rank(n, d) for n, d in roles]),
+                  any(n == "superadmin" for n, _d in roles))
+
+
+def _forbid(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+async def _guard_real_superadmin(actor: _Actor) -> None:
+    if not actor.is_super:
+        raise _forbid("superadmin role required")
+
+
+async def _guard_grant(session: AsyncSession, role_ids: list[str], actor: _Actor) -> None:
+    """None of these roles may sit at or above the caller's own highest role."""
+    ids = [r for r in dict.fromkeys(role_ids or []) if r]
+    if actor.is_super or not ids:
+        return
+    rows = await session.execute(select(ZARole.name, ZARole.permissions).where(ZARole.id.in_(ids)))
+    if any(not actor.outranks(role_rank(n, d)) for n, d in rows.all()):
+        raise _forbid(_DENY_GRANT)
+
+
+async def _guard_target(session: AsyncSession, user_id: str, actor: _Actor) -> None:
+    """The account's highest role must be below the caller's."""
+    if actor.is_super:
+        return
+    if not actor.outranks((await _user_ranks(session, [user_id]))[user_id]):
+        raise _forbid(_DENY_TARGET)
+
+
+async def _guard_group(session: AsyncSession, group_id: str, actor: _Actor) -> None:
+    """The group must not carry a role at or above the caller's."""
+    if actor.is_super:
+        return
+    rows = await session.execute(
+        select(ZARole.name, ZARole.permissions)
+        .join(ZAGroupRole, ZAGroupRole.role_id == ZARole.id)
+        .where(ZAGroupRole.group_id == group_id))
+    if any(not actor.outranks(role_rank(n, d)) for n, d in rows.all()):
+        raise _forbid(_DENY_GROUP)
+
+
+async def _guard_users(session: AsyncSession, user_ids: list[str], actor: _Actor, detail: str) -> None:
+    """None of these accounts may sit at or above the caller."""
+    if actor.is_super or not user_ids:
+        return
+    ranks = await _user_ranks(session, list(user_ids))
+    if any(not actor.outranks(r) for r in ranks.values()):
+        raise _forbid(detail)
+
+
+async def _group_member_ids(session: AsyncSession, group_id: str) -> list[str]:
+    rows = await session.execute(select(ZAUserGroupMember.user_id).where(ZAUserGroupMember.group_id == group_id))
+    return [u for (u,) in rows.all()]
+
+
 @router.get("/users/groups/{group_id}/roles", dependencies=[Depends(current_user_id)])
 async def get_group_roles(group_id: str, session: AsyncSession = Depends(get_session)):
     rows = await session.execute(select(ZAGroupRole.role_id).where(ZAGroupRole.group_id == group_id))
@@ -130,8 +252,11 @@ async def set_group_roles(
     superadmin role; guarded against zeroing the last superadmin."""
     if (await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")
+    actor = await _real_actor(session, actor_id)
     sid = await _superadmin_role_id(session)
-    _guard_superadmin_bind(payload.role_ids, sid, actor_role)
+    _guard_superadmin_bind(payload.role_ids, sid, actor.role)
+    await _guard_group(session, group_id, actor)          # what the group carries today
+    await _guard_grant(session, payload.role_ids, actor)  # what it would carry
 
     existing = await session.execute(select(ZAGroupRole).where(ZAGroupRole.group_id == group_id))
     for link in existing.scalars().all():
@@ -167,8 +292,12 @@ async def set_group_policies(
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")
 
+    actor = await _real_actor(session, actor_id)
     current_mfa_enforced = bool((group.policies or {}).get("mfa_enforced"))
-    _guard_group_mfa_enforce(current_mfa_enforced, payload.mfa_enforced, actor_role)
+    _guard_group_mfa_enforce(current_mfa_enforced, payload.mfa_enforced, actor.role)
+    # Switching the group's IP restriction on or off is an IP setting of every member.
+    if bool((group.policies or {}).get("ip_restriction_enabled")) != payload.ip_restriction_enabled:
+        await _guard_users(session, await _group_member_ids(session, group_id), actor, _DENY_GROUP_IP)
 
     group.policies = {
         "mfa_enforced": payload.mfa_enforced,
@@ -216,6 +345,13 @@ async def put_group_ip_restriction(
 ):
     if (await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")
+    # The group's allowlist is an IP setting of every member: a changed list needs every
+    # member to be below the caller. Checked before anything is created or written.
+    stored = (await session.execute(
+        select(ZAGroupIpRestriction.cidrs).where(ZAGroupIpRestriction.group_id == group_id))).scalar_one_or_none()
+    if list(payload.cidrs) != list(stored or []):
+        actor = await _real_actor(session, actor_id)
+        await _guard_users(session, await _group_member_ids(session, group_id), actor, _DENY_GROUP_IP)
     cfg = await _get_or_create_ip_restriction(session, group_id)
     cfg.cidrs = payload.cidrs
     await session.commit()
@@ -330,7 +466,7 @@ async def create_role(
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
     actor_role: str = Header(default="user", alias="X-User-Role"),
 ):
-    _guard_grants_allpower(payload.permissions, actor_role)
+    _guard_grants_allpower(payload.permissions, (await _real_actor(session, actor_id)).role)
     name = payload.name.strip().lower()
     if not name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="role name required")
@@ -367,7 +503,7 @@ async def update_role(
     if payload.description is not None:
         role.description = payload.description
     if payload.permissions is not None:
-        _guard_grants_allpower(payload.permissions, actor_role)
+        _guard_grants_allpower(payload.permissions, (await _real_actor(session, actor_id)).role)
         role.permissions = payload.permissions
     await session.commit()
     await session.refresh(role)
@@ -417,7 +553,9 @@ async def create_user(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="username already exists")
 
     role_ids = payload.role_ids or ([payload.role_id] if payload.role_id else [])
-    _guard_superadmin_bind(role_ids, await _superadmin_role_id(session), actor_role)
+    actor = await _real_actor(session, actor_id)
+    _guard_superadmin_bind(role_ids, await _superadmin_role_id(session), actor.role)
+    await _guard_grant(session, role_ids + ([payload.role_id] if payload.role_id else []), actor)
     user = ZAUser(
         username=payload.username,
         display_name=payload.display_name,
@@ -505,9 +643,29 @@ async def update_user(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
 
+    actor = await _real_actor(session, actor_id)
     # Protect a superadmin target from takeover by a plain admin (password/deactivate/role).
     if payload.password or payload.is_active is not None or payload.role_ids is not None or payload.role_id is not None:
-        _guard_superadmin_target(await _target_is_superadmin(session, user_id), actor_role)
+        _guard_superadmin_target(await _target_is_superadmin(session, user_id), actor.role)
+
+    # The same for every rank (H-1): what the request would really CHANGE. The edit form
+    # sends the whole account back, so a value equal to the stored one is not a change.
+    _names, current_role_ids = await _user_roles(session, user_id)
+    roles_change = payload.role_ids is not None and set(payload.role_ids) != set(current_role_ids)
+    role_id_change = payload.role_id is not None and payload.role_id != user.role_id
+    if (payload.password or roles_change or role_id_change
+            or (payload.is_active is not None and payload.is_active != user.is_active)
+            or (payload.allowed_ips is not None and list(payload.allowed_ips) != list(user.allowed_ips or []))
+            or (payload.ip_restriction_enabled is not None
+                and payload.ip_restriction_enabled != user.ip_restriction_enabled)):
+        await _guard_target(session, user_id, actor)
+    if payload.role_ids is not None:
+        _guard_superadmin_bind(payload.role_ids, await _superadmin_role_id(session), actor.role)
+    await _guard_grant(
+        session,
+        [r for r in (payload.role_ids or []) if r not in current_role_ids]
+        + ([payload.role_id] if role_id_change else []),
+        actor)
 
     if payload.display_name is not None:
         user.display_name = payload.display_name
@@ -516,7 +674,6 @@ async def update_user(
     if payload.role_id is not None:
         user.role_id = payload.role_id
     if payload.role_ids is not None:
-        _guard_superadmin_bind(payload.role_ids, await _superadmin_role_id(session), actor_role)
         await _set_user_roles(session, user.id, payload.role_ids)
         # keep legacy role_id pointing at the first assigned role
         user.role_id = payload.role_ids[0] if payload.role_ids else None
@@ -557,6 +714,7 @@ async def delete_user(
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
 ):
+    await _guard_real_superadmin(await _real_actor(session, actor_id))
     result = await session.execute(select(ZAUser).where(ZAUser.id == user_id))
     user = result.scalar_one_or_none()
     if user is None:
@@ -629,6 +787,9 @@ async def deprovision_user(
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
+    # The token acts as the account it was issued for: it cannot disable an account at
+    # or above that account's own real role (a superadmin's token can disable anyone).
+    await _guard_target(session, user_id, await _real_actor(session, actor_id))
 
     user.is_active = False
     await session.flush()
@@ -656,6 +817,9 @@ async def reset_user_mfa(
     bypass fixed elsewhere this session) because api-gateway's downstream_role()
     only ever elevates a write up to "admin", never "superadmin" — so a genuine
     X-User-Role: superadmin can only come from an actual superadmin session."""
+    # (Docstring = the OpenAPI description, kept as published.) The header is no longer
+    # the authority: the caller's real roles are read from the database as well.
+    await _guard_real_superadmin(await _real_actor(session, actor_id))
     result = await session.execute(select(ZAUser).where(ZAUser.id == user_id))
     user = result.scalar_one_or_none()
     if user is None:
@@ -706,8 +870,8 @@ async def unlock_login_lockout(
     from .. import _totpguard as guard
     from .._lockout import clear_username
 
-    # X-User-Role read from the request (not a Header parameter: the published OpenAPI is unchanged).
-    actor_role = request.headers.get("x-user-role") or "user"
+    # Whether the caller is a superadmin comes from their real roles, not from X-User-Role.
+    actor_role = (await _real_actor(session, actor_id)).role
     # The lockout is keyed by the lowercased username; match the account(s) the same way.
     ids = (await session.execute(
         select(ZAUser.id).where(func.lower(ZAUser.username) == (username or "").lower()).order_by(ZAUser.id)
@@ -767,6 +931,7 @@ async def delete_group(
     actor_id: str | None = Header(default=None, alias="X-User-Id"),
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
 ):
+    await _guard_real_superadmin(await _real_actor(session, actor_id))
     result = await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))
     group = result.scalar_one_or_none()
     if group is None:
@@ -938,10 +1103,12 @@ async def set_group_members(
     payload: GroupMembersUpdate,
     session: AsyncSession = Depends(get_session),
     actor_role: str = Header(default="user", alias="X-User-Role"),
+    actor_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
     result = await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")
+    actor = await _real_actor(session, actor_id)
 
     # Membership IS a privilege vector (group→role). If this group grants superadmin,
     # only a superadmin may change who's in it — else an admin could add themselves and
@@ -950,9 +1117,17 @@ async def set_group_members(
     grants_super = sid is not None and (await session.execute(
         select(ZAGroupRole).where(ZAGroupRole.group_id == group_id, ZAGroupRole.role_id == sid)
     )).scalar_one_or_none() is not None
-    if grants_super and actor_role != "superadmin":
+    if grants_super and not actor.is_super:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="only a superadmin may change members of a superadmin-granting group")
+    # The same for every rank (H-1): the group's roles, and each account whose
+    # membership would change (joining or leaving changes that account's roles and
+    # the group policies it is under).
+    await _guard_group(session, group_id, actor)
+    current_members = await _group_member_ids(session, group_id)
+    moved = [u for u in dict.fromkeys(list(payload.user_ids) + current_members)
+             if (u in payload.user_ids) != (u in current_members)]
+    await _guard_users(session, moved, actor, _DENY_MEMBER)
 
     existing = await session.execute(select(ZAUserGroupMember).where(ZAUserGroupMember.group_id == group_id))
     for member in existing.scalars().all():

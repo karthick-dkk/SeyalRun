@@ -13,6 +13,7 @@ from typing import Callable
 from libs.pluginbase import ActionExecutor, RunRequest, RunResult
 
 from app import _masking
+from app._child_env import child_env
 from app._ssh_exec import run_command as _ssh_run
 from app._sudo_stdin import guarded_stdin, new_sentinel, sudo_guard
 
@@ -99,6 +100,9 @@ class BashScriptExecutor(ActionExecutor):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 start_new_session=True,
+                # Allowlisted environment only: the script is template-author code and
+                # must not see this service's secrets (app/_child_env.py).
+                env=child_env(),
             )
             async for line in proc.stdout:
                 text = line.decode().rstrip()

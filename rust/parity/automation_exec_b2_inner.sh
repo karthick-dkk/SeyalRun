@@ -14,6 +14,10 @@ print(base64.b64encode(k.private_bytes(s.Encoding.DER, s.PrivateFormat.PKCS8, s.
 export INVENTORY_SERVICE_URL=http://127.0.0.1:18555 IDENTITY_SERVICE_URL=http://127.0.0.1:18555
 export SERVICE_JWT_SECRET=b2-parity-secret DB_PASSWORD=x AUTOMATION_SIGNING_KEY=$KEY
 export B2_INV=http://127.0.0.1:18555 B2_STUB_DIR=$B/stubdir B2_STUB_LOG=$B/stub.log
+# Children get an allowlisted environment (security review H-3). The stubs find their script and log through
+# these two, so the harness names them the way an operator would; the secrets above stay out
+# (automation_exec_b2_compare.py checks every recorded child, and that a secret named here is still refused).
+export AUTOMATION_EXEC_ENV_PASSTHROUGH=B2_STUB_DIR,B2_STUB_LOG,SERVICE_JWT_SECRET,DB_PASSWORD,AUTOMATION_SIGNING_KEY
 export REDIS_URL=redis://sr-automation-b2-redis:6379/0
 export B2_SCENARIOS=$B/scenarios.json B2_OUT=/cache/b2-out/rs.jsonl
 export PATH=$B/stubs/bin:$PATH

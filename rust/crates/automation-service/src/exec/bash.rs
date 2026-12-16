@@ -258,7 +258,11 @@ async fn run_local_script(script: &Value, script_args: &Value, publish: &Publish
     let (rd, wr) = std::io::pipe().map_err(|e| ExecError(format!("{e}")))?;
     let wr2 = wr.try_clone().map_err(|e| ExecError(format!("{e}")))?;
     let mut cmd = tokio::process::Command::new("bash");
-    cmd.arg(&path)
+    // Allowlisted environment only: the script is template-author code and must not see this
+    // service's secrets (agent::env_with).
+    cmd.env_clear()
+        .envs(super::agent::env_with(&[]))
+        .arg(&path)
         .args(&args)
         .stdin(std::process::Stdio::inherit())
         .stdout(wr)
