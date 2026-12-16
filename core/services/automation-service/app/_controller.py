@@ -12,12 +12,22 @@ Only a caller whose REAL role is superadmin may create or update such a template
 template saved before this rule keeps running; each run logs a warning when the people
 who wrote or edited it are not all superadmins (runner.py).
 
-The playbook test is a text match on the obvious forms. It is a speed bump, not a
-boundary: a playbook can still read controller files through lookups or ``copy``'s
-src. What keeps the service's secrets from such code is the cleared child environment
-(_child_env.py) and the service marking itself non-dumpable.
+The playbook is read as YAML and judged on its structure (``local_play``): any
+``hosts`` or ``delegate_to`` naming localhost / 127.0.0.1 / ::1 (a string, a pattern
+list such as ``web,localhost``, or a YAML list), any ``connection`` or
+``ansible_connection`` of ``local``, any ``local_action``, at any depth (plays, blocks,
+tasks, vars). A value written as a Jinja expression cannot be shown not to be local and
+counts as local. A playbook that does not parse as one YAML document (unknown tags
+such as ``!vault`` included) cannot be judged and counts as running on the server:
+refused for everyone but a superadmin. The older text match on the obvious forms still
+applies as well, so nothing it caught is let through.
 
-Stdlib only: unit-tested without the service's dependencies.
+It is a speed bump, not a boundary: a playbook can still read controller files through
+lookups or ``copy``'s src. What keeps the service's secrets from such code is the
+cleared child environment (_child_env.py) and the service marking itself non-dumpable.
+
+Stdlib plus PyYAML (which Ansible itself needs); without PyYAML only the text match
+runs, so the module still loads in a bare interpreter.
 """
 
 from __future__ import annotations
@@ -35,11 +45,72 @@ _LOCAL_PLAY = re.compile(
 )
 
 
+_LOCAL_HOSTS = ("localhost", "127.0.0.1")
+_HOST_SEPARATORS = re.compile(r"[,:;\s]+")
+_HOST_KEYS = ("hosts", "delegate_to")
+_CONNECTION_KEYS = ("connection", "ansible_connection")
+
+
+def _templated(value: str) -> bool:
+    return "{{" in value or "{%" in value
+
+
+def _names_localhost(value: object) -> bool:
+    """A ``hosts`` / ``delegate_to`` value that is, contains or may be the controller."""
+    if isinstance(value, str):
+        if _templated(value):
+            return True
+        text = value.strip().lower()
+        return text == "::1" or any(part.lstrip("&") in _LOCAL_HOSTS for part in _HOST_SEPARATORS.split(text))
+    if isinstance(value, list):
+        return any(_names_localhost(v) for v in value)
+    return False
+
+
+def _is_local_connection(value: object) -> bool:
+    return isinstance(value, str) and (_templated(value) or value.strip().lower() == "local")
+
+
+def _walk_local(node: object, seen: set) -> bool:
+    """Any mapping, at any depth, with a key that puts work on the controller. ``seen``
+    (ids) keeps an aliased or self-referencing node from being walked twice."""
+    if not isinstance(node, (dict, list)) or id(node) in seen:
+        return False
+    seen.add(id(node))
+    if isinstance(node, list):
+        return any(_walk_local(v, seen) for v in node)
+    for key, value in node.items():
+        if key == "local_action":
+            return True
+        if key in _HOST_KEYS and _names_localhost(value):
+            return True
+        if key in _CONNECTION_KEYS and _is_local_connection(value):
+            return True
+        if _walk_local(value, seen):
+            return True
+    return False
+
+
+def local_play(script_content: str) -> bool:
+    """The structural test. True as well for text that is not one readable YAML
+    document: what cannot be judged is not let through."""
+    try:
+        import yaml
+    except ImportError:     # a bare interpreter (never the service image): text match only
+        return False
+    try:
+        doc = yaml.safe_load(script_content)
+    except (yaml.YAMLError, RecursionError, ValueError):
+        return True
+    return _walk_local(doc, set())
+
+
 def runs_on_controller(action_type: object, default_params: object, script_content: object) -> bool:
     if isinstance(default_params, dict) and default_params.get("run_local"):
         return True
-    return (action_type == "ansible_playbook" and isinstance(script_content, str)
-            and _LOCAL_PLAY.search(script_content) is not None)
+    if action_type != "ansible_playbook" or not isinstance(script_content, str):
+        return False
+    return _LOCAL_PLAY.search(script_content) is not None or local_play(script_content)
 
 
 def may_save(real_role: str | None, action_type: object, default_params: object, script_content: object) -> bool:

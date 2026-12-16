@@ -57,6 +57,56 @@ def markup_keys(params: dict | None) -> list[str]:
 
 MARKUP_REFUSED = "template markup ({{, {% or {#) is not allowed in: "
 
+# Ansible reads every variable named ansible_* as its own: ansible_connection=local runs
+# the play on the SeyalRun server, ansible_host / ansible_port / ansible_user point it at
+# another machine or account, ansible_*_interpreter and ansible_*_executable choose the
+# program that is started, ansible_ssh_*_args / ansible_ssh_common_args add ssh options
+# (ProxyCommand runs a command right here). The whole prefix is reserved: such a name may
+# be set only by a superadmin (real role), wherever it comes from: a template's
+# default_params, a caller's params, a survey answer, a schedule's params_override.
+# Checked when the value is saved or sent, and again by runner.py before every launch.
+RESERVED_VAR_PREFIX = "ansible_"
+RESERVED_VARS_REFUSED = "only a superadmin may set Ansible connection variables (ansible_*): "
+# Set by runner.py on the request it hands to the executor (never stored, never taken
+# from a caller: "_" names are this service's): the ansible_* names it found in order.
+RESERVED_OK_PARAM = "_reserved_vars_ok"
+
+
+def reserved_vars(params: object) -> list[str]:
+    """The ansible_* names among these params, sorted."""
+    if not isinstance(params, dict):
+        return []
+    return sorted(k for k in params if isinstance(k, str) and k.startswith(RESERVED_VAR_PREFIX))
+
+
+def caller_reserved_vars(params: object, template_defaults: object) -> list[str]:
+    """The ansible_* names that are NOT the template's own default (absent from
+    default_params, or carrying another value): chosen by whoever started the run."""
+    defaults = template_defaults if isinstance(template_defaults, dict) else {}
+    return [k for k in reserved_vars(params) if k not in defaults or defaults[k] != params[k]]
+
+
+def template_reserved_vars(default_params: object, allowed_param_keys: object, survey_schema: object) -> list[str]:
+    """The ansible_* names a template sets (default_params) or lets a caller set
+    (allowed_param_keys, survey fields); sorted, each once."""
+    names = set(reserved_vars(default_params))
+    if isinstance(allowed_param_keys, list):
+        names |= {k for k in allowed_param_keys if isinstance(k, str) and k.startswith(RESERVED_VAR_PREFIX)}
+    names |= {k for k in _survey_field_names(survey_schema) if k.startswith(RESERVED_VAR_PREFIX)}
+    return sorted(names)
+
+
+def reserved_refusal(names: list[str]) -> str:
+    """The message for a refused save or run: at most five names, each cut to 40."""
+    return RESERVED_VARS_REFUSED + ", ".join(k[:40] for k in names[:5])
+
+
+def unapproved_reserved_vars(extra_vars: object, approved: object) -> list[str]:
+    """The ansible_* extra vars runner.py did not pass (executor's last check)."""
+    ok = {k for k in approved if isinstance(k, str)} if isinstance(approved, list) else set()
+    return [k for k in reserved_vars(extra_vars) if k not in ok]
+
+
 # Params intrinsic to a flow rather than supplied by a caller, keyed by the
 # template's action_type. subject_credential_id names WHICH credential a
 # rotation targets — the rotate_secret flow is meaningless without it, and it

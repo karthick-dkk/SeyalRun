@@ -10,7 +10,10 @@ use crate::fapi::{
     check_bool, http, json_response, model_input_error, read_body, Body_, Fail, Fields, Res, VErr,
 };
 use crate::models::{self, db_err, get_template, now, Template, TEMPLATE_COLS};
-use crate::params::{filter_caller_params, template_code_params};
+use crate::params::{
+    caller_reserved_vars, filter_caller_params, reserved_refusal, template_code_params, template_reserved_vars,
+};
+use crate::run_authz::{template_legs, Leg};
 use crate::pyval::{dumps_db, py_str, truthy};
 use crate::runner::{self, ExecOpts};
 use crate::util::{shlex_quote, urlparse, NO_RERUN_ACTIONS};
@@ -36,6 +39,16 @@ fn check_template(action_type: &str, default_params: Option<&Map<String, Value>>
             let cut: String = joined.chars().take(200).collect();
             return http(400, format!("reserved parameter name(s): {cut}"));
         }
+    }
+    Ok(())
+}
+
+/// `_check_reserved_vars`: a template that sets an ansible_* variable, or lets a caller set
+/// one, is a superadmin's to save (real role).
+fn check_reserved_vars(real_role: Option<&str>, default_params: &Value, allowed_param_keys: &Value, survey_schema: &Value) -> Res<()> {
+    let names = template_reserved_vars(default_params, allowed_param_keys, survey_schema);
+    if !names.is_empty() && real_role != Some("superadmin") {
+        return http(403, reserved_refusal(&names));
     }
     Ok(())
 }
@@ -194,6 +207,12 @@ pub async fn create_template(c: &Ctx, raw: &[u8]) -> Res<Response> {
     ) {
         return http(403, controller::SUPERADMIN_ONLY);
     }
+    check_reserved_vars(
+        real_role.as_deref(),
+        &Value::Object(p.default_params.clone()),
+        &strs(&p.allowed_param_keys),
+        &Value::Object(p.survey_schema.clone()),
+    )?;
     let id = models::new_id();
     let t = now();
     sqlx::query(
@@ -464,6 +483,7 @@ pub async fn update_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     if !controller::may_save(real_role.as_deref(), &t.action_type, &t.default_params, Some(&t.script_content)) {
         return http(403, controller::SUPERADMIN_ONLY);
     }
+    check_reserved_vars(real_role.as_deref(), &t.default_params, &t.allowed_param_keys, &t.survey_schema)?;
     t.editor_ids = Some(Value::Array(with_editor(t.editor_ids.as_ref(), &user_id)));
     sqlx::query(
         "UPDATE za_job_templates SET name=$2, description=$3, action_type=$4, playbook_path=$5, script_content=$6, \
@@ -688,6 +708,14 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
         }
     }
 
+    // An ansible_* name that is not the template's own default was chosen for this run (a
+    // param, a survey answer): a superadmin's to set, whatever the template lets through.
+    let real_role = crate::fapi::header_str(&c.headers, "x-user-real-role");
+    let chosen = caller_reserved_vars(&params, &tmpl.default_params);
+    if !chosen.is_empty() && real_role.as_deref() != Some("superadmin") {
+        return http(400, reserved_refusal(&chosen));
+    }
+
     if matches!(
         tmpl.action_type.as_str(),
         "account_push" | "rotate_secret" | "disable_account" | "remove_account"
@@ -717,17 +745,20 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     };
 
     // The same rule as a terminal session (run_authz): a non-admin needs a grant on every target
-    // host, and on the credential they chose for it.
-    crate::run_authz::authorize_run(
-        &c.s,
-        crate::fapi::header_str(&c.headers, "x-user-real-role").as_deref(),
-        &user_id,
-        &target_host_ids,
-        Some(mode.as_str()),
-        payload.credential_id.clone().map(Value::String).as_ref(),
-        Some(&Value::Object(payload.host_credentials.clone())),
-    )
-    .await?;
+    // host, and on every credential the run will use there: the one they chose, the template's
+    // pinned one in "default" mode, the sudo and subject credentials in params. A chain reaches
+    // its steps' hosts with its steps' credentials: those as well.
+    let mut legs = vec![Leg {
+        target_host_ids: target_host_ids.clone(),
+        mode: Some(mode.clone()),
+        credential_id: payload.credential_id.clone().map(Value::String),
+        host_credentials: Some(Value::Object(payload.host_credentials.clone())),
+        pinned_credential_id: eff_credential_id.clone().map(Value::String),
+        params: Some(Value::Object(params.clone())),
+    }];
+    legs.extend(template_legs(&c.s, &tmpl).await?);
+    // x-user-real-role (read above), never the write-vouched role
+    crate::run_authz::authorize_run(&c.s, real_role.as_deref(), &user_id, &legs).await?;
 
     let force_approval = any_production_hosts(&c.s, &target_host_ids).await?;
 

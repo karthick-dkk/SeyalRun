@@ -266,16 +266,28 @@ pub async fn rerun(c: &Ctx, id: &str) -> Res<Response> {
     params.insert("_target_host_ids".into(), Value::Array(targets.clone()));
     // A re-run replays targets and credentials somebody else may have chosen: the person
     // pressing Re-run needs their own grant on each (run_authz), as for a first run.
-    crate::run_authz::authorize_run(
-        &c.s,
-        crate::fapi::header_str(&c.headers, "x-user-real-role").as_deref(),
-        &user_id,
-        &targets,
-        params.get("_credential_mode").and_then(Value::as_str),
-        params.get("_credential_id"),
-        params.get("_host_credentials"),
-    )
-    .await?;
+    // x-user-real-role, never the write-vouched role.
+    let real_role = crate::fapi::header_str(&c.headers, "x-user-real-role");
+    // Replayed ansible_* values that are not the template's own were somebody's choice for the
+    // original run: replaying them is a superadmin's to do, as setting them is.
+    let chosen = crate::params::caller_reserved_vars(&params, &tmpl.default_params);
+    if !chosen.is_empty() && real_role.as_deref() != Some("superadmin") {
+        return http(400, crate::params::reserved_refusal(&chosen));
+    }
+    // The credential is the one the new run will use: the recorded one, else the template's.
+    let mut legs = vec![crate::run_authz::Leg {
+        target_host_ids: targets.clone(),
+        mode: params.get("_credential_mode").and_then(Value::as_str).map(str::to_string),
+        credential_id: params.get("_credential_id").cloned(),
+        host_credentials: params.get("_host_credentials").cloned(),
+        pinned_credential_id: match params.get("_credential_id") {
+            Some(v) => Some(v.clone()),
+            None => tmpl.credential_id.clone().map(Value::String),
+        },
+        params: Some(Value::Object(params.clone())),
+    }];
+    legs.extend(crate::run_authz::template_legs(&c.s, &tmpl).await?);
+    crate::run_authz::authorize_run(&c.s, real_role.as_deref(), &user_id, &legs).await?;
     let production = crate::approval::any_production_hosts(&c.s, &targets).await?;
     let mut gated = tmpl.requires_approval || production;
     let mut skipped: Vec<String> = vec![];

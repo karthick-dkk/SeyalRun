@@ -390,10 +390,22 @@ def run(h):
         mark = audit_mark()
         bad = [VL("000000") for _ in range(5)]
         before = VL(nxt)
-        ADM = dict(user="00000000-0000-4000-8000-0000000000ad", role="admin", name="pt-unlock-admin")
+        # Lifting a lock is a change to the account, allowed from above its rank only (second review round).
+        # The locked account is an admin: a superadmin lifts it (SUP); another admin (ADM), or an id nobody
+        # holds with X-User-Role: admin, is refused and nothing is cleared.
+        adm_id, adm_name = mkuser(side, "pt-unlock-admin", roles=("admin",))
+        ADM = dict(user=adm_id, role="admin", name=adm_name)
+        sup_id, sup_name = mkuser(side, "pt-unlock-sa", roles=("superadmin",))
+        SUP = dict(user=sup_id, role="superadmin", name=sup_name)
+        peer = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)
+        ok("an admin cannot unlock another admin, and nothing is cleared", peer.status == 403 and rd.exists(f"totp_lock:{uid}") == 1
+           and peer.json() == {"detail": "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own"},
+           [peer.status, peer.text[:160]])
+        ghost = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", user="00000000-0000-4000-8000-0000000000ad", role="admin", name="pt-unlock-ghost")
+        ok("X-User-Role: admin without a role in the database cannot unlock anyone", ghost.status == 403 and rd.exists(f"totp_lock:{uid}") == 1, [ghost.status, ghost.text[:160]])
         denied = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", user=uid, role="user", name=u)
         still = [rd.exists(f"totp_lock:{uid}"), rd.exists(f"totp_used:{uid}:{nstep}")]
-        un = side.req("POST", f"/api/v1/users/lockouts/{u.upper()}/unlock", **ADM)
+        un = side.req("POST", f"/api/v1/users/lockouts/{u.upper()}/unlock", **SUP)
         state = [rd.exists(f"totp_lock:{uid}"), rd.exists(f"totp_fail:{uid}"), rd.exists(f"totp_used:{uid}:{nstep}")]
         replay = VL(nxt)
         # steps step-1, step and nstep are spent; nstep+1 is not, and is acceptable once the clock is in nstep
@@ -412,7 +424,7 @@ def run(h):
         ok("the unlock is audited as before (one user.login_unlock row)", len(aud) == 1 and aud[0]["result"] == "success" and sorted(aud[0]["details"]) == ["rows_cleared", "username"], aud)
         # another user's TOTP state is not touched by the unlock
         rd.set(f"totp_lock:{uid}-other", "1", ex=60)
-        side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)
+        side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **SUP)
         out.append(rd.exists(f"totp_lock:{uid}-other")); rd.delete(f"totp_lock:{uid}-other")
         # 4c) who may lift whose TOTP lock. Self: an admin unlocking their OWN username gets the login lockout
         #     rows cleared as before, but their TOTP lock and counter stay (no unlocking yourself to keep guessing).
@@ -425,10 +437,10 @@ def run(h):
         state = [rows(u), rd.exists(f"totp_lock:{uid}"), rd.get(f"totp_fail:{uid}")]
         out.append([h.obs(side, r, n), state])
         ok("self-unlock clears the login lockout rows but leaves the caller's own TOTP lock and counter", r.status == 200 and r.json().get("cleared") == 1 and state == [0, 1, "3"], [r.status, r.text[:120], state])
-        r = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)       # another admin does lift it
+        r = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **SUP)       # someone above them does lift it
         state = [rd.exists(f"totp_lock:{uid}"), rd.exists(f"totp_fail:{uid}")]
         out.append([r.status, state])
-        ok("another admin clears a normal user's TOTP lock", r.status == 200 and state == [0, 0], [r.status, state])
+        ok("someone of higher rank clears the account's TOTP lock", r.status == 200 and state == [0, 0], [r.status, state])
         #     A superadmin's lock: a plain admin is refused (403, the wording of the other user actions) and
         #     NOTHING is cleared, login lockout rows included; a superadmin clears it.
         sid, su = mkuser(side, "pt-tguard-sa", roles=("superadmin",), mfa="totp", totp_secret=SEC)

@@ -435,6 +435,11 @@ pub async fn create_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
     let mut params = without_internal(&tmpl.default_params);
     params.extend(caller_params);
     params.extend(template_code_params(&tmpl));
+    // No superadmin stands behind a trigger's payload: it sets no ansible_* variable.
+    let chosen = crate::params::caller_reserved_vars(&params, &tmpl.default_params);
+    if !chosen.is_empty() {
+        return http(400, crate::params::reserved_refusal(&chosen));
+    }
     params.insert(
         ACCOUNTABLE_PARAM.into(),
         json!(accountable_ids(ids_of(&p.accountable_user_ids))),

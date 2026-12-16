@@ -6,7 +6,8 @@
 //! committed kept. The same steps, in the same order, are taken here.
 
 use crate::api::templates::live_run_id;
-use crate::approval::{any_production_hosts, people_waiver, without_internal, PRODUCTION, WAIVER_PARAM};
+use crate::approval::{any_production_hosts, audit, people_waiver, without_internal, PRODUCTION, WAIVER_PARAM};
+use crate::run_authz::{authorize_people, template_legs, Leg};
 use crate::attribution::{accountable_ids, ACCOUNTABLE_PARAM};
 use crate::exec::RunRequest;
 use crate::models::{self, get_template, list_or_empty, Run, Schedule, RUN_COLS, SCHEDULE_COLS};
@@ -156,6 +157,41 @@ async fn fire(s: &S, sched: &Schedule, now: DateTime<Utc>) -> Result<(), TickErr
     params.insert("_target_host_ids".into(), Value::Array(target_host_ids.clone()));
     params.insert("_credential_id".into(), serde_json::json!(tmpl.credential_id));
     params.insert("_run_id".into(), serde_json::json!(run_id));
+    // A schedule runs with nobody signed in: everyone on record for it (author and editors)
+    // must still be allowed what it does (run_authz), asked at every fire. Refused = a failed
+    // run that says why, an audit row, and the cron cursor moves on.
+    let mut legs = vec![Leg {
+        target_host_ids: target_host_ids.clone(),
+        mode: Some("default".into()),
+        pinned_credential_id: tmpl.credential_id.clone().map(Value::String),
+        params: Some(Value::Object(params.clone())),
+        ..Default::default()
+    }];
+    legs.extend(template_legs(s, &tmpl).await?);
+    if let Err((_, reason)) = authorize_people(s, &accountable, &legs).await {
+        let next = cron_next(&sched.cron_expression, local_now(&sched.timezone, now))?;
+        models::insert_run(&s.db, &run_id, &sched.job_template_id, &format!("schedule:{}", sched.id), "failed", params.clone(), None).await?;
+        sqlx::query("UPDATE za_job_runs SET output_lines = $2::text::json, ended_at = $3 WHERE id = $1")
+            .bind(&run_id)
+            .bind(dumps_db(&json!([format!("[refused] {reason}")])))
+            .bind(now)
+            .execute(&s.db)
+            .await?;
+        update_schedule(s, &sched.id, next, now).await?;
+        audit(
+            s,
+            None,
+            "job.refused",
+            "job_run",
+            &run_id,
+            json!({"schedule_id": sched.id, "schedule": sched.name, "template": tmpl.name,
+                   "reason": "not_authorized", "detail": reason, "accountable_user_ids": accountable}),
+            "failure",
+        )
+        .await;
+        tracing::warn!(target: "app.scheduler", "scheduled run refused: {reason} (schedule {}, run {run_id})", sched.name);
+        return Ok(());
+    }
     // Production is gated regardless of trigger mechanism.
     let mut force_approval = any_production_hosts(s, &target_host_ids).await?;
     let skipped: Vec<String> = if force_approval {

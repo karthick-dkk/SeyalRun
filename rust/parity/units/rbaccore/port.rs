@@ -45,3 +45,12 @@ pub fn highest_rank(ranks: Vec<i64>) -> Result<i64, String> {
 pub fn outranks(actor_rank: i64, actor_is_superadmin: bool, other_rank: i64) -> Result<bool, String> {
     Ok(rc::outranks(actor_rank, actor_is_superadmin, other_rank))
 }
+
+pub fn doc_within(doc: Option<Value>, holder_docs: Value) -> Result<bool, String> {
+    // anything but a list holds nothing (Python: `isinstance(holder_docs, list)`)
+    let holders = match holder_docs {
+        Value::Array(a) => a,
+        _ => vec![],
+    };
+    Ok(rc::doc_within(&doc.unwrap_or(Value::Null), &holders))
+}

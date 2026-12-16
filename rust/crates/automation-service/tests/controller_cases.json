@@ -153,7 +153,7 @@
   {
    "action_type": "ansible_playbook",
    "default_params": {},
-   "script_content": "- hosts: all\n  tasks:\n   - debug: msg='connection: locally sourced'\n",
+   "script_content": "- hosts: all\n  tasks:\n   - debug:\n       msg: 'connection: locally sourced'\n",
    "want": false
   },
   {
@@ -172,6 +172,144 @@
    "action_type": "chain",
    "default_params": {},
    "script_content": "- hosts: localhost\n  tasks:\n    - command: id\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: [web, localhost]\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts:\n    - web\n    - 127.0.0.1\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web,localhost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: 'web:&localhost'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: '::1'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"{{ target }}\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  connection:   'LOCAL'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  connection: \"{{ c }}\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - block:\n        - command: id\n          delegate_to: [db01, localhost]\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - command: id\n      vars: {ansible_connection: local}\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- {hosts: all, tasks: [{local_action: {module: command, cmd: id}}]}\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- \"hosts\": \"local\\\nhost\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - command: id\n      delegate_to: >-\n        localhost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks: [\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n--- \n- hosts: web\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  vars:\n    pw: !vault |\n      abc\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - ? [a, b]\n      : c\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web:!localhost\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - name: 'hosts: localhost is not used here'\n      ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  tasks:\n    - debug:\n        msg: local\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  vars:\n    connection_name: local\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "# only a comment\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  gather_facts: false\n  tasks:\n    - command: uptime\n      delegate_to: db01,db02\n",
    "want": false
   }
  ],

@@ -309,7 +309,8 @@ async fn create_role(s: S, r: Req) -> HResult {
     f.done()?;
     let (name, desc, perms) = (name.unwrap(), desc.unwrap(), Value::Object(perms.unwrap()));
     let a = actor(&r);
-    guard_grants_allpower(&perms, real_actor(&s, &a).await?.role())?;
+    let real = real_actor(&s, &a).await?;
+    guard_grants_allpower(&perms, real.role())?;
     let name = pyval::py_strip(&name).to_lowercase();
     if name.is_empty() {
         return fapi::http(400, "role name required");
@@ -324,6 +325,7 @@ async fn create_role(s: S, r: Req) -> HResult {
     if ex.is_some() {
         return fapi::http(409, "role name already exists");
     }
+    guard_role_definition(&name, &perms, &real)?;
     let id = util::new_id();
     sqlx::query("INSERT INTO za_roles (id, name, description, permissions, is_builtin) VALUES ($1,$2,$3,$4::text::json,false)")
         .bind(&id)
@@ -357,6 +359,8 @@ async fn update_role(s: S, r: Req) -> HResult {
     let name: String = row.try_get("name")?;
     let cur_desc: String = row.try_get("description")?;
     let cur_perms: Option<Value> = row.try_get("permissions")?;
+    let real = real_actor(&s, &a).await?;
+    guard_role_change(&name, cur_perms.as_ref().unwrap_or(&Value::Null), &real, true)?;
     let mut new_desc = cur_desc.clone();
     if let Some(d) = desc {
         new_desc = d;
@@ -364,7 +368,8 @@ async fn update_role(s: S, r: Req) -> HResult {
     let mut new_perms = cur_perms.clone();
     if let Some(p) = perms {
         let p = Value::Object(p);
-        guard_grants_allpower(&p, real_actor(&s, &a).await?.role())?;
+        guard_grants_allpower(&p, real.role())?;
+        guard_role_definition(&name, &p, &real)?;
         new_perms = Some(p);
     }
     if new_desc != cur_desc || new_perms != cur_perms {
@@ -385,7 +390,7 @@ async fn delete_role(s: S, r: Req) -> HResult {
     authdeps::require_admin(&r)?;
     let id = r.param(0).to_string();
     let a = actor(&r);
-    let row = sqlx::query("SELECT name, is_builtin FROM za_roles WHERE id = $1").bind(&id).fetch_optional(&s.db).await?;
+    let row = sqlx::query("SELECT name, permissions, is_builtin FROM za_roles WHERE id = $1").bind(&id).fetch_optional(&s.db).await?;
     let Some(row) = row else {
         return fapi::http(404, "role not found");
     };
@@ -393,6 +398,8 @@ async fn delete_role(s: S, r: Req) -> HResult {
         return fapi::http(403, "built-in roles cannot be deleted");
     }
     let name: String = row.try_get("name")?;
+    let cur_perms: Option<Value> = row.try_get("permissions")?;
+    guard_role_change(&name, cur_perms.as_ref().unwrap_or(&Value::Null), &real_actor(&s, &a).await?, false)?;
     let mut tx = s.db.begin().await?;
     // the ORM nulls role_id on the loaded users (an UPDATE, so updated_at moves) before the DELETE
     sqlx::query("UPDATE za_users SET role_id = NULL, updated_at = now() WHERE role_id = $1").bind(&id).execute(&mut *tx).await?;
@@ -528,6 +535,11 @@ async fn update_user(s: S, r: Req) -> HResult {
         || is_active.is_some_and(|x| x != user.is_active)
         || allowed.as_ref().is_some_and(|l| *l != user.allowed_ips_list())
         || ipr.is_some_and(|x| x != user.ip_restriction_enabled)
+        // The mail address receives the account's one-time codes; single-session and the
+        // service-account flag change how it may sign in. display_name is shown only.
+        || email.as_ref().is_some_and(|e| *e != user.email)
+        || single.is_some_and(|x| x != user.single_session_enabled)
+        || is_sa.is_some_and(|x| x != user.is_service_account)
     {
         guard_target(&s, &uid, &real).await?;
     }
@@ -847,6 +859,11 @@ async fn unlock_login_lockout(s: S, r: Req) -> HResult {
     for uid in &others {
         let is_super = rbac::effective_roles(&s, uid).await?.iter().any(|x| x == "superadmin");
         guard_superadmin_target(is_super, real.role())?;
+    }
+    // And for every rank: lifting the lock of an account at or above the caller's own is a
+    // change to that account. All of them are judged before anything is cleared.
+    for uid in &others {
+        guard_target(&s, uid, &real).await?;
     }
     let removed = lockout::clear_username(&s, &username).await?;
     for uid in &others {
@@ -1221,18 +1238,19 @@ mod tests {
     /// (identity_users.py "H-1" scenario) carries the behaviour.
     #[test]
     fn every_privileged_write_decides_from_the_callers_real_roles() {
-        let guarded: [(&str, &[&str]); 13] = [
+        let guarded: [(&str, &[&str]); 14] = [
             ("set_group_roles", &["real_actor(&s, &a)", "guard_superadmin_bind(", "guard_group(", "guard_grant(", "DELETE FROM za_group_roles"]),
             ("set_group_policies", &["real_actor(&s, &a)", "guard_group_mfa_enforce(", "guard_users(", "DENY_GROUP_IP"]),
             ("put_group_ip_restriction", &["real_actor(&s, &a)", "guard_users(", "DENY_GROUP_IP"]),
-            ("create_role", &["guard_grants_allpower(&perms, real_actor(&s, &a).await?.role())"]),
-            ("update_role", &["guard_grants_allpower(&p, real_actor(&s, &a).await?.role())"]),
+            ("create_role", &["real_actor(&s, &a)", "guard_grants_allpower(&perms, real.role())", "guard_role_definition(&name, &perms, &real)", "INSERT INTO za_roles"]),
+            ("update_role", &["real_actor(&s, &a)", "guard_role_change(&name,", "guard_grants_allpower(&p, real.role())", "guard_role_definition(&name, &p, &real)", "UPDATE za_roles"]),
+            ("delete_role", &["guard_role_change(&name,", "real_actor(&s, &a)", "DELETE FROM za_roles"]),
             ("create_user", &["real_actor(&s, &a)", "guard_superadmin_bind(", "guard_grant("]),
             ("update_user", &["real_actor(&s, &a)", "guard_superadmin_target(", "guard_target(", "guard_grant(", "guard_last_superadmin("]),
             ("delete_user", &["guard_real_superadmin(&real_actor(&s, &a).await?)?", "guard_last_superadmin("]),
             ("deprovision_user", &["guard_target(&s, &uid, &real_actor(&s, &a).await?)", "begin()"]),
             ("reset_user_mfa", &["guard_real_superadmin(&real_actor(&s, &a).await?)?"]),
-            ("unlock_login_lockout", &["real_actor(&s, &a)", "guard_superadmin_target(is_super, real.role())"]),
+            ("unlock_login_lockout", &["real_actor(&s, &a)", "guard_superadmin_target(is_super, real.role())", "guard_target(&s, uid, &real)", "clear_username(", "totp_admin_clear("]),
             ("delete_group", &["guard_real_superadmin(&real_actor(&s, &a).await?)?", "guard_last_superadmin("]),
             ("set_group_members", &["real_actor(&s, &a)", "guard_group(", "guard_users(", "DENY_MEMBER", "guard_last_superadmin("]),
         ];
@@ -1248,7 +1266,17 @@ mod tests {
         // the rank comes from sr-rbaccore, one rule for both languages
         assert!(x.contains("sr_rbaccore::role_rank(") || x.contains("role_rank("));
         assert_eq!(DENY_GRANT, "you may not assign a role at or above your own");
-        assert_eq!(DENY_TARGET, "you may not change the roles, password, active flag, MFA or IP settings of an account whose role is at or above your own");
+        assert_eq!(DENY_TARGET, "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own");
+        assert_eq!(DENY_ROLE_RANK, "you may not change or delete a role at or above your own");
+        assert_eq!(DENY_ROLE_OWN, "you may not change a role you hold yourself");
+        assert_eq!(DENY_ROLE_PERMS, "you may not define a role that grants permissions you do not hold yourself");
+        // every field that controls an account is behind guard_target (the second review, finding 1)
+        let u = body("update_user");
+        let at = u.find("guard_target(&s, &uid, &real)").unwrap();
+        for field in ["pw_truthy", "roles_change", "role_id_change", "is_active.is_some_and", "allowed.as_ref()", "ipr.is_some_and",
+                      "email.as_ref().is_some_and", "single.is_some_and", "is_sa.is_some_and"] {
+            assert!(u[..at].contains(field), "{field} is not rank-guarded");
+        }
         assert_eq!(DENY_GROUP, "you may not change the roles or members of a group that carries a role at or above your own");
         assert_eq!(DENY_MEMBER, "you may not change the group membership of an account whose role is at or above your own");
         assert_eq!(DENY_GROUP_IP, "you may not change the IP restriction of a group with a member whose role is at or above your own");

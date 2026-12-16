@@ -157,16 +157,92 @@ def primary_role(roles: list[str]) -> str:
     return roles[0] if roles else "user"
 
 
+_WRITE_METHODS = [m for m in ALL_METHODS if m != "GET"]
+_ADMIN_RANK = PRECEDENCE.index("admin")
+_SUPPORT_RANK = PRECEDENCE.index("support")
+_USER_RANK = len(PRECEDENCE) - 1
+
+
+def _has(container, needle: str) -> bool:
+    """`needle in container`, as role_allows / doc_can_reveal apply it to a stored
+    document (a list holds it, a str contains it, a dict has the key); anything else
+    holds nothing here (those checks would raise on it, so it grants nothing)."""
+    return isinstance(container, (list, str, dict)) and needle in container
+
+
+def _allows(doc, method: str, seg: str) -> bool:
+    """role_allows that answers False for a document it cannot read."""
+    try:
+        return role_allows(doc, method, seg)
+    except (TypeError, AttributeError):
+        return False
+
+
+def _write_methods(methods) -> list[str]:
+    """The write methods a segment's entry grants ("*" = all of them)."""
+    return [m for m in _WRITE_METHODS if _has(methods, m) or _has(methods, "*")]
+
+
 def role_rank(name: str, doc: dict | None) -> int:
     """Where ONE role sits in PRECEDENCE: 0 = superadmin ... len-1 = user (lower = more
-    privilege). A built-in role ranks by its name. A custom role ranks as 'user', unless
-    its stored permission document is all-access ("all" truthy): then it ranks as
-    superadmin, so nobody below superadmin can hand it out. Pure."""
+    privilege). A built-in role ranks by its name. A custom role ranks by what its
+    stored permission document GRANTS, never by its name:
+      * superadmin when it is all-access ("all" truthy) or carries the "*" wildcard
+        segment;
+      * admin when it carries the reveal or mfa flag, or a write the built-in support
+        role does not have;
+      * support when it has a write the built-in user role does not have;
+      * user otherwise (read-only, or only the writes every user has).
+    Pure, and total: a document the gateway could not read grants nothing."""
     if name in PRECEDENCE:
         return PRECEDENCE.index(name)
-    if isinstance(doc, dict) and doc.get("all"):
+    if not isinstance(doc, dict):
+        return _USER_RANK
+    perms = doc.get("perms")
+    perms = perms if isinstance(perms, dict) else {}
+    if doc.get("all") or perms.get("*"):
         return 0
-    return len(PRECEDENCE) - 1
+    flags = doc.get("flags")
+    if _has(flags, "reveal") or _has(flags, "mfa"):
+        return _ADMIN_RANK
+    user, support = BUILTIN_ROLE_PERMS["user"], BUILTIN_ROLE_PERMS["support"]
+    rank = _USER_RANK
+    for seg, methods in perms.items():
+        for m in _write_methods(methods):
+            if _allows(user, m, seg):
+                continue
+            if not _allows(support, m, seg):
+                return _ADMIN_RANK
+            rank = _SUPPORT_RANK
+    return rank
+
+
+def doc_within(doc: dict | None, holder_docs: object) -> bool:
+    """Does every capability `doc` grants exist in at least one of `holder_docs` (the
+    documents of the roles somebody holds)? all-access needs an all-access holder; the
+    "*" segment needs a holder with that wildcard; each method of each segment and each
+    flag needs a holder that has it. Used so nobody defines a role that grants more
+    than they hold themselves. Pure, and total."""
+    if not isinstance(doc, dict):
+        return True
+    holders = [h for h in holder_docs if isinstance(h, dict)] if isinstance(holder_docs, list) else []
+    if any(h.get("all") for h in holders):
+        return True
+    if doc.get("all"):
+        return False
+    flags = doc.get("flags")
+    names = [f for f in flags if isinstance(f, str)] if isinstance(flags, list) else []
+    for flag in dict.fromkeys(names + [f for f in ("reveal", "mfa") if _has(flags, f)]):
+        if not any(_has(h.get("flags"), flag) for h in holders):
+            return False
+    perms = doc.get("perms")
+    for seg, methods in (perms if isinstance(perms, dict) else {}).items():
+        named = [m for m in methods if isinstance(m, str) and m != "*"] if isinstance(methods, list) else []
+        wanted = named + [m for m in ALL_METHODS if _has(methods, m) or _has(methods, "*")]
+        for m in dict.fromkeys(wanted):
+            if not any(_allows(h, m, seg) for h in holders):
+                return False
+    return True
 
 
 def highest_rank(ranks: list[int]) -> int:

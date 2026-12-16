@@ -16,8 +16,15 @@ from app._attribution import with_editor
 from app._host_ops import NO_RERUN_ACTIONS
 from app._concurrency import live_run_id
 from app._controller import SUPERADMIN_ONLY, may_save
-from app._run_authz import RunRefused, authorize_run
-from app._params import ParamNotAllowedError, filter_caller_params, template_code_params
+from app._run_authz import RunRefused, authorize_run, chain_legs, step_templates
+from app._params import (
+    ParamNotAllowedError,
+    caller_reserved_vars,
+    filter_caller_params,
+    reserved_refusal,
+    template_code_params,
+    template_reserved_vars,
+)
 from app._production_gate import any_production_hosts as _any_production_hosts
 from app.database import get_session
 from app.deps import require_service_token, require_user, template_reader, get_user_id, get_user_role
@@ -117,6 +124,14 @@ def _check_template(action_type: str, default_params: dict | None) -> None:
         raise HTTPException(status_code=400, detail="reserved parameter name(s): " + ", ".join(bad)[:200])
 
 
+def _check_reserved_vars(request: Request, default_params, allowed_param_keys, survey_schema) -> None:
+    """ansible_* names are Ansible's own connection variables (_params.py): a template
+    that sets one, or lets a caller set one, is a superadmin's to save (real role)."""
+    names = template_reserved_vars(default_params, allowed_param_keys, survey_schema)
+    if names and request.headers.get("X-User-Real-Role") != "superadmin":
+        raise HTTPException(status_code=403, detail=reserved_refusal(names))
+
+
 class RunPayload(BaseModel):
     params: dict = {}
     target_host_ids: list[str] | None = None
@@ -162,6 +177,7 @@ async def create_template(
     if not may_save(request.headers.get("X-User-Real-Role"), payload.action_type,
                     payload.default_params, payload.script_content):
         raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
+    _check_reserved_vars(request, payload.default_params, payload.allowed_param_keys, payload.survey_schema)
     tmpl = ZAJobTemplate(**payload.model_dump(), created_by=user_id, editor_ids=[user_id])
     session.add(tmpl)
     await session.commit()
@@ -245,6 +261,7 @@ async def update_template(
     if not may_save(request.headers.get("X-User-Real-Role"), tmpl.action_type,
                     tmpl.default_params, tmpl.script_content):
         raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
+    _check_reserved_vars(request, tmpl.default_params, tmpl.allowed_param_keys, tmpl.survey_schema)
     tmpl.editor_ids = with_editor(tmpl.editor_ids, user_id)
     tmpl.updated_at = datetime.now(timezone.utc)
     await session.commit()
@@ -335,6 +352,12 @@ async def run_template(
 
             params["script_args"] = " ".join(_shlex.quote(str(params.get(f["name"], ""))) for f in survey_fields)
 
+    # An ansible_* name that is not the template's own default was chosen for this run (a
+    # param, a survey answer): a superadmin's to set, whatever the template lets through.
+    chosen = caller_reserved_vars(params, tmpl.default_params)
+    if chosen and request.headers.get("X-User-Real-Role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reserved_refusal(chosen))
+
     # Account operations act on a "subject" account (the user created/rotated/disabled/
     # removed on each host). Fall back to the template's pinned subject credential when the
     # run didn't specify one, so the template editor's "Subject Credential" actually applies.
@@ -359,10 +382,14 @@ async def run_template(
             eff_credential_id = tmpl.credential_id
 
     # The same rule as a terminal session (_run_authz): a non-admin needs a grant on every
-    # target host, and on the credential they chose for it.
+    # target host, and on every credential the run will use there: the one they chose, the
+    # template's pinned one in "default" mode, the sudo and subject credentials in params.
+    # A chain reaches its steps' hosts with its steps' credentials: those as well.
+    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
     try:
         await authorize_run(request.headers.get("X-User-Real-Role"), user_id, target_host_ids,
-                            mode, payload.credential_id, payload.host_credentials)
+                            mode, payload.credential_id, payload.host_credentials,
+                            pinned_credential_id=eff_credential_id, params=params, legs=legs)
     except RunRefused as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 

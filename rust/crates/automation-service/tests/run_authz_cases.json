@@ -273,5 +273,258 @@
    "role": "helpdesk",
    "admin": false
   }
+ ],
+ "run_pairs": [
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "params": {},
+   "want": [
+    [
+     "h1",
+     "p1"
+    ],
+    [
+     "h2",
+     "p1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": null,
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "params": null,
+   "want": [
+    [
+     "h1",
+     "p1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": "ignored",
+   "host_credentials": {
+    "h1": "x"
+   },
+   "pinned": null,
+   "params": {},
+   "want": []
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "all",
+   "credential_id": "c1",
+   "host_credentials": {},
+   "pinned": "p1",
+   "params": {},
+   "want": [
+    [
+     "h1",
+     "c1"
+    ],
+    [
+     "h2",
+     "c1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": {
+    "h1": "c1"
+   },
+   "pinned": "p1",
+   "params": {},
+   "want": [
+    [
+     "h1",
+     "c1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "params": {
+    "sudo_credential_id": "s1",
+    "subject_credential_id": "j1",
+    "subject_cred_id": "j2",
+    "x": "y"
+   },
+   "want": [
+    [
+     "h1",
+     "p1"
+    ],
+    [
+     "h1",
+     "s1"
+    ],
+    [
+     "h1",
+     "j1"
+    ],
+    [
+     "h1",
+     "j2"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "all",
+   "credential_id": "c1",
+   "host_credentials": {},
+   "pinned": null,
+   "params": {
+    "sudo_credential_id": "c1"
+   },
+   "want": [
+    [
+     "h1",
+     "c1"
+    ],
+    [
+     "h2",
+     "c1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "params": {
+    "sudo_credential_id": "p1",
+    "subject_credential_id": ""
+   },
+   "want": [
+    [
+     "h1",
+     "p1"
+    ]
+   ]
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "",
+   "params": {
+    "sudo_credential_id": null
+   },
+   "want": []
+  },
+  {
+   "targets": [],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "params": {
+    "sudo_credential_id": "s1"
+   },
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "params": {
+    "subject_cred_id": "j2",
+    "subject_credential_id": "j2"
+   },
+   "want": [
+    [
+     "h1",
+     "j2"
+    ]
+   ]
+  }
+ ],
+ "real_role": [
+  {
+   "roles": [
+    "user"
+   ],
+   "want": "user"
+  },
+  {
+   "roles": [
+    "support",
+    "user"
+   ],
+   "want": "user"
+  },
+  {
+   "roles": [
+    "admin",
+    "user"
+   ],
+   "want": "admin"
+  },
+  {
+   "roles": [
+    "superadmin",
+    "admin"
+   ],
+   "want": "superadmin"
+  },
+  {
+   "roles": [],
+   "want": "user"
+  },
+  {
+   "roles": null,
+   "want": null
+  },
+  {
+   "roles": [
+    "auditor"
+   ],
+   "want": "user"
+  }
  ]
 }

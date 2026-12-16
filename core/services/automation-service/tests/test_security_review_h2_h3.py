@@ -136,7 +136,8 @@ def test_run_and_rerun_authorize_before_a_run_row_exists():
     for rel, creates in (("api/job_templates.py", "run = ZAJobRun("), ("api/job_runs.py", "ZAJobRun(")):
         s = src(rel)
         at = s.index("await authorize_run(")
-        assert '.get("X-User-Real-Role"), user_id, ' in s[at:at + 120], rel
+        assert ('.get("X-User-Real-Role"), user_id, ' in s[at:at + 120]
+                or "authorize_run(real_role, user_id, " in s[at:at + 120] and '.get("X-User-Real-Role")' in s[:at]), rel
         assert creates in s[at:], rel
         assert "raise HTTPException(status_code=exc.status, detail=exc.detail)" in s[at:at + 700], rel
     # the real role, never the write-vouched one

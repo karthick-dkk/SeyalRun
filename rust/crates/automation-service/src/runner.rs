@@ -257,7 +257,8 @@ pub async fn execute(s: S, run_id: String, executor: Arc<dyn Executor>, request:
         }
     }
     let _live = Live(s.clone(), run_id.clone());
-    execute_inner(&s, &run_id, executor, &request, opts).await;
+    let mut request = request;
+    execute_inner(&s, &run_id, executor, &mut request, opts).await;
 }
 
 /// `_warn_controller_run`: a template that runs on the SeyalRun server itself (run_local, a local
@@ -288,6 +289,69 @@ async fn warn_controller_run(s: &S, run_id: &str, request: &RunRequest, template
     }
 }
 
+pub const RESERVED_UNCHECKED: &str = "the roles behind this run's Ansible connection variables could not be checked";
+
+/// `reserved_vars_decision`: why a run carrying ansible_* variables may not start, or None. A
+/// value that is the template's own default was chosen by the template's authors and editors;
+/// any other by whoever started the run (and whoever configured its schedule or trigger).
+/// Whoever chose one must be on record and a superadmin, every one of them.
+pub fn reserved_vars_decision(
+    params: &Map<String, Value>,
+    template_defaults: &Value,
+    template_authors: &[String],
+    run_people: &[String],
+    roles: &[(String, Option<Vec<String>>)],
+) -> Option<String> {
+    let names = crate::params::reserved_vars(params);
+    let chosen = crate::params::caller_reserved_vars(params, template_defaults);
+    let own: Vec<String> = names.into_iter().filter(|k| !chosen.contains(k)).collect();
+    if !own.is_empty() && crate::controller::not_all_superadmin(template_authors, roles) {
+        return Some(crate::params::reserved_refusal(&own));
+    }
+    if !chosen.is_empty() && crate::controller::not_all_superadmin(run_people, roles) {
+        return Some(crate::params::reserved_refusal(&chosen));
+    }
+    None
+}
+
+/// `_reserved_vars_refusal`: the launch check for Ansible's connection variables (params.rs).
+/// Every path that starts a run comes through here. Stamps the request with what passed, which
+/// is all the executor will accept.
+async fn reserved_vars_refusal(s: &S, run_id: &str, request: &mut RunRequest) -> Option<String> {
+    request.params.remove(crate::params::RESERVED_OK_PARAM); // never trusted from stored or replayed params
+    let names = crate::params::reserved_vars(&request.params);
+    // Only ansible-playbook hands params to Ansible as variables.
+    if names.is_empty() || request.action_type != "ansible_playbook" {
+        return None;
+    }
+    let tmpl = match models::get_run(&s.db, run_id).await {
+        Ok(Some(run)) => models::get_template(&s.db, &run.job_template_id).await.ok().flatten(),
+        _ => None,
+    };
+    let authors = crate::controller::authors(
+        tmpl.as_ref().and_then(|t| t.created_by.as_deref()),
+        tmpl.as_ref().and_then(|t| t.editor_ids.as_ref()),
+    );
+    let accountable: Vec<String> = match request.params.get(crate::attribution::ACCOUNTABLE_PARAM) {
+        Some(Value::Array(a)) => a.iter().filter(|v| truthy(v)).map(crate::pyval::py_str).collect(),
+        _ => vec![],
+    };
+    let actor = actor_user_id(request.triggered_by.as_deref());
+    let people = crate::attribution::accountable_ids(
+        std::iter::once(actor.as_deref()).chain(accountable.iter().map(|a| Some(a.as_str()))),
+    );
+    let everyone = crate::attribution::accountable_ids(authors.iter().chain(people.iter()).map(|a| Some(a.as_str())));
+    let Ok(roles) = crate::approval::fetch_roles(s, &everyone).await else {
+        return Some(RESERVED_UNCHECKED.to_string());
+    };
+    let defaults = tmpl.as_ref().map(|t| t.default_params.clone()).unwrap_or(Value::Null);
+    let refused = reserved_vars_decision(&request.params, &defaults, &authors, &people, &roles);
+    if refused.is_none() {
+        request.params.insert(crate::params::RESERVED_OK_PARAM.into(), json!(names));
+    }
+    refused
+}
+
 /// `start_details`: the job.start audit row's details.
 pub fn start_details(request: &RunRequest, executor: &dyn Executor, template_name: &str) -> Value {
     let mut d = Map::new();
@@ -304,7 +368,7 @@ pub fn start_details(request: &RunRequest, executor: &dyn Executor, template_nam
     Value::Object(d)
 }
 
-async fn execute_inner(s: &S, run_id: &str, executor: Arc<dyn Executor>, request: &RunRequest, opts: ExecOpts) {
+async fn execute_inner(s: &S, run_id: &str, executor: Arc<dyn Executor>, request: &mut RunRequest, opts: ExecOpts) {
     let actor = actor_user_id(request.triggered_by.as_deref());
 
     // Disabled-executor gate: every dispatch path funnels through here.
@@ -335,6 +399,34 @@ async fn execute_inner(s: &S, run_id: &str, executor: Arc<dyn Executor>, request
         tracing::warn!(target: "app.runner", "refused job run {run_id}: {reason}");
         return;
     }
+
+    if let Some(reason) = reserved_vars_refusal(s, run_id, request).await {
+        if let Ok(Some(run)) = models::get_run(&s.db, run_id).await {
+            let mut lines = models::list_or_empty(&run.output_lines);
+            lines.push(Value::String(format!("[refused] {reason}")));
+            let _ = sqlx::query(
+                "UPDATE za_job_runs SET status = 'failed', ended_at = $3, output_lines = $1::text::json WHERE id = $2",
+            )
+            .bind(dumps_db(&Value::Array(lines)))
+            .bind(run_id)
+            .bind(models::now())
+            .execute(&s.db)
+            .await;
+        }
+        audit(
+            s,
+            actor.as_deref(),
+            "job.refused",
+            "job_run",
+            run_id,
+            json!({"executor": executor_name, "template": opts.template_name, "reason": "reserved_ansible_variables"}),
+            "failure",
+        )
+        .await;
+        tracing::warn!(target: "app.runner", "refused job run {run_id}: {reason}");
+        return;
+    }
+    let request: &RunRequest = request;
 
     warn_controller_run(s, run_id, request, &opts.template_name).await;
 

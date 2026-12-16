@@ -626,6 +626,14 @@ impl Executor for AnsiblePlaybookExecutor {
             .collect();
         let dry_run = p.get("_dry_run").is_some_and(truthy);
         let forks = p.get("_forks").cloned();
+        // Ansible's own connection variables reach the play only when runner.rs passed them
+        // for this launch (params::RESERVED_OK_PARAM): the last check before anything starts.
+        let unapproved = crate::params::unapproved_reserved_vars(&extra_vars, p.get(crate::params::RESERVED_OK_PARAM));
+        if !unapproved.is_empty() {
+            let message = crate::params::reserved_refusal(&unapproved);
+            publish.line(format!("[error] {message}")).await;
+            return Ok(RunResult::new(false, message, Some(1)));
+        }
         run_inner(&hosts, &playbook, publish, Some(extra_vars), dry_run, forks, s).await
     }
 }

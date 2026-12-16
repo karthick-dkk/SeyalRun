@@ -332,10 +332,13 @@ def test_admin_unlock_route_clears_the_totp_guard_and_adds_no_account_lock():
     assert body.count("guard.admin_clear(") == 1
     assert "for uid in others:\n        await guard.admin_clear(redis_client, uid)" in body
     # ... and a superadmin's only by a superadmin: the shared guard, before anything is cleared
-    g = "for uid in others:\n        _guard_superadmin_target(await _target_is_superadmin(session, uid), actor_role)"
+    g = "for uid in others:\n        _guard_superadmin_target(await _target_is_superadmin(session, uid), actor.role)"
     assert body.index("others = [") < body.index(g) < body.index("await clear_username(session, username)")
     # "superadmin" is the caller's REAL role, read from the database (4.2 security review H-1)
-    assert "actor_role = (await _real_actor(session, actor_id)).role" in body
+    assert "actor = await _real_actor(session, actor_id)" in body
+    # second review round: and every other rank only from above the account, judged before anything is cleared
+    rank = "for uid in others:\n        await _guard_target(session, uid, actor)"
+    assert body.index(g) < body.index(rank) < body.index("await clear_username(session, username)")
     assert 'request.headers.get("x-user-role")' not in body
     # the role is not a new Header parameter: the published OpenAPI of the route is unchanged
     assert "X-User-Role" not in body.split('"""', 1)[0]

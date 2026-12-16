@@ -335,6 +335,17 @@ class AnsiblePlaybookExecutor(ActionExecutor):
 
         extra_vars = {k: v for k, v in request.params.items()
                       if k not in ("script_content", "run_local") and not k.startswith("_")}
+        # Ansible's own connection variables (ansible_connection, ansible_host,
+        # ansible_*_interpreter, ansible_ssh_*_args ...) reach the play only when
+        # runner.py passed them for this launch (_params.RESERVED_OK_PARAM): the last
+        # check before anything is started, whatever path built the request.
+        from app._params import RESERVED_OK_PARAM, reserved_refusal, unapproved_reserved_vars
+
+        unapproved = unapproved_reserved_vars(extra_vars, request.params.get(RESERVED_OK_PARAM))
+        if unapproved:
+            message = reserved_refusal(unapproved)
+            await publish_line(f"[error] {message}")
+            return RunResult(ok=False, output=message, exit_code=1)
         dry_run = bool(request.params.get("_dry_run"))
         forks = request.params.get("_forks")
         return await run_ansible_playbook(hosts, playbook_content, publish_line, extra_vars, dry_run=dry_run, forks=forks)

@@ -24,6 +24,33 @@ fn check_override(p: &Map<String, Value>) -> Res<()> {
     http(400, format!("reserved parameter name(s): {cut}"))
 }
 
+/// `_authorize_author`: whoever creates or changes a schedule is held to what they could run
+/// themselves right now (run_authz, real role), and only a superadmin stores an ansible_*
+/// override. The scheduler asks again, for everyone on record, each time the schedule fires.
+async fn authorize_author(c: &Ctx, user_id: &str, job_template_id: &str, params_override: &Value) -> Res<()> {
+    let real_role = crate::fapi::header_str(&c.headers, "x-user-real-role");
+    let names = params_override.as_object().map(crate::params::reserved_vars).unwrap_or_default();
+    if !names.is_empty() && real_role.as_deref() != Some("superadmin") {
+        return http(403, crate::params::reserved_refusal(&names));
+    }
+    let Some(tmpl) = models::get_template(&c.s.db, job_template_id).await? else {
+        return Ok(());
+    };
+    let mut params = tmpl.default_params.as_object().cloned().unwrap_or_default();
+    if let Value::Object(o) = params_override {
+        params.extend(o.clone());
+    }
+    let mut legs = vec![crate::run_authz::Leg {
+        target_host_ids: tmpl.host_ids(),
+        mode: Some("default".into()),
+        pinned_credential_id: tmpl.credential_id.clone().map(Value::String),
+        params: Some(Value::Object(params)),
+        ..Default::default()
+    }];
+    legs.extend(crate::run_authz::template_legs(&c.s, &tmpl).await?);
+    crate::run_authz::authorize_run(&c.s, real_role.as_deref(), user_id, &legs).await
+}
+
 fn utc_now() -> chrono::DateTime<Tz> {
     Utc::now().with_timezone(&Tz::UTC)
 }
@@ -85,6 +112,7 @@ pub async fn create_schedule(c: &Ctx, raw: &[u8]) -> Res<Response> {
         return http(400, "invalid cron_expression");
     }
     check_override(&po)?;
+    authorize_author(c, &user_id, &job_template_id, &Value::Object(po.clone())).await?;
     let next = next_run(&cron)?;
     let id = models::new_id();
     sqlx::query(
@@ -172,6 +200,9 @@ pub async fn update_schedule(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
     if let Some(p) = &po {
         check_override(p)?;
     }
+    // Judged on the schedule as it would be saved; whoever edits it answers for it from now on.
+    let judged = po.clone().map(Value::Object).unwrap_or_else(|| s.params_override.clone());
+    authorize_author(c, &user_id, &s.job_template_id, &judged).await?;
     if let Some(v) = name {
         s.name = v;
     }

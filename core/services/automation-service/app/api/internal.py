@@ -27,7 +27,13 @@ from app._approval import (
 )
 from app._attribution import ACCOUNTABLE_PARAM, accountable_ids
 from app._concurrency import LIVE_STATUSES
-from app._params import ParamNotAllowedError, filter_caller_params, template_code_params
+from app._params import (
+    ParamNotAllowedError,
+    caller_reserved_vars,
+    filter_caller_params,
+    reserved_refusal,
+    template_code_params,
+)
 from app import audit
 from app._host_ops import (
     APPROVED_BY_PARAM,
@@ -101,6 +107,10 @@ async def create_run_internal(
     except ParamNotAllowedError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     params = {**without_internal(tmpl.default_params), **caller_params, **template_code_params(tmpl)}
+    # No superadmin stands behind a trigger's payload: it sets no ansible_* variable.
+    chosen = caller_reserved_vars(params, tmpl.default_params)
+    if chosen:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reserved_refusal(chosen))
     params[ACCOUNTABLE_PARAM] = accountable_ids(*payload.accountable_user_ids)
     # The hosts the gate below is decided on are the hosts the run is for: recorded with
     # the run, so an approval starts it on exactly these (approve_run never falls back to

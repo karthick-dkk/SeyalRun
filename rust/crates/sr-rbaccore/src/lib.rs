@@ -138,17 +138,97 @@ pub fn primary_role<S: AsRef<str>>(roles: &[S]) -> String {
         .map_or_else(|| "user".to_string(), |r| r.as_ref().to_string())
 }
 
+const WRITE_METHODS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
+const ADMIN_RANK: i64 = 1;
+const SUPPORT_RANK: i64 = 2;
+
+/// `needle in container` as the checks below apply it to a stored document (a list holds it,
+/// a str contains it, a dict has the key); anything else holds nothing.
+fn has(container: Option<&Value>, needle: &str) -> bool {
+    container.is_some_and(|c| py_in(needle, c).unwrap_or(false))
+}
+
+/// `role_allows` that answers false for a document it cannot read.
+fn allows(doc: &Value, method: &str, seg: &str) -> bool {
+    role_allows(doc, method, seg).unwrap_or(false)
+}
+
 /// Where ONE role sits in `PRECEDENCE`: 0 = superadmin ... len-1 = user (lower = more
-/// privilege). A built-in role ranks by its name. A custom role ranks as 'user', unless its
-/// stored permission document is all-access ("all" truthy): then it ranks as superadmin.
+/// privilege). A built-in role ranks by its name. A custom role ranks by what its stored
+/// permission document GRANTS, never by its name: superadmin when it is all-access ("all"
+/// truthy) or carries the "*" wildcard segment; admin when it carries the reveal or mfa flag,
+/// or a write the built-in support role does not have; support when it has a write the
+/// built-in user role does not have; user otherwise. Total: a document the gateway could not
+/// read grants nothing.
 pub fn role_rank(name: &str, doc: &Value) -> i64 {
     if let Some(i) = PRECEDENCE.iter().position(|p| *p == name) {
         return i as i64;
     }
-    if doc.as_object().and_then(|o| o.get("all")).is_some_and(truthy) {
+    let Some(doc) = doc.as_object() else {
+        return LOWEST_RANK;
+    };
+    let perms = doc.get("perms").and_then(Value::as_object);
+    if doc.get("all").is_some_and(truthy) || perms.and_then(|p| p.get("*")).is_some_and(truthy) {
         return 0;
     }
-    LOWEST_RANK
+    let flags = doc.get("flags");
+    if has(flags, "reveal") || has(flags, "mfa") {
+        return ADMIN_RANK;
+    }
+    let builtin = builtin_role_perms();
+    let (user, support) = (&builtin["user"], &builtin["support"]);
+    let mut rank = LOWEST_RANK;
+    for (seg, methods) in perms.into_iter().flatten() {
+        let any = has(Some(methods), "*");
+        for m in WRITE_METHODS.iter().filter(|m| any || has(Some(methods), m)) {
+            if allows(user, m, seg) {
+                continue;
+            }
+            if !allows(support, m, seg) {
+                return ADMIN_RANK;
+            }
+            rank = SUPPORT_RANK;
+        }
+    }
+    rank
+}
+
+/// Does every capability `doc` grants exist in at least one of `holder_docs` (the documents of
+/// the roles somebody holds)? all-access needs an all-access holder; the "*" segment needs a
+/// holder with that wildcard; each method of each segment and each flag needs a holder that
+/// has it. Total.
+pub fn doc_within(doc: &Value, holder_docs: &[Value]) -> bool {
+    let Some(doc) = doc.as_object() else {
+        return true;
+    };
+    let holders: Vec<&Value> = holder_docs.iter().filter(|h| h.is_object()).collect();
+    if holders.iter().any(|h| h.get("all").is_some_and(truthy)) {
+        return true;
+    }
+    if doc.get("all").is_some_and(truthy) {
+        return false;
+    }
+    let flags = doc.get("flags");
+    let mut wanted: Vec<&str> = match flags {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => vec![],
+    };
+    wanted.extend(["reveal", "mfa"].into_iter().filter(|f| has(flags, f)));
+    if wanted.iter().any(|flag| !holders.iter().any(|h| has(h.get("flags"), flag))) {
+        return false;
+    }
+    for (seg, methods) in doc.get("perms").and_then(Value::as_object).into_iter().flatten() {
+        let mut wanted: Vec<&str> = match methods {
+            Value::Array(a) => a.iter().filter_map(Value::as_str).filter(|m| *m != "*").collect(),
+            _ => vec![],
+        };
+        let any = has(Some(methods), "*");
+        wanted.extend(ALL_METHODS.into_iter().filter(|m| any || has(Some(methods), m)));
+        if wanted.iter().any(|m| !holders.iter().any(|h| allows(h, m, seg))) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The rank of 'user', the lowest built-in role.
@@ -329,7 +409,21 @@ mod tests {
         assert_eq!(role_rank("admin", &json!({"all": true})), 1);
         assert_eq!(role_rank("support", &Value::Null), 2);
         assert_eq!(role_rank("user", &Value::Null), 3);
-        assert_eq!(role_rank("auditor", &json!({"perms": {"users": ["PUT"]}})), 3);
+        // custom roles rank by what they grant, never by their name
+        assert_eq!(role_rank("auditor", &json!({"perms": {"users": ["PUT"]}})), 2);
+        assert_eq!(role_rank("auditor", &json!({"perms": {"users": ["POST"]}})), 1);
+        assert_eq!(role_rank("auditor", &json!({"perms": {"audit": ["GET"], "ssh": ["POST"], "playbook-run": ["POST"]}})), 3);
+        assert_eq!(role_rank("x", &json!({"perms": {"*": ["GET"]}})), 0);
+        assert_eq!(role_rank("x", &json!({"flags": ["mfa"]})), 1);
+        assert_eq!(role_rank("x", &json!({"flags": "reveal"})), 1);
+        assert_eq!(role_rank("x", &json!({"perms": {"settings": ["*"]}})), 1);
+        assert_eq!(role_rank("x", &json!({"perms": {"hosts": "GET,POST"}})), 2);
+        assert_eq!(role_rank("x", &json!({"perms": {"hosts": 5}})), 3);
+        assert_eq!(role_rank("x", &json!({"perms": [1]})), 3);
+        let all = builtin_role_perms();
+        for (i, name) in PRECEDENCE.iter().enumerate() {
+            assert_eq!(role_rank("copy", &all[*name]), i as i64, "{name}");
+        }
         assert_eq!(role_rank("root2", &json!({"all": true})), 0);
         assert_eq!(role_rank("root2", &json!({"all": 0})), 3);
         assert_eq!(role_rank("x", &json!(["all"])), 3);
@@ -344,6 +438,28 @@ mod tests {
         // a custom all-access holder ranks 0 but is not exempt; the built-in superadmin is
         assert!(!outranks(0, false, 0));
         assert!(outranks(0, true, 0));
+    }
+
+    #[test]
+    fn within() {
+        let all = builtin_role_perms();
+        let (sup, adm) = (all["support"].clone(), all["admin"].clone());
+        let w = |d: Value, h: &[Value]| doc_within(&d, h);
+        assert!(w(json!({"perms": {"hosts": ["GET", "POST"]}}), &[sup.clone()]));
+        assert!(!w(json!({"perms": {"users": ["POST"]}}), &[sup.clone()]));
+        assert!(!w(json!({"flags": ["reveal"]}), &[sup.clone()]));
+        assert!(w(json!({"flags": ["reveal", "mfa"]}), &[adm.clone()]));
+        assert!(!w(json!({"flags": ["future"]}), &[adm.clone()]));
+        assert!(!w(json!({"all": 1}), &[adm.clone()]));
+        assert!(w(json!({"all": 1}), &[json!({"all": true})]));
+        assert!(!w(json!({"perms": {"*": ["GET"]}}), &[adm]));
+        assert!(w(json!({"perms": {"*": ["GET"]}}), &[json!({"perms": {"*": ["*"]}})]));
+        assert!(w(Value::Null, &[]) && w(json!({}), &[]) && w(json!({"perms": {"a": []}}), &[]));
+        assert!(!w(json!({"perms": {"a": ["GET"]}}), &[]));
+        assert!(!w(json!({"perms": {"hosts": ["*"]}}), &[json!({"perms": {"hosts": ["GET"]}})]));
+        assert!(w(json!({"perms": {"hosts": ["*"]}}), &[sup.clone()]));
+        assert!(!w(json!({"perms": {"hosts": ["OPTIONS"]}}), &[sup]));
+        assert!(w(json!({"perms": {"hosts": ["OPTIONS"]}}), &[json!({"perms": {"hosts": ["*"]}})]));
     }
 
     #[test]

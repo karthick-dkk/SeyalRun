@@ -19,7 +19,9 @@ from .config import get_settings
 from . import _masking
 from ._approval import WAIVER_PARAM
 from . import _controller
+from . import _params
 from ._attribution import actor_user_id
+from ._attribution import ACCOUNTABLE_PARAM, accountable_ids
 from .database import SessionLocal
 from .models import ZAJobRun, ZANotification
 
@@ -155,6 +157,71 @@ async def _warn_controller_run(run_id: str, request, template_name: str) -> None
         logger.exception("controller-run check failed for job run %s", run_id)
 
 
+RESERVED_UNCHECKED = "the roles behind this run's Ansible connection variables could not be checked"
+
+
+def reserved_vars_decision(params: dict, template_defaults: object, template_authors: list[str],
+                           run_people: list[str], roles: dict) -> str | None:
+    """Why a run carrying ansible_* variables may not start, or None. A value that is
+    the template's own default was chosen by the template's authors and editors; any
+    other was chosen by whoever started the run (and whoever configured its schedule or
+    trigger). Whoever chose one must be on record and a superadmin, every one of them."""
+    names = _params.reserved_vars(params)
+    chosen = _params.caller_reserved_vars(params, template_defaults)
+    own = [k for k in names if k not in chosen]
+    if own and _controller.not_all_superadmin(template_authors, roles):
+        return _params.reserved_refusal(own)
+    if chosen and _controller.not_all_superadmin(run_people, roles):
+        return _params.reserved_refusal(chosen)
+    return None
+
+
+async def _reserved_vars_refusal(run_id: str, request) -> str | None:
+    """The launch check for Ansible's connection variables (_params.py): every path that
+    starts a run comes through here, whatever checked the values when they were saved or
+    sent. Stamps the request with what passed, which is all the executor will accept."""
+    params = request.params if isinstance(getattr(request, "params", None), dict) else {}
+    params.pop(_params.RESERVED_OK_PARAM, None)     # never trusted from stored or replayed params
+    names = _params.reserved_vars(params)
+    # Only ansible-playbook hands params to Ansible as variables.
+    if not names or getattr(request, "action_type", None) != "ansible_playbook":
+        return None
+    from ._approval import fetch_roles
+    from .models import ZAJobTemplate
+
+    async with SessionLocal() as session:
+        run = await session.get(ZAJobRun, run_id)
+        tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run is not None else None
+    authors = _controller.authors(getattr(tmpl, "created_by", None), getattr(tmpl, "editor_ids", None))
+    people = accountable_ids(actor_user_id(request.triggered_by), *(params.get(ACCOUNTABLE_PARAM) or []))
+    try:
+        roles = await fetch_roles(accountable_ids(*authors, *people))
+    except (httpx.HTTPError, ValueError):
+        return RESERVED_UNCHECKED
+    refused = reserved_vars_decision(params, getattr(tmpl, "default_params", None), authors, people, roles)
+    if refused is None:
+        params[_params.RESERVED_OK_PARAM] = names
+    return refused
+
+
+async def _refuse(run_id: str, request, executor_name: str, template_name: str, reason: str, code: str) -> None:
+    """A run that may not start: kept as a failed run that says why, and audited."""
+    async with SessionLocal() as session:
+        run = await session.get(ZAJobRun, run_id)
+        if run is not None:
+            run.status = "failed"
+            run.ended_at = datetime.now(timezone.utc)
+            run.output_lines = list(run.output_lines or []) + [f"[refused] {reason}"]
+            await session.commit()
+    await audit.log_action(
+        user_id=_actor_id(getattr(request, "triggered_by", None)),
+        action="job.refused", resource_type="job_run", resource_id=run_id,
+        details={"executor": executor_name, "template": template_name, "reason": code},
+        result="failure",
+    )
+    logger.warning("refused job run %s: %s", run_id, reason)
+
+
 def start_details(request, executor, template_name: str) -> dict:
     """The job.start audit row's details."""
     details = {
@@ -217,6 +284,11 @@ async def _execute(
             result="failure",
         )
         logger.warning("refused job run %s: %s", run_id, reason)
+        return
+
+    refused = await _reserved_vars_refusal(run_id, request)
+    if refused:
+        await _refuse(run_id, request, executor_name, template_name, refused, "reserved_ansible_variables")
         return
 
     await _warn_controller_run(run_id, request, template_name)

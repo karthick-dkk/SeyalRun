@@ -597,6 +597,8 @@ SCH_STUB = {
     "/api/v1/internal/users/u-admin/roles": J({"known": True, "is_active": True, "roles": ["admin"]}),
     "/api/v1/internal/users/u-x/roles": J({"known": True, "is_active": True, "roles": ["user"]}),
     "/api/v1/internal/hosts/check-production": J({"production_host_ids": ["h-prod"]}),
+    # a non-admin author is held to the hosts the schedule runs on, at every fire (run_authz)
+    "/api/v1/internal/authz/host-ids": J({"host_ids": ["h-prod"]}),
 }
 SCH_STUB_BAD = {**SCH_STUB, "/api/v1/internal/hosts/check-production": {"status": 200, "body": "nope"}}
 
@@ -678,6 +680,10 @@ async def seed_loop(db, scenario):
         ("s9", "t-bash", "0 * * * *", "UTC", {}, None, None, False, PAST),
         ("s10", "t-bash", "0 * * * *", "UTC", {}, None, None, True, FUTURE),
         ("s12", "t-stall", "0 3 * * *", "Europe/Berlin", {}, None, None, True, PAST),
+        # refused at the fire: a non-admin author without a grant on h2, an author nobody knows, no author at all
+        ("s13", "t-prod", "0 5 * * *", "UTC", {}, "u-x", ["u-x"], True, PAST),
+        ("s14", "t-prod2", "0 6 * * *", "UTC", {}, "u-admin", ["u-admin", "u-gone"], True, PAST),
+        ("s15", "t-prod2", "0 7 * * *", "Asia/Kolkata", {}, None, None, True, PAST),
     ]
     if scenario == "sch-badcron":
         scheds.insert(1, ("s0", "t-pkg", "61 * * * *", "UTC", {}, None, None, True, PAST))
@@ -737,7 +743,7 @@ async def loop_state(db, t0):
         r["next_run_at"] = cron_label(r["next_run_at"], r["cron_override"] or r["cron_expression"], t0)
         r["last_run_at"] = norm_ts(r["last_run_at"], t0)
     seeded = {"r-busy", "r-stall-appr", "r-stall-run", "r-stall-done", "r-recent"}
-    runs = await sql(db, "SELECT id, job_template_id, triggered_by, status, params::text AS params FROM za_job_runs "
+    runs = await sql(db, "SELECT id, job_template_id, triggered_by, status, params::text AS params, output_lines::text AS refused FROM za_job_runs "
                          "ORDER BY triggered_by, job_template_id, id")
     new_ids = set()
     for r in runs:
@@ -746,8 +752,12 @@ async def loop_state(db, t0):
             r["params"] = r["params"].replace(r["id"], "NEW")   # _run_id is the run's own (random) id
             r["id"] = "NEW"
             # what the executor did with a spawned run is the runner's business (not c2's)
+            if "[refused]" in (r["refused"] or ""):
+                r["status"] = "REFUSED"      # never started: a failed run that says why (kept in "refused")
+                continue
             if r["status"] not in ("pending", "pending_approval"):
                 r["status"] = "STARTED"
+        r["refused"] = None
     sch = await sql(db, "SELECT id, cron_expression, timezone, next_run_at, last_run_at FROM za_schedules ORDER BY id")
     for r in sch:
         r["next_run_at"] = cron_label(r["next_run_at"], r["cron_expression"], t0, r["timezone"])
@@ -777,10 +787,20 @@ async def loop_compare(scenario):
         if k in ("runs", "schedules") and SCENARIOS[scenario][0] != "scheduler":
             continue
         report(f"loop {scenario}: {k}", a[k], b[k])
+    if scenario == "sch":
+        # not only the same on both sides: the fires that must be refused are, and say why
+        want = {"schedule:s13": '["[refused] not authorized for host h2"]',
+                "schedule:s14": '["[refused] user u-gone is unknown or disabled"]',
+                "schedule:s15": '["[refused] nobody is on record for this run, so its host authorization cannot be checked"]'}
+        for side, st in (("py", a), ("rs", b)):
+            got = {r["triggered_by"]: r["refused"] for r in st["runs"] if r["status"] == "REFUSED"}
+            report(f"loop sch: refused fires on {side}", got, want)
+            fired = sorted(r["triggered_by"] for r in st["runs"] if r["id"] == "NEW" and r["status"] != "REFUSED")
+            report(f"loop sch: s3 (non-admin author with the grant) still fires on {side}", "schedule:s3" in fired, True)
     ca, cb = await stub("py", "calls"), await stub("rs", "calls")
     if SCENARIOS[scenario][0] == "scheduler":
         # only the gate calls are the scheduler's; executors of spawned runs make their own
-        keep = lambda c: c["path"].endswith("/check-production") or c["path"].endswith("/roles")  # noqa: E731
+        keep = lambda c: c["path"].endswith(("/check-production", "/roles", "/authz/host-ids", "/authz/resolve"))  # noqa: E731
         ca, cb = [c for c in ca if keep(c)], [c for c in cb if keep(c)]
     # no ORDER BY in either loop: compare as multisets
     ca, cb = sorted(ca, key=json.dumps), sorted(cb, key=json.dumps)

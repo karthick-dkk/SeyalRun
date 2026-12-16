@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from libs.rbaccore import highest_rank, outranks, role_rank
+from libs.rbaccore import doc_within, highest_rank, outranks, role_rank
 from libs.servicetoken import mint
 
 from ..audit import log_action
@@ -94,8 +94,12 @@ def _guard_grants_allpower(permissions: dict | None, actor_role: str) -> None:
     """Creating/updating a role that grants all-access or the reveal flag requires
     superadmin — else an admin could mint an {all:true} role and self-assign it,
     escaping the superadmin boundary the role-binding gate protects."""
+    # The "*" wildcard segment is all-access by another spelling (rbaccore.role_allows
+    # honours it for every segment), so it is a superadmin's to grant as well.
     p = permissions or {}
-    if (p.get("all") or "reveal" in (p.get("flags") or [])) and actor_role != "superadmin":
+    perms = p.get("perms")
+    wildcard = isinstance(perms, dict) and bool(perms.get("*"))
+    if (p.get("all") or wildcard or "reveal" in (p.get("flags") or [])) and actor_role != "superadmin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="only a superadmin may create/grant an all-access or reveal-capable role")
 
@@ -122,11 +126,16 @@ def _guard_group_mfa_enforce(current: bool, new: bool, actor_role: str) -> None:
 #     whose highest role is at or above their own;
 #   - nobody changes the roles or members of a group that carries such a role;
 #   - a real superadmin (the built-in role) keeps full rights.
+#   - nobody defines a role that grants what they do not hold themselves, edits or
+#     deletes a role at or above their own, or edits a role they hold.
 # Ranks: libs.rbaccore.role_rank (superadmin > admin > support > user; a custom role
-# ranks as user unless its stored document is all-access, then as superadmin).
+# ranks by what its stored document grants, never by its name).
 _DENY_GRANT = "you may not assign a role at or above your own"
-_DENY_TARGET = ("you may not change the roles, password, active flag, MFA or IP settings "
+_DENY_TARGET = ("you may not change the roles, password, email, active flag, MFA, session or IP settings "
                 "of an account whose role is at or above your own")
+_DENY_ROLE_RANK = "you may not change or delete a role at or above your own"
+_DENY_ROLE_OWN = "you may not change a role you hold yourself"
+_DENY_ROLE_PERMS = "you may not define a role that grants permissions you do not hold yourself"
 _DENY_GROUP = "you may not change the roles or members of a group that carries a role at or above your own"
 _DENY_MEMBER = "you may not change the group membership of an account whose role is at or above your own"
 _DENY_GROUP_IP = "you may not change the IP restriction of a group with a member whose role is at or above your own"
@@ -135,8 +144,9 @@ _DENY_GROUP_IP = "you may not change the IP restriction of a group with a member
 class _Actor:
     """The caller, as the database knows them."""
 
-    def __init__(self, rank: int, is_super: bool):
+    def __init__(self, rank: int, is_super: bool, roles: list[tuple[str, dict | None]] | None = None):
         self.rank, self.is_super = rank, is_super
+        self.roles = list(roles or [])      # (name, permission document) of every role held
 
     @property
     def role(self) -> str:
@@ -177,7 +187,7 @@ async def _real_actor(session: AsyncSession, actor_id: str | None) -> _Actor:
     ranks as 'user' and is never a superadmin."""
     roles = (await _user_role_docs(session, [actor_id]))[actor_id] if actor_id else []
     return _Actor(highest_rank([role_rank(n, d) for n, d in roles]),
-                  any(n == "superadmin" for n, _d in roles))
+                  any(n == "superadmin" for n, _d in roles), roles)
 
 
 def _forbid(detail: str) -> HTTPException:
@@ -205,6 +215,28 @@ async def _guard_target(session: AsyncSession, user_id: str, actor: _Actor) -> N
         return
     if not actor.outranks((await _user_ranks(session, [user_id]))[user_id]):
         raise _forbid(_DENY_TARGET)
+
+
+def _guard_role_definition(name: str, permissions: dict | None, actor: _Actor) -> None:
+    """The role as it would be saved: nothing in it the caller does not hold, and its
+    rank below the caller's (so no account that holds it is lifted to the caller's level)."""
+    if actor.is_super:
+        return
+    if not doc_within(permissions, [d for _n, d in actor.roles]):
+        raise _forbid(_DENY_ROLE_PERMS)
+    if not actor.outranks(role_rank(name, permissions)):
+        raise _forbid(_DENY_ROLE_PERMS)
+
+
+def _guard_role_change(role: ZARole, actor: _Actor, *, editing: bool) -> None:
+    """An existing role may be edited or deleted only from above it, and nobody edits a
+    role they hold (it would change what they may do themselves)."""
+    if actor.is_super:
+        return
+    if editing and any(n == role.name for n, _d in actor.roles):
+        raise _forbid(_DENY_ROLE_OWN)
+    if not actor.outranks(role_rank(role.name, role.permissions)):
+        raise _forbid(_DENY_ROLE_RANK)
 
 
 async def _guard_group(session: AsyncSession, group_id: str, actor: _Actor) -> None:
@@ -466,7 +498,8 @@ async def create_role(
     actor_name: str | None = Header(default=None, alias="X-User-Name"),
     actor_role: str = Header(default="user", alias="X-User-Role"),
 ):
-    _guard_grants_allpower(payload.permissions, (await _real_actor(session, actor_id)).role)
+    actor = await _real_actor(session, actor_id)
+    _guard_grants_allpower(payload.permissions, actor.role)
     name = payload.name.strip().lower()
     if not name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="role name required")
@@ -475,6 +508,7 @@ async def create_role(
     existing = await session.execute(select(ZARole).where(ZARole.name == name))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="role name already exists")
+    _guard_role_definition(name, payload.permissions, actor)
     role = ZARole(name=name, description=payload.description, permissions=payload.permissions or {}, is_builtin=False)
     session.add(role)
     await session.commit()
@@ -500,10 +534,14 @@ async def update_role(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="role not found")
     if role.is_builtin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="built-in roles cannot be edited")
+    actor = await _real_actor(session, actor_id)
+    _guard_role_change(role, actor, editing=True)
+    if payload.permissions is not None:
+        _guard_grants_allpower(payload.permissions, actor.role)
+        _guard_role_definition(role.name, payload.permissions, actor)
     if payload.description is not None:
         role.description = payload.description
     if payload.permissions is not None:
-        _guard_grants_allpower(payload.permissions, (await _real_actor(session, actor_id)).role)
         role.permissions = payload.permissions
     await session.commit()
     await session.refresh(role)
@@ -526,6 +564,7 @@ async def delete_role(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="role not found")
     if role.is_builtin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="built-in roles cannot be deleted")
+    _guard_role_change(role, await _real_actor(session, actor_id), editing=False)
     await session.delete(role)  # za_user_roles rows cascade
     await session.commit()
     await log_action(session, user_id=actor_id, username=actor_name or "", action="role.delete",
@@ -657,7 +696,14 @@ async def update_user(
             or (payload.is_active is not None and payload.is_active != user.is_active)
             or (payload.allowed_ips is not None and list(payload.allowed_ips) != list(user.allowed_ips or []))
             or (payload.ip_restriction_enabled is not None
-                and payload.ip_restriction_enabled != user.ip_restriction_enabled)):
+                and payload.ip_restriction_enabled != user.ip_restriction_enabled)
+            # The mail address receives the account's one-time codes; single-session and the
+            # service-account flag change how it may sign in. display_name is shown only.
+            or (payload.email is not None and payload.email != user.email)
+            or (payload.single_session_enabled is not None
+                and payload.single_session_enabled != user.single_session_enabled)
+            or (payload.is_service_account is not None
+                and payload.is_service_account != user.is_service_account)):
         await _guard_target(session, user_id, actor)
     if payload.role_ids is not None:
         _guard_superadmin_bind(payload.role_ids, await _superadmin_role_id(session), actor.role)
@@ -871,14 +917,18 @@ async def unlock_login_lockout(
     from .._lockout import clear_username
 
     # Whether the caller is a superadmin comes from their real roles, not from X-User-Role.
-    actor_role = (await _real_actor(session, actor_id)).role
+    actor = await _real_actor(session, actor_id)
     # The lockout is keyed by the lowercased username; match the account(s) the same way.
     ids = (await session.execute(
         select(ZAUser.id).where(func.lower(ZAUser.username) == (username or "").lower()).order_by(ZAUser.id)
     )).scalars().all()
     others = [uid for uid in ids if uid != actor_id]
     for uid in others:
-        _guard_superadmin_target(await _target_is_superadmin(session, uid), actor_role)
+        _guard_superadmin_target(await _target_is_superadmin(session, uid), actor.role)
+    # And for every rank: lifting the lock of an account at or above the caller's own is a
+    # change to that account. All of them are judged before anything is cleared.
+    for uid in others:
+        await _guard_target(session, uid, actor)
     removed = await clear_username(session, username)
     for uid in others:
         await guard.admin_clear(redis_client, uid)

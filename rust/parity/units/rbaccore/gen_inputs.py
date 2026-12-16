@@ -53,4 +53,18 @@ for a in range(4):
     for o in range(4):
         for sup in (False, True):
             add("outranks", a, sup, o)
+# ranks follow what a custom role grants (4.2 review, second round), and nobody defines a role beyond their own
+GRANTS = [{"perms": {seg: meths}} for seg in ["hosts", "users", "roles", "settings", "ssh", "sftp", "playbook-run", "audit", "changes", "posture", "*", "nope"]
+          for meths in (["GET"], ["POST"], ["GET", "PUT"], ["DELETE"], ["*"], [], "GET,POST", "*", {"PUT": 1}, None, 5, ["OPTIONS"])]
+GRANTS += [{"perms": {"hosts": ["GET"], "users": ["POST"]}}, {"perms": {"ssh": ["POST"], "hosts": ["PUT"]}}, {"perms": [1]}, {"perms": "x"},
+           {"perms": {"hosts": ["POST"]}, "flags": ["mfa"]}, {"flags": ["future"]}, {"flags": 5}, {"all": 0, "perms": {"*": []}}]
+for doc in GRANTS + list(BUILTIN_ROLE_PERMS.values()):
+    for name in ["custom-1", "admin", "user"]:
+        add("role_rank", name, doc)
+HOLDERS = [[], [None], [BUILTIN_ROLE_PERMS["user"]], [BUILTIN_ROLE_PERMS["support"]], [BUILTIN_ROLE_PERMS["admin"]], [BUILTIN_ROLE_PERMS["superadmin"]],
+           [BUILTIN_ROLE_PERMS["user"], {"perms": {"users": ["*"]}, "flags": ["mfa"]}], [{"perms": {"*": ["GET"]}}], [{"perms": {"*": ["*"]}}],
+           [{"all": 1}], [{"perms": [1]}, {"flags": "reveal,mfa"}], [{"perms": {"hosts": "GET,POST"}}], [5, "x", {"perms": {"hosts": 5}}]]
+for doc in GRANTS + CUSTOM + list(BUILTIN_ROLE_PERMS.values()):
+    for holders in HOLDERS:
+        add("doc_within", doc, holders)
 for l in out: print(json.dumps(l))

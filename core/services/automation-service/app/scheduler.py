@@ -39,8 +39,10 @@ from sqlalchemy import and_, or_, select
 from ._host_ops import NO_RERUN_ACTIONS
 from ._approval import PRODUCTION, WAIVER_PARAM, people_waiver, without_internal
 from ._attribution import ACCOUNTABLE_PARAM, accountable_ids
+from . import audit
 from ._params import template_code_params
 from ._production_gate import any_production_hosts
+from ._run_authz import RunRefused, authorize_people, chain_legs, step_templates
 from .config import get_settings
 from .database import SessionLocal
 from ._concurrency import live_run_id
@@ -108,6 +110,36 @@ async def _alert_stalled_runs(session, now) -> None:
         )
 
 
+async def _fire_refusal(session, tmpl, params: dict, target_host_ids: list) -> str | None:
+    """Why this schedule may not fire now, or None."""
+    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+    try:
+        await authorize_people(params.get(ACCOUNTABLE_PARAM) or [], target_host_ids, "default", None, None,
+                               pinned_credential_id=tmpl.credential_id, params=params, legs=legs)
+    except RunRefused as exc:
+        return exc.detail
+    return None
+
+
+async def _refuse_fire(session, sched, tmpl, run_id: str, params: dict, reason: str, now) -> None:
+    session.add(ZAJobRun(
+        id=run_id, job_template_id=sched.job_template_id, triggered_by=f"schedule:{sched.id}",
+        status="failed", params=params, output_lines=[f"[refused] {reason}"], ended_at=now,
+    ))
+    ci = croniter(sched.cron_expression, _local_now(sched, now))
+    sched.next_run_at = ci.get_next(datetime).astimezone(timezone.utc)
+    sched.last_run_at = now
+    await session.commit()
+    await audit.log_action(
+        user_id=None, action="job.refused", resource_type="job_run", resource_id=run_id,
+        details={"schedule_id": sched.id, "schedule": sched.name, "template": tmpl.name,
+                 "reason": "not_authorized", "detail": reason,
+                 "accountable_user_ids": list(params.get(ACCOUNTABLE_PARAM) or [])},
+        result="failure",
+    )
+    logger.warning("scheduled run refused: %s (schedule %s, run %s)", reason, sched.name, run_id)
+
+
 async def scheduler_loop(executors: dict) -> None:
     settings = get_settings()
     while True:
@@ -159,6 +191,16 @@ async def _tick(executors: dict, settings) -> None:
             params["_target_host_ids"] = target_host_ids
             params["_credential_id"] = tmpl.credential_id
             params["_run_id"] = run_id
+            # Nobody is signed in when a schedule fires: everyone on record for it
+            # (author and editors) must, right now, be allowed to run this template on
+            # these hosts with this credential (_run_authz; admins are not checked). If
+            # not, or if nobody is on record, nothing is started: the refusal is kept as
+            # a failed run and an audit row, and the schedule moves on to its next time.
+            refused = await _fire_refusal(session, tmpl, params, target_host_ids)
+            if refused:
+                await _refuse_fire(session, sched, tmpl, run_id, params, refused, now)
+                continue
+
             # PCI DSS Phase D — production is gated regardless of trigger mechanism;
             # a cron schedule targeting a production host is not exempt just because
             # nobody is watching it fire. See app/_production_gate.py.

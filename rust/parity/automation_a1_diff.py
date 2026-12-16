@@ -307,6 +307,17 @@ class Phase:
         # gate/action: templates whose own hosts differ from what a run is requested for
         tpl("t-gate", "Gated remote", "bash_script", script="echo gated", hosts=["tpl-h1"], requires_approval=True,
             cred="cred-1", created="2026-01-01T00:00:40+00:00")
+        # second review round: credentials a run uses without the caller choosing them, chains, ansible_* variables
+        tpl("t-pin", "Pinned credential", "bash_script", default_params=L, script="echo pin", hosts=["h1"], cred="c-deny-9",
+            created="2026-01-01T00:00:52+00:00")
+        tpl("t-sudo", "Sudo credential", "bash_script", default_params={**L, "sudo_credential_id": "c-deny-2"}, script="echo sudo",
+            hosts=["h1"], created="2026-01-01T00:00:53+00:00")
+        tpl("t-denyhost", "Host nobody is granted", "bash_script", default_params=L, script="echo deny", hosts=["deny-1"],
+            created="2026-01-01T00:00:54+00:00")
+        tpl("t-chain-pin", "Chain with a pinned credential", "chain", chain=[st("t-ok"), st("t-pin")], created="2026-01-01T00:00:55+00:00")
+        tpl("t-chain-deny", "Chain reaching another host", "chain", chain=[st("t-denyhost", True)], created="2026-01-01T00:00:56+00:00")
+        tpl("t-ans-res", "Playbook letting ansible_port through", "ansible_playbook", allowed=["ansible_port", "msg"],
+            created="2026-01-01T00:00:57+00:00")
         tpl("t-gate-prod", "Gated prod remote", "bash_script", script="echo gated", hosts=["prod-5"], cred="cred-1",
             created="2026-01-01T00:00:41+00:00")
 
@@ -695,6 +706,62 @@ def scenario(p: Phase):
     MUST["controller: superadmin edits it"] = (200, ["echo still sa"], [])
     MUST["controller: admin turns run_local off"] = (200, [], ["run_local"])
     MUST["controller: an older run_local template still runs"] = (202, ["run_id"], [])
+
+    # second review round: every credential the run uses, a chain's steps, a schedule's author, ansible_* variables
+    SUPPORT = lambda: H("user-3", "admin", real="support")     # noqa: E731  a writer by the vouched role, a non-admin for real
+    R("authz2: pinned credential not granted", "POST", run("t-pin"), OPER(), {})
+    R("authz2: a chosen credential replaces the pinned one", "POST", run("t-pin"), OPER(), {"credential_mode": "all", "credential_id": "c1", "dry_run": True})
+    R("authz2: sudo credential not granted", "POST", run("t-sudo"), OPER(), {})
+    R("authz2: admin is not held to the pinned credential", "POST", run("t-pin"), ADMIN(), {"dry_run": True})
+    R("authz2: chain step's pinned credential", "POST", run("t-chain-pin"), OPER(), {})
+    R("authz2: chain step's host", "POST", run("t-chain-deny"), OPER(), {})
+    R("authz2: chain with no grant at all", "POST", run("t-chain-pin"), NOHOST(), {})
+    R("authz2: schedule author needs the template's hosts", "POST", S, H("user-nohost-3", "admin", real="support"),
+      {"job_template_id": "t-prod", "name": "r2 a", "cron_expression": "0 0 1 1 *"})
+    R("authz2: schedule author needs the template's credential", "POST", S, SUPPORT(),
+      {"job_template_id": "t-pin", "name": "r2 b", "cron_expression": "0 0 1 1 *"})
+    R("authz2: schedule author needs a chain's steps", "POST", S, SUPPORT(),
+      {"job_template_id": "t-chain-deny", "name": "r2 c", "cron_expression": "0 0 1 1 *"})
+    ok_s = R("authz2: schedule author with the grants", "POST", S, SUPPORT(),
+             {"job_template_id": "t-prod", "name": "r2 d", "cron_expression": "0 0 1 1 *"}) or {}
+    R("authz2: schedule editor needs them too", "PUT", f"{S}/{ok_s.get('id', 'missing')}", H("user-nohost-4", "admin", real="support"), {"name": "r2 e"})
+    R("authz2: schedule override ansible_host by admin", "POST", S, ADMIN(),
+      {"job_template_id": "t-ok", "name": "r2 f", "cron_expression": "0 0 1 1 *", "params_override": {"ansible_host": "10.0.0.1"}})
+    R("authz2: schedule override ansible_host edit", "PUT", f"{S}/{ok_s.get('id', 'missing')}", ADMIN(), {"params_override": {"ansible_connection": "local"}})
+    R("reserved: admin saves an ansible_ default", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "r2 dflt", "action_type": "ansible_playbook",
+                                                                       "script_content": "- hosts: all\n  tasks: []\n", "default_params": {"ansible_connection": "ssh"}})
+    R("reserved: admin allows an ansible_ param", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "r2 allow", "action_type": "ansible_playbook",
+                                                                      "script_content": "- hosts: all\n  tasks: []\n", "allowed_param_keys": ["ansible_python_interpreter"]})
+    R("reserved: admin asks for one in a survey", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "r2 survey", "action_type": "ansible_playbook",
+                                                                      "script_content": "- hosts: all\n  tasks: []\n", "survey_schema": {"fields": [{"name": "ansible_user"}]}})
+    R("reserved: admin edits one in", "PUT", f"{T}/t-ans", ADMIN(), {"default_params": {"ansible_ssh_common_args": "-o ProxyCommand=id"}})
+    R("reserved: superadmin saves one", "POST", T, SUPER(), {"project_id": "prj-a1", "name": "r2 sa", "action_type": "ansible_playbook",
+                                                            "script_content": "- hosts: all\n  tasks: []\n", "default_params": {"ansible_port": 2222}})
+    R("reserved: operator passes one to a run", "POST", run("t-ans-res"), OPER(), {"params": {"ansible_port": 22}})
+    R("reserved: admin passes one to a run", "POST", run("t-ans-res"), ADMIN(), {"params": {"ansible_port": 22}})
+    R("reserved: an unparsable playbook is the server's", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "r2 yaml", "action_type": "ansible_playbook",
+                                                                              "script_content": "- hosts: all\n  tasks: [\n"})
+    R("reserved: a host list naming localhost", "POST", T, ADMIN(), {"project_id": "prj-a1", "name": "r2 list", "action_type": "ansible_playbook",
+                                                                    "script_content": "- hosts: [web, localhost]\n  tasks: []\n"})
+    for n in ("authz2: pinned credential not granted", "authz2: sudo credential not granted", "authz2: chain step's pinned credential"):
+        MUST[n] = (403, ["credential not authorized for host h1"], ["run_id"])
+    MUST["authz2: a chosen credential replaces the pinned one"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz2: admin is not held to the pinned credential"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz2: chain step's host"] = (403, ["not authorized for host deny-1"], ["run_id"])
+    MUST["authz2: chain with no grant at all"] = (403, ["not authorized for host h1"], ["run_id"])
+    MUST["authz2: schedule author needs the template's hosts"] = (403, ["not authorized for host prod-1"], [])
+    MUST["authz2: schedule author needs the template's credential"] = (403, ["credential not authorized for host h1"], [])
+    MUST["authz2: schedule author needs a chain's steps"] = (403, ["not authorized for host deny-1"], [])
+    MUST["authz2: schedule author with the grants"] = (201, ["r2 d"], [])
+    MUST["authz2: schedule editor needs them too"] = (403, ["not authorized for host prod-1"], [])
+    for n in ("authz2: schedule override ansible_host by admin", "authz2: schedule override ansible_host edit", "reserved: admin saves an ansible_ default",
+              "reserved: admin allows an ansible_ param", "reserved: admin asks for one in a survey", "reserved: admin edits one in"):
+        MUST[n] = (403, ["only a superadmin may set Ansible connection variables (ansible_*): ansible_"], [])
+    MUST["reserved: superadmin saves one"] = (201, ["r2 sa"], [])
+    for n in ("reserved: operator passes one to a run", "reserved: admin passes one to a run"):
+        MUST[n] = (400, ["only a superadmin may set Ansible connection variables (ansible_*): ansible_port"], ["run_id"])
+    for n in ("reserved: an unparsable playbook is the server's", "reserved: a host list naming localhost"):
+        MUST[n] = (403, ["only a superadmin may save a template that runs on the SeyalRun server"], [])
 
     # ------------------------------------------------------------ rerun
     RR = lambda r: f"{J}/{r}/rerun"  # noqa: E731

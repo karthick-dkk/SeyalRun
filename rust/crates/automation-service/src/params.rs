@@ -39,6 +39,56 @@ pub fn markup_keys(params: &Map<String, Value>) -> Vec<String> {
     bad.into_iter().take(5).map(|k| k.chars().take(40).collect()).collect()
 }
 
+/// Ansible reads every variable named ansible_* as its own (ansible_connection=local runs the
+/// play on the SeyalRun server, ansible_host points it elsewhere, ansible_*_interpreter and
+/// ansible_ssh_*_args choose what is started). The whole prefix is reserved: only a superadmin
+/// (real role) sets such a name, wherever it comes from; runner.rs checks again before launch.
+pub const RESERVED_VAR_PREFIX: &str = "ansible_";
+pub const RESERVED_VARS_REFUSED: &str = "only a superadmin may set Ansible connection variables (ansible_*): ";
+/// Set by runner.rs on the request it hands to the executor (never stored, never a caller's).
+pub const RESERVED_OK_PARAM: &str = "_reserved_vars_ok";
+
+/// `reserved_vars`: the ansible_* names among these params, sorted.
+pub fn reserved_vars(params: &Map<String, Value>) -> Vec<String> {
+    let mut v: Vec<String> = params.keys().filter(|k| k.starts_with(RESERVED_VAR_PREFIX)).cloned().collect();
+    v.sort();
+    v
+}
+
+/// `caller_reserved_vars`: the ansible_* names that are NOT the template's own default.
+pub fn caller_reserved_vars(params: &Map<String, Value>, template_defaults: &Value) -> Vec<String> {
+    let defaults = template_defaults.as_object();
+    reserved_vars(params)
+        .into_iter()
+        .filter(|k| defaults.and_then(|d| d.get(k)).is_none_or(|d| d != &params[k]))
+        .collect()
+}
+
+/// `template_reserved_vars`: the ansible_* names a template sets or lets a caller set.
+pub fn template_reserved_vars(default_params: &Value, allowed_param_keys: &Value, survey_schema: &Value) -> Vec<String> {
+    let mut names: BTreeSet<String> = default_params.as_object().map(reserved_vars).unwrap_or_default().into_iter().collect();
+    if let Value::Array(a) = allowed_param_keys {
+        names.extend(a.iter().filter_map(Value::as_str).filter(|k| k.starts_with(RESERVED_VAR_PREFIX)).map(str::to_string));
+    }
+    names.extend(survey_field_names(survey_schema).into_iter().filter(|k| k.starts_with(RESERVED_VAR_PREFIX)));
+    names.into_iter().collect()
+}
+
+/// `reserved_refusal`: at most five names, each cut to 40 characters.
+pub fn reserved_refusal(names: &[String]) -> String {
+    let cut: Vec<String> = names.iter().take(5).map(|k| k.chars().take(40).collect()).collect();
+    format!("{RESERVED_VARS_REFUSED}{}", cut.join(", "))
+}
+
+/// `unapproved_reserved_vars`: the ansible_* extra vars runner.rs did not pass.
+pub fn unapproved_reserved_vars(extra_vars: &Map<String, Value>, approved: Option<&Value>) -> Vec<String> {
+    let ok: Vec<&str> = match approved {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => vec![],
+    };
+    reserved_vars(extra_vars).into_iter().filter(|k| !ok.contains(&k.as_str())).collect()
+}
+
 #[derive(Debug)]
 pub struct ParamNotAllowed(pub String);
 
@@ -166,6 +216,73 @@ pub fn template_code_params(t: &Template) -> Map<String, Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The same table as core/services/automation-service/tests/test_security_review_round2_automation.py.
+    #[test]
+    fn reserved_vars_table_matches_python() {
+        let cases: Value = serde_json::from_str(include_str!("../tests/reserved_vars_cases.json")).unwrap();
+        let strs = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
+        let mut n = 0;
+        for c in cases["reserved"].as_array().unwrap() {
+            assert_eq!(reserved_vars(c["params"].as_object().unwrap()), strs(&c["want"]), "{c}");
+            n += 1;
+        }
+        for c in cases["caller"].as_array().unwrap() {
+            assert_eq!(caller_reserved_vars(c["params"].as_object().unwrap(), &c["defaults"]), strs(&c["want"]), "{c}");
+            n += 1;
+        }
+        for c in cases["template"].as_array().unwrap() {
+            let got = template_reserved_vars(&c["default_params"], &c["allowed_param_keys"], &c["survey_schema"]);
+            assert_eq!(got, strs(&c["want"]), "{c}");
+            n += 1;
+        }
+        for c in cases["unapproved"].as_array().unwrap() {
+            let got = unapproved_reserved_vars(c["extra_vars"].as_object().unwrap(), c.get("approved"));
+            assert_eq!(got, strs(&c["want"]), "{c}");
+            n += 1;
+        }
+        for c in cases["refusal"].as_array().unwrap() {
+            assert_eq!(reserved_refusal(&strs(&c["names"])), c["want"].as_str().unwrap(), "{c}");
+            n += 1;
+        }
+        for c in cases["decision"].as_array().unwrap() {
+            let roles: Vec<(String, Option<Vec<String>>)> = c["roles"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_array().map(|_| strs(v))))
+                .collect();
+            let got = crate::runner::reserved_vars_decision(
+                c["params"].as_object().unwrap(),
+                &c["defaults"],
+                &strs(&c["authors"]),
+                &strs(&c["people"]),
+                &roles,
+            );
+            assert_eq!(got.as_deref(), c["want"].as_str(), "{c}");
+            n += 1;
+        }
+        assert!(n >= 40, "{n}");
+    }
+
+    /// Wiring: saved, sent, replayed, scheduled and triggered values are refused where they
+    /// enter, the runner decides again at launch, and the executor takes only what it passed.
+    #[test]
+    fn reserved_vars_are_checked_at_every_entry_and_at_launch() {
+        let t = include_str!("api/templates.rs");
+        assert_eq!(t.matches("check_reserved_vars(").count(), 3, "definition, create, update");
+        assert!(t.contains("return http(400, reserved_refusal(&chosen));"));
+        assert!(include_str!("api/runs.rs").contains("http(400, crate::params::reserved_refusal(&chosen))"));
+        assert!(include_str!("api/internal.rs").contains("http(400, crate::params::reserved_refusal(&chosen))"));
+        assert!(include_str!("api/schedules.rs").contains("http(403, crate::params::reserved_refusal(&names))"));
+        let r = include_str!("runner.rs");
+        let gate = r.find("reserved_vars_refusal(s, run_id, request).await").expect("launch gate");
+        assert!(gate < r.find("SET status = 'running'").unwrap(), "decided before the run starts");
+        assert!(r.contains("request.params.remove(crate::params::RESERVED_OK_PARAM)"));
+        let a = include_str!("exec/ansible.rs");
+        let check = a.find("unapproved_reserved_vars(&extra_vars").expect("executor check");
+        assert!(check < a.rfind("run_inner(&hosts, &playbook").unwrap());
+    }
 
     #[test]
     fn markup_is_found_in_keys_and_values_at_any_depth() {

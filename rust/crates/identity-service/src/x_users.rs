@@ -36,10 +36,15 @@ pub fn actor(r: &Req) -> Actor {
 //     highest role is at or above their own;
 //   - nobody changes the roles or members of a group that carries such a role;
 //   - a real superadmin (the built-in role) keeps full rights.
-// Ranks: sr_rbaccore::role_rank (superadmin > admin > support > user; a custom role ranks as
-// user unless its stored document is all-access, then as superadmin).
+//   - nobody defines a role that grants what they do not hold themselves, edits or deletes a
+//     role at or above their own, or edits a role they hold.
+// Ranks: sr_rbaccore::role_rank (superadmin > admin > support > user; a custom role ranks by
+// what its stored document grants, never by its name).
 pub const DENY_GRANT: &str = "you may not assign a role at or above your own";
-pub const DENY_TARGET: &str = "you may not change the roles, password, active flag, MFA or IP settings of an account whose role is at or above your own";
+pub const DENY_TARGET: &str = "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own";
+pub const DENY_ROLE_RANK: &str = "you may not change or delete a role at or above your own";
+pub const DENY_ROLE_OWN: &str = "you may not change a role you hold yourself";
+pub const DENY_ROLE_PERMS: &str = "you may not define a role that grants permissions you do not hold yourself";
 pub const DENY_GROUP: &str = "you may not change the roles or members of a group that carries a role at or above your own";
 pub const DENY_MEMBER: &str = "you may not change the group membership of an account whose role is at or above your own";
 pub const DENY_GROUP_IP: &str = "you may not change the IP restriction of a group with a member whose role is at or above your own";
@@ -48,6 +53,8 @@ pub const DENY_GROUP_IP: &str = "you may not change the IP restriction of a grou
 pub struct Real {
     pub rank: i64,
     pub is_super: bool,
+    /// (name, permission document) of every role held, directly or through a group.
+    pub roles: Vec<(String, Value)>,
 }
 
 impl Real {
@@ -65,12 +72,12 @@ impl Real {
     }
 }
 
-/// (rank, holds the built-in superadmin role) of each user, from every role they hold directly
-/// or through a group. Two queries, whatever the number of users.
-pub async fn user_ranks(s: &S, ids: &[String]) -> Res<HashMap<String, (i64, bool)>> {
+/// (role name, permission document) of every role each user holds, directly or through a
+/// group. Two queries, whatever the number of users.
+pub async fn user_role_docs(s: &S, ids: &[String]) -> Res<HashMap<String, Vec<(String, Value)>>> {
     let mut roles: HashMap<String, Vec<(String, Value)>> = ids.iter().map(|u| (u.clone(), Vec::new())).collect();
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(roles);
     }
     for sql in [
         "SELECT ur.user_id, r.name, r.permissions FROM za_user_roles ur JOIN za_roles r ON r.id = ur.role_id WHERE ur.user_id = ANY($1)",
@@ -83,26 +90,56 @@ pub async fn user_ranks(s: &S, ids: &[String]) -> Res<HashMap<String, (i64, bool
             roles.entry(uid).or_default().push((row.try_get("name")?, doc.unwrap_or(Value::Null)));
         }
     }
-    Ok(roles
-        .into_iter()
-        .map(|(u, rs)| {
-            let ranks: Vec<i64> = rs.iter().map(|(n, d)| sr_rbaccore::role_rank(n, d)).collect();
-            (u, (sr_rbaccore::highest_rank(&ranks), rs.iter().any(|(n, _)| n == "superadmin")))
-        })
-        .collect())
+    Ok(roles)
+}
+
+fn rank_of(roles: &[(String, Value)]) -> (i64, bool) {
+    let ranks: Vec<i64> = roles.iter().map(|(n, d)| sr_rbaccore::role_rank(n, d)).collect();
+    (sr_rbaccore::highest_rank(&ranks), roles.iter().any(|(n, _)| n == "superadmin"))
+}
+
+/// (rank, holds the built-in superadmin role) of each user.
+pub async fn user_ranks(s: &S, ids: &[String]) -> Res<HashMap<String, (i64, bool)>> {
+    Ok(user_role_docs(s, ids).await?.into_iter().map(|(u, rs)| (u, rank_of(&rs))).collect())
 }
 
 /// The caller's rank from their REAL roles. No id, an unknown id or no role at all ranks as
 /// 'user' and is never a superadmin.
 pub async fn real_actor(s: &S, a: &Actor) -> Res<Real> {
     let Some(id) = a.id.clone().filter(|x| !x.is_empty()) else {
-        return Ok(Real { rank: sr_rbaccore::LOWEST_RANK, is_super: false });
+        return Ok(Real { rank: sr_rbaccore::LOWEST_RANK, is_super: false, roles: vec![] });
     };
-    let (rank, is_super) = user_ranks(s, std::slice::from_ref(&id))
-        .await?
-        .remove(&id)
-        .unwrap_or((sr_rbaccore::LOWEST_RANK, false));
-    Ok(Real { rank, is_super })
+    let roles = user_role_docs(s, std::slice::from_ref(&id)).await?.remove(&id).unwrap_or_default();
+    let (rank, is_super) = rank_of(&roles);
+    Ok(Real { rank, is_super, roles })
+}
+
+/// The role as it would be saved: nothing in it the caller does not hold, and its rank below
+/// the caller's (so no account that holds it is lifted to the caller's level).
+pub fn guard_role_definition(name: &str, permissions: &Value, actor: &Real) -> Res<()> {
+    if actor.is_super {
+        return Ok(());
+    }
+    let held: Vec<Value> = actor.roles.iter().map(|(_, d)| d.clone()).collect();
+    if !sr_rbaccore::doc_within(permissions, &held) || !actor.outranks(sr_rbaccore::role_rank(name, permissions)) {
+        return http(403, DENY_ROLE_PERMS);
+    }
+    Ok(())
+}
+
+/// An existing role may be edited or deleted only from above it, and nobody edits a role they
+/// hold (it would change what they may do themselves).
+pub fn guard_role_change(name: &str, permissions: &Value, actor: &Real, editing: bool) -> Res<()> {
+    if actor.is_super {
+        return Ok(());
+    }
+    if editing && actor.roles.iter().any(|(n, _)| n == name) {
+        return http(403, DENY_ROLE_OWN);
+    }
+    if !actor.outranks(sr_rbaccore::role_rank(name, permissions)) {
+        return http(403, DENY_ROLE_RANK);
+    }
+    Ok(())
 }
 
 pub fn guard_real_superadmin(actor: &Real) -> Res<()> {
@@ -241,7 +278,9 @@ fn py_contains_str(container: &Value, needle: &str) -> Res<bool> {
 }
 
 pub fn guard_grants_allpower(perms: &Value, actor_role: &str) -> Res<()> {
-    let all = perms.get("all").is_some_and(pyval::truthy);
+    // The "*" wildcard segment is all-access by another spelling: a superadmin's to grant too.
+    let wildcard = perms.get("perms").and_then(Value::as_object).and_then(|p| p.get("*")).is_some_and(pyval::truthy);
+    let all = wildcard || perms.get("all").is_some_and(pyval::truthy);
     let reveal = match perms.get("flags") {
         Some(f) => py_contains_str(f, "reveal")?,
         None => false,

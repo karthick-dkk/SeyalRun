@@ -28,6 +28,13 @@ attr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(attr)
 
 
+def _load_params():
+    spec = importlib.util.spec_from_file_location("_params_rerun", AUTO / "_params.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _approval_helpers() -> dict:
     """The real caller_waiver() and constants from app/_approval.py."""
     tree = ast.parse((AUTO / "_approval.py").read_text())
@@ -59,7 +66,7 @@ def world(monkeypatch, run, tmpl=None, production=(), role=None):
     tmpl = tmpl or NS()
     t = NS(**{"id": "t", "name": "t", "enabled": True, "action_type": "bash_script", "requires_approval": False,
               "target_host_ids": [], "credential_id": None, "timeout_seconds": None, "retry_count": 0,
-              "retry_delay_seconds": 0, "chain_steps": [], **vars(tmpl)})
+              "retry_delay_seconds": 0, "chain_steps": [], "default_params": {}, **vars(tmpl)})
 
     class Session:
         async def get(self, model, _id):
@@ -91,9 +98,14 @@ def world(monkeypatch, run, tmpl=None, production=(), role=None):
     class RunRefused(Exception):
         pass
 
-    async def authorize_run(real_role, user_id, targets, mode, credential_id, host_credentials):
+    async def authorize_run(real_role, user_id, targets, mode, credential_id, host_credentials, **kw):
         # H-2 (app/_run_authz.py, tested in the service's own tests): here every caller holds the grant.
         AUTHZ.append((real_role, user_id, list(targets)))
+
+    async def step_templates(session, chain_steps):
+        return []
+
+    params_mod = _load_params()
 
     g = {"HTTPException": HTTPError, "ZAJobRun": Run, "ZAJobTemplate": "tmpl", "uuid": uuid, "asyncio": asyncio, "json": json,
          "datetime": datetime, "timezone": timezone, "get_redis": Redis, "any_production_hosts": prod,
@@ -102,6 +114,9 @@ def world(monkeypatch, run, tmpl=None, production=(), role=None):
          # 3.0: patch/reboot runs and rollout hooks are refused separately
          "NO_RERUN_ACTIONS": frozenset({"package_ops", "host_reboot"}), "HOOK_TEMPLATE_PARAM": "_hook_template_updated_at",
          "APPROVED_BY_PARAM": "_approved_by", "authorize_run": authorize_run, "RunRefused": RunRefused,
+         # second review round: replayed ansible_* values and a chain's steps (tested in the service's own tests)
+         "caller_reserved_vars": params_mod.caller_reserved_vars, "reserved_refusal": params_mod.reserved_refusal,
+         "chain_legs": lambda templates: [], "step_templates": step_templates,
          **_approval_helpers()}
     exec(compile(ast.Module(keep, []), "job_runs", "exec"), g)
     request = NS(app=NS(state=NS(executors={"bash_script": object(), "chain": object()})),

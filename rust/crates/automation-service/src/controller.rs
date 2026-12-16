@@ -5,8 +5,16 @@
 //! playbook whose text names the controller (`hosts: localhost`, `connection: local`,
 //! `delegate_to: localhost`, `local_action`). Only a caller whose REAL role is superadmin may
 //! create or update such a template; one saved before this rule keeps running and each run logs
-//! a warning when its authors are not all superadmins (runner.rs). The playbook test is a text
-//! match on the obvious forms: a speed bump, not a boundary.
+//! a warning when its authors are not all superadmins (runner.rs).
+//!
+//! The playbook is read as YAML and judged on its structure (`local_play`): any `hosts` or
+//! `delegate_to` naming localhost / 127.0.0.1 / ::1 (a string, a pattern list, a YAML list), any
+//! `connection` / `ansible_connection` of `local`, any `local_action`, at any depth. A Jinja
+//! value counts as local. A playbook that does not parse as one YAML document cannot be judged
+//! and counts as running on the server. The older text match still applies as well.
+//! Stricter than Python where the parsers differ (serde_yaml vs PyYAML): any tagged value, a
+//! duplicate key, a non-scalar key or nesting past serde_yaml's limit is "cannot be judged".
+//! A speed bump, not a boundary.
 
 use crate::pyval::truthy;
 use serde_json::Value;
@@ -28,11 +36,68 @@ fn local_play() -> &'static regex::Regex {
     })
 }
 
+fn templated(v: &str) -> bool {
+    v.contains("{{") || v.contains("{%")
+}
+
+fn names_localhost(v: &serde_yaml::Value) -> bool {
+    static SEP: OnceLock<regex::Regex> = OnceLock::new();
+    match v {
+        serde_yaml::Value::String(t) => {
+            if templated(t) {
+                return true;
+            }
+            let text = t.trim().to_lowercase();
+            text == "::1"
+                || SEP
+                    .get_or_init(|| regex::Regex::new(r"[,:;\s]+").expect("regex"))
+                    .split(&text)
+                    .any(|part| matches!(part.trim_start_matches('&'), "localhost" | "127.0.0.1"))
+        }
+        serde_yaml::Value::Sequence(a) => a.iter().any(names_localhost),
+        _ => false,
+    }
+}
+
+fn is_local_connection(v: &serde_yaml::Value) -> bool {
+    v.as_str().is_some_and(|t| templated(t) || t.trim().to_lowercase() == "local")
+}
+
+/// Any mapping, at any depth, with a key that puts work on the controller. A node that cannot
+/// be judged (tagged, or a mapping keyed by a collection) counts.
+fn walk_local(node: &serde_yaml::Value) -> bool {
+    match node {
+        serde_yaml::Value::Tagged(_) => true,
+        serde_yaml::Value::Sequence(a) => a.iter().any(walk_local),
+        serde_yaml::Value::Mapping(m) => m.iter().any(|(k, v)| match k {
+            serde_yaml::Value::String(key) => {
+                key == "local_action"
+                    || (matches!(key.as_str(), "hosts" | "delegate_to") && names_localhost(v))
+                    || (matches!(key.as_str(), "connection" | "ansible_connection") && is_local_connection(v))
+                    || walk_local(v)
+            }
+            serde_yaml::Value::Sequence(_) | serde_yaml::Value::Mapping(_) | serde_yaml::Value::Tagged(_) => true,
+            _ => walk_local(v),
+        }),
+        _ => false,
+    }
+}
+
+/// `local_play`: the structural test. True as well for text that is not one readable YAML
+/// document: what cannot be judged is not let through.
+pub fn local_play_yaml(script_content: &str) -> bool {
+    match serde_yaml::from_str::<serde_yaml::Value>(script_content) {
+        Ok(doc) => walk_local(&doc),
+        Err(_) => true,
+    }
+}
+
 pub fn runs_on_controller(action_type: &str, default_params: &Value, script_content: Option<&str>) -> bool {
     if default_params.as_object().and_then(|m| m.get("run_local")).is_some_and(truthy) {
         return true;
     }
-    action_type == "ansible_playbook" && script_content.is_some_and(|s| local_play().is_match(s))
+    action_type == "ansible_playbook"
+        && script_content.is_some_and(|s| !s.is_empty() && (local_play().is_match(s) || local_play_yaml(s)))
 }
 
 /// false = refuse with 403 SUPERADMIN_ONLY.
@@ -99,7 +164,7 @@ mod tests {
             assert_eq!(not_all_superadmin(&got, &roles), c["warn"].as_bool().unwrap(), "{c}");
             n += 1;
         }
-        assert!(n >= 20, "{n}");
+        assert!(n >= 50, "{n}");
         let _ = json!(null);
     }
 

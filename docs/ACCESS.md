@@ -120,18 +120,25 @@ Hosts and host groups can carry **tags**: `key=value` labels such as `env=prod`,
 
 What a person may change in user management is decided from the roles they really hold
 (directly or through a group), read from the database on every request. Rank, highest first:
-superadmin, admin, support, user. A custom role ranks as user, unless its permissions are
-"all", when it ranks with superadmin (but is not one).
+superadmin, admin, support, user. A custom role ranks by what it permits, never by its name:
+with superadmin (without being one) when its permissions are "all" or include the `*`
+section; with admin when it can reveal secrets, manage MFA, or write anything the built-in
+support role cannot; with support when it can write something the built-in user role cannot;
+as user otherwise.
 
 - You cannot give anyone, or bind to a group, a role at or above your own.
-- You cannot change the roles, password, active flag or IP settings of an account whose
-  highest role is at or above your own, nor disable it with a deprovision token. Changing
-  your own password stays in your profile (`/auth/change-password`).
+- You cannot change the roles, password, email, active flag, single-session setting,
+  service-account flag or IP settings of an account whose highest role is at or above your
+  own, nor disable it with a deprovision token, nor lift its login lockout. Changing your own
+  password stays in your profile (`/auth/change-password`).
 - You cannot change the roles or members of a group that carries a role at or above your
   own, nor move an account at or above your own into or out of any group, nor change the IP
   restriction of a group that has such a member.
-- A superadmin can do all of it. Deleting an account or a group, resetting MFA and group MFA
-  enforcement stay superadmin-only.
+- You cannot create a role, or edit one, so that it permits something you are not permitted
+  yourself or ranks at or above your own; you cannot edit a role you hold; you cannot edit or
+  delete a role that ranks at or above your own.
+- A superadmin can do all of it. Deleting an account or a group, resetting MFA, group MFA
+  enforcement and defining an all-access, `*` or reveal role stay superadmin-only.
 
 A refused change answers 403 and says which rule applied. Sending an account back unchanged
 (the edit form does) is not a change. An admin therefore can no longer create or edit other
@@ -141,14 +148,33 @@ admins: a superadmin does that.
 
 Running or re-running a job template follows the rule for opening a terminal. Unless you are
 an admin or superadmin, every target host must be one you are authorized for (an approved
-access rule; view-only access does not count), and a credential you pick for a host must be
-one that rule grants there. Otherwise the run is refused with 403 (`not authorized for host
-<id>`, `credential not authorized for host <id>`); if the check itself cannot be made the
-answer is 503 and nothing runs. Schedules take no hosts or credentials from the person who
-creates them and are unchanged.
+access rule; view-only access does not count), and every credential the run uses on a host
+must be one that rule grants there: the one you pick, the template's own credential when you
+pick none, and the sudo and subject credentials the template names. Otherwise the run is
+refused with 403 (`not authorized for host <id>`, `credential not authorized for host <id>`);
+if the check itself cannot be made the answer is 503 and nothing runs. Not checked: the
+credential linked to a host itself, used when neither you nor the template name one.
+
+- A chain is checked on the hosts and credentials of every step, when it is started and again
+  before each step runs (a step that fails the check stops the chain).
+- A schedule is checked for whoever creates or edits it, and again each time it fires for
+  everyone who created or edited it. If one of them has lost access, is disabled, or nobody
+  is on record, the fire is refused: a failed run that says why, and an audit entry
+  (`job.refused`). Editors are never removed from a schedule, so re-create it to drop one.
+- Runs started by triggers, webhooks and host operations are not checked this way.
+
+Ansible's own variables (any name starting `ansible_`, such as `ansible_connection`,
+`ansible_host`, `ansible_python_interpreter`, `ansible_ssh_common_args`) decide where and how
+a play runs. Only a superadmin may put one in a template's defaults, allowed parameters or
+survey, pass one to a run or re-run, or store one in a schedule; triggers and webhooks can
+never set one. The check is repeated when the run starts: a run carrying such a variable is
+refused unless everyone who wrote or edited the template (for the template's own values), or
+everyone behind the run (for other values), is a superadmin.
 
 A template that runs on the SeyalRun server itself (`run_local`, or an Ansible play on
 `localhost` / `connection: local` / `delegate_to: localhost` / `local_action`) can be created
-or edited by a superadmin only. Templates saved earlier keep running; each run writes a
+or edited by a superadmin only. The playbook is read as YAML for this, so host lists, patterns
+such as `web,localhost` and values written as `{{ ... }}` count; a playbook that cannot be
+read as a single YAML document (custom tags such as `!vault` included) is treated the same. Templates saved earlier keep running; each run writes a
 warning to the automation-service log when someone other than a superadmin wrote or edited
 it, so they can be reviewed and saved again by a superadmin.
