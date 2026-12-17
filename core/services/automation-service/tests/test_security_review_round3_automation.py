@@ -206,7 +206,8 @@ def test_the_internal_endpoint_asks_before_the_run_row_exists():
 def _tmpl(**kw):
     base = dict(action_type="bash_script", target_host_ids=["h1"], credential_id=None, subject_credential_id=None,
                 default_params={}, chain_steps=[], script_content="", playbook_path="", created_by="u1",
-                editor_ids=["u1", "u2"])
+                editor_ids=["u1", "u2"], survey_schema={}, allowed_param_keys=[], requires_approval=False,
+                approver_role=None)
     return types.SimpleNamespace(**{**base, **kw})
 
 
@@ -226,7 +227,9 @@ def test_template_people_leg_and_change():
     assert not authz.template_changed(before, {**before, "name": "other", "enabled": False})
     for k, v in (("action_type", "ansible_playbook"), ("target_host_ids", ["h1", "h2"]), ("credential_id", "c9"),
                  ("subject_credential_id", "s9"), ("script_content", "echo 2"), ("playbook_path", "x.yml"),
-                 ("default_params", {"a": 2}), ("chain_steps", [{"template_id": "x"}])):
+                 ("default_params", {"a": 2}), ("chain_steps", [{"template_id": "x"}]),
+                 ("survey_schema", {"fields": [{"name": "x"}]}), ("allowed_param_keys", ["x"]),
+                 ("requires_approval", True), ("approver_role", "support")):
         assert authz.template_changed(before, {**before, k: v}), k
 
 

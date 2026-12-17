@@ -181,6 +181,16 @@ pub fn template_changed(a: &crate::models::Template, b: &crate::models::Template
         || a.playbook_path != b.playbook_path
         || a.default_params != b.default_params
         || a.chain_steps != b.chain_steps
+        || a.survey_schema != b.survey_schema
+        || a.allowed_param_keys != b.allowed_param_keys
+        || approval_changed(a, b)
+}
+
+pub const APPROVAL_ADMIN_ONLY: &str = "only an admin may change a template's approval settings";
+
+/// Did an edit change the template's approval gate? That is an admin's call.
+pub fn approval_changed(a: &crate::models::Template, b: &crate::models::Template) -> bool {
+    a.requires_approval != b.requires_approval || a.approver_role != b.approver_role
 }
 
 /// `param_credentials`: the credentials a run's params name, each once, in that order.
@@ -469,10 +479,11 @@ pub async fn authorize_run(s: &S, real_role: Option<&str>, user_id: &str, legs: 
     }
 }
 
-/// `run_targets`: the hosts a run is shown for: the ones recorded with it, else its template's.
-pub fn run_targets(params: &Value, template_host_ids: Option<&Value>) -> Vec<String> {
-    let recorded = params.get("_target_host_ids").filter(|v| truthy(v));
-    match recorded.or(template_host_ids.filter(|v| truthy(v))) {
+/// `run_targets`: the hosts a run is shown for: only the ones recorded with it. The template's
+/// current targets are never used (they can be edited after the run); a run with none recorded
+/// is its starter's and the admins' to see.
+pub fn run_targets(params: &Value, _template_host_ids: Option<&Value>) -> Vec<String> {
+    match params.get("_target_host_ids") {
         Some(Value::Array(a)) => a.iter().map(py_str).collect(),
         _ => vec![],
     }
@@ -683,9 +694,8 @@ mod tests {
         b.name = "other".into();
         b.description = "d".into();
         b.enabled = false;
-        b.requires_approval = true;
         assert!(!template_changed(&a, &b));
-        for f in 0..8 {
+        for f in 0..12 {
             let mut b = a.clone();
             match f {
                 0 => b.action_type = "ansible_playbook".into(),
@@ -695,7 +705,11 @@ mod tests {
                 4 => b.script_content = "echo 2".into(),
                 5 => b.playbook_path = "x.yml".into(),
                 6 => b.default_params = json!({"a": 2}),
-                _ => b.chain_steps = json!([{"template_id": "x"}]),
+                7 => b.chain_steps = json!([{"template_id": "x"}]),
+                8 => b.survey_schema = json!({"fields": [{"name": "x"}]}),
+                9 => b.allowed_param_keys = json!(["x"]),
+                10 => b.requires_approval = !b.requires_approval,
+                _ => b.approver_role = Some("support".into()),
             }
             assert!(template_changed(&a, &b), "{f}");
         }

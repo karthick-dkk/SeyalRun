@@ -1384,18 +1384,14 @@
    "template": [
     "t1"
    ],
-   "want": [
-    "t1"
-   ]
+   "want": []
   },
   {
    "params": {},
    "template": [
     "t1"
    ],
-   "want": [
-    "t1"
-   ]
+   "want": []
   },
   {
    "params": {
@@ -1434,6 +1430,13 @@
     "_target_host_ids": []
    },
    "template": [],
+   "want": []
+  },
+  {
+   "params": {},
+   "template": [
+    "t1"
+   ],
    "want": []
   }
  ]

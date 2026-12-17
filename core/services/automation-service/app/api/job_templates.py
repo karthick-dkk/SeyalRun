@@ -18,6 +18,9 @@ from app._concurrency import live_run_id
 from app._controller import SUPERADMIN_ONLY, may_save
 from app._run_authz import (
     TEMPLATE_RUN_FIELDS,
+    APPROVAL_ADMIN_ONLY,
+    approval_changed,
+    is_admin,
     RunRefused,
     authorize_run,
     chain_legs,
@@ -288,6 +291,10 @@ async def update_template(
                     tmpl.default_params, tmpl.script_content):
         raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
     _check_reserved_vars(request, tmpl.default_params, tmpl.allowed_param_keys, tmpl.survey_schema)
+    after = {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}
+    # Switching a template's approval off (or to a weaker approver) is an admin's call.
+    if approval_changed(before, after) and not is_admin(request.headers.get("X-User-Real-Role")):
+        raise HTTPException(status_code=403, detail=APPROVAL_ADMIN_ONLY)
     # An edit that changes what the template runs or where is the editor's to answer for.
     if template_changed(before, {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}):
         await _authorize_save(request, session, user_id, tmpl)

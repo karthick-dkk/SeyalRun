@@ -511,6 +511,10 @@ pub async fn update_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
         return http(403, controller::SUPERADMIN_ONLY);
     }
     check_reserved_vars(real_role.as_deref(), &t.default_params, &t.allowed_param_keys, &t.survey_schema)?;
+    // Switching a template's approval off (or to a weaker approver) is an admin's call.
+    if crate::run_authz::approval_changed(&before, &t) && !crate::run_authz::is_admin(real_role.as_deref()) {
+        return http(403, crate::run_authz::APPROVAL_ADMIN_ONLY);
+    }
     // An edit that changes what the template runs or where is the editor's to answer for.
     if crate::run_authz::template_changed(&before, &t) {
         crate::run_authz::authorize_save(&c.s, real_role.as_deref(), &user_id, &t).await?;

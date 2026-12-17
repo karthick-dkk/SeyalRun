@@ -57,7 +57,11 @@ CREDENTIAL_PARAMS = ("sudo_credential_id", "subject_credential_id", "subject_cre
 ACCOUNT_ACTIONS = ("account_push", "rotate_secret", "disable_account", "remove_account")
 # What a template edit must change for its editor to be asked again (template_changed).
 TEMPLATE_RUN_FIELDS = ("action_type", "target_host_ids", "credential_id", "subject_credential_id",
-                       "script_content", "playbook_path", "default_params", "chain_steps")
+                       "script_content", "playbook_path", "default_params", "chain_steps",
+                       "survey_schema", "allowed_param_keys", "requires_approval", "approver_role")
+# The approval gate of a template is an admin's to change (approval_changed).
+TEMPLATE_APPROVAL_FIELDS = ("requires_approval", "approver_role")
+APPROVAL_ADMIN_ONLY = "only an admin may change a template's approval settings"
 
 
 class RunRefused(Exception):
@@ -382,11 +386,17 @@ def started_by(triggered_by: object) -> str | None:
     return None
 
 
-def run_targets(params: object, template_host_ids: object) -> list[str]:
-    """The hosts a run is shown for: the ones recorded with it, else its template's."""
-    recorded = params.get("_target_host_ids") if isinstance(params, dict) else None
-    hosts = recorded or template_host_ids or []
+def run_targets(params: object, template_host_ids: object = None) -> list[str]:
+    """The hosts a run is shown for: only the ones recorded with it. The template's current
+    targets are never used: they can be edited after the run, so they say nothing about
+    where it ran. A run with none recorded is its starter's and the admins' to see."""
+    hosts = params.get("_target_host_ids") if isinstance(params, dict) else None
     return [str(h) for h in hosts] if isinstance(hosts, list) else []
+
+
+def approval_changed(before: dict, after: dict) -> bool:
+    """Did an edit change the template's approval gate (TEMPLATE_APPROVAL_FIELDS)?"""
+    return any(before.get(k) != after.get(k) for k in TEMPLATE_APPROVAL_FIELDS)
 
 
 def may_see_run(user_id: str, triggered_by: object, targets: list, allowed_host_ids) -> bool:
