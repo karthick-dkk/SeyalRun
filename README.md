@@ -48,7 +48,7 @@ inside Zabbix as a frontend module.
 - Modules to switch whole areas off, and a Zabbix frontend module that embeds
   SeyalRun in the Zabbix UI
 - Agentless self-monitoring with ready-made Zabbix 7.0 and 8.0 templates
-- **New in 4.2 (preview):** every backend service rewritten in Rust and
+- **New in 4.2 (release candidate):** every backend service rewritten in Rust and
   shipped as a small distroless image. Behaviour is checked against the
   previous implementation by parity suites
 
@@ -115,15 +115,15 @@ follows the newest stable release:
 SEYALRUN_VERSION=4.0.0 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-**Try the 4.2 preview (Rust services).** It's a pre-release, so use it on a
-test machine:
+**Try the 4.2 release candidate (Rust services).** It's a pre-release, so use
+it on a test or pilot machine:
 
 ```sh
-SEYALRUN_VERSION=4.2.0-alpha.12 \
-  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-alpha.12/install.sh | bash
+SEYALRUN_VERSION=4.2.0-rc.1 \
+  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.1/install.sh | bash
 ```
 
-Current stable release: **v4.0.0**. Latest preview: **v4.2.0-alpha.12**.
+Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.1**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
