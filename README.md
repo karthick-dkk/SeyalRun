@@ -1,51 +1,152 @@
 # [SeyalRun](https://seyalrun.com/)
 
-A standalone PAM and Automation platform for your server fleet. 
-
 <img width="2834" height="1630" alt="image" src="https://github.com/user-attachments/assets/68872c8c-c21c-4da1-a950-c42e9ea68190" />
 
-## Quick Deploy
+Privileged access management (PAM) and automation for a Linux server fleet,
+in one self-hosted platform. Operators reach servers through a recorded,
+policy-checked browser terminal. Admins grant time-boxed access, run Ansible
+and shell automation, patch hosts in waves and keep servers on policy. Every
+action lands in a tamper-evident audit log. It runs on its own, and can sit
+inside Zabbix as a frontend module.
 
-Pulls prebuilt images from Docker Hub (`docker.io/karthickdk02/seyalrun-*`) —
-no source checkout, no local build required.
+## Highlights
+
+**Privileged access**
+- Browser SSH terminal with full session recording and playback, plus live
+  watch and takeover of running sessions
+- Time-boxed host access requests with approval. A superadmin's own request is
+  approved on the spot and audited as such
+- Per-host authorizations covering the account, credential, SFTP, upload and
+  download, each enforced per operation
+- Command filters that block a command or ask the operator to confirm it
+- Zones and gateway hops for hosts behind jump servers
+- Host groups and `key=value` tags, with tag-based access
+
+**Credential vault**
+- Passwords and SSH keys encrypted with AES-256-GCM. The master key comes from
+  one of three providers: environment, sealed, or HashiCorp Vault Transit
+- Account push, secret rotation, disable and remove as built-in jobs
+- Secrets are never returned by the API, and they're masked in job output
+
+**Automation**
+- Job templates for Ansible playbooks and shell scripts, with surveys,
+  parameter allowlists, dry runs (`--check`/`--diff`) and approval gates
+- Schedules, multi-step chains and re-runs
+- Zabbix trigger bindings and signed webhooks to start runs from events
+
+**Compliance and patching**
+- Vulnerability findings per host from signed feeds, and security-update counts
+- Patch rollouts in waves inside maintenance windows, with pre- and
+  post-checks, mirrors and package proxies
+- Server policy for local accounts, sudoers and sshd, with drift reports and
+  optional fixing
+- Change requests with approval by mail
+
+**Platform**
+- AI agents and MCP: an MCP server whose tools act with a scoped personal
+  token, so an agent never gets more than the person who issued it
+- Modules to switch whole areas off, and a Zabbix frontend module that embeds
+  SeyalRun in the Zabbix UI
+- Agentless self-monitoring with ready-made Zabbix 7.0 and 8.0 templates
+- **New in 4.2 (release candidate):** every backend service rewritten in Rust and
+  shipped as a small distroless image. Behaviour is checked against the
+  previous implementation by parity suites
+
+## Security features
+
+- **One way in.** Only the edge proxy (nginx, TLS) is published. Every other
+  service is internal and accepts a request only with a short-lived service
+  token. The gateway signs the caller's identity, bound to the request's
+  method and path, and services drop identity headers that aren't signed.
+- **Least privilege that holds.** Built-in roles rank superadmin, admin,
+  support, user, and custom roles are ranked by what they grant. Nobody can
+  grant a role at or above their own, or change the password, email, roles or
+  MFA of an account at or above their own. Decisions use the caller's roles
+  from the database, never a forwarded header.
+- **Host access is checked everywhere.** Terminal sessions, template runs,
+  re-runs, chain steps, schedules and person-started triggers all require a
+  grant on every target host and on the credential used. Template authors and
+  editors are checked too.
+- **Automation can't reach the platform.** Executors start from an
+  allowlisted environment with no keys or database passwords. Anything that
+  would run on the SeyalRun server itself (local connections, `localhost`
+  plays, `ansible_*` connection variables) is reserved for superadmins.
+- **Strong sign-in.** TOTP MFA with replay protection and a failure lockout;
+  per-user and per-IP login lockout with admin unlock; login ACLs by IP;
+  optional single session.
+- **Scoped API tokens.** Personal access tokens carry per-domain scopes,
+  expire after at most 90 days by default (`PAT_MAX_LIFETIME_DAYS`), and pass
+  the same IP and ACL checks as a login. They can never read secrets or
+  administer access.
+- **Separation of duties.** Job and change-request approvals can't be given
+  by the requester, and only an admin can change a template's approval settings.
+- **Tamper-evident audit.** The audit log is a SHA-256 hash chain, and the
+  database refuses UPDATE and DELETE on it. The UI verifies the chain when
+  you open it.
+- **Hardened runtime.** Images run as non-root with no Linux capabilities.
+  Redis requires a password, rate limits are keyed on the real client IP,
+  SMTP certificates are verified and logs redact secrets. CI scans every change
+  with Semgrep and Trivy.
+
+## Installation
+
+### Docker (recommended)
+
+You need Linux (amd64 or arm64) with Docker and the Compose plugin. The installer pulls prebuilt images from Docker Hub
+(`docker.io/karthickdk02/seyalrun-*`), so no build is needed:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-This installs into `./seyalrun`, generates a `.env` with random secrets, a
-self-signed TLS cert, brings up a Dockerized Postgres, runs migrations, seeds
-the superadmin account, and starts every service. Takes a few minutes on
-first run (image pulls); safe to re-run (an existing `.env`/cert/database is
-reused, not overwritten).
+It installs into `./seyalrun`, generates a `.env` with random secrets and a
+self-signed TLS certificate, and starts Postgres. It then runs every migration,
+creates the first administrator and starts the stack. The first run takes a
+few minutes for image pulls. It's safe to re-run: an existing `.env`,
+certificate and database are kept.
 
-**Pin the version for anything you care about.** The installer defaults to
-`:latest`, which follows the newest *stable* release (a pre-release such as
-`v2.0.0-beta` publishes only its own tag and never moves `:latest`). For a
-system that has to answer "what was running on this date", set an immutable
-version instead:
+When it finishes, open `https://<host>:8443/` and sign in with the username
+and password the installer prints.
+
+**Pin the version for anything you care about.** The default `latest`
+follows the newest stable release:
 
 ```sh
 SEYALRUN_VERSION=4.0.0 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-Current release: **v4.0.0**. Images are published for `linux/amd64` and
-`linux/arm64`.
+**Try the 4.2 release candidate (Rust services).** It's a pre-release, so use
+it on a test or pilot machine:
 
-New in 4.0: a master key for the credential vault with three providers
-(`env`, `sealed`, and HashiCorp Vault Transit; see [docs/VAULT.md](docs/VAULT.md)),
-Modules to switch whole parts of SeyalRun off (admin page and `seyalrunctl
-modules`), and bare-metal `.deb`/`.rpm` packages that run SeyalRun as systemd
-services (see [docs/BAREMETAL.md](docs/BAREMETAL.md)).
+```sh
+SEYALRUN_VERSION=4.2.0-rc.1 \
+  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.1/install.sh | bash
+```
 
-New in 3.0: patching (rollouts in waves inside maintenance windows, pre- and
-post-checks, mirrors and package proxies), security findings per host, host
-tags and tag-based access, on-server policy (local accounts, sudoers, sshd),
-change requests with approval by mail, and IST as the default time zone. See
-[docs/PATCHING.md](docs/PATCHING.md), [docs/POLICY.md](docs/POLICY.md) and
-[docs/CHANGE-MANAGEMENT.md](docs/CHANGE-MANAGEMENT.md).
+Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.1**.
+Images are published for `linux/amd64` and `linux/arm64`.
 
-### Upgrade (for example 3.0.x to 4.0.0)
+### Your own database
+
+Set `SEYALRUN_DB_HOST` (plus user and password) and the installer uses your
+Postgres or MySQL instead of starting one. It creates the databases and
+imports the schema there. See [Installer options](#installer-options) below.
+
+### Bare metal (.deb / .rpm)
+
+The packages install every service as a systemd unit behind the
+distribution's nginx. You provide PostgreSQL (or MySQL) and Redis.
+
+```sh
+sudo apt install ./seyalrun_4.0.0_amd64.deb      # Debian / Ubuntu
+sudo dnf install ./seyalrun-4.0.0-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
+sudo seyalrunctl setup
+```
+
+See [docs/BAREMETAL.md](docs/BAREMETAL.md) for requirements, unattended setup
+and upgrades.
+
+### Upgrade
 
 Back up first (`ops/backup-db.sh`, or a dump of the Dockerized Postgres), then
 re-run the installer in the same directory with the new version:
@@ -55,15 +156,24 @@ SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.0.0 \
   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-An existing `.env` means upgrade: the installer fetches the new release's
-compose files (keeping each old one as `<file>.prev`), keeps your `.env`, TLS
-certificate and data, creates any database the new release adds (3.0 adds
-`seyalrun_posture`), runs every migration and restarts the stack. Accounts and
-passwords stay as they are. `seyalrunctl update` only pulls new images for the
-same compose file, so use the installer for a release that adds services.
-<img width="2842" height="1622" alt="image" src="https://github.com/user-attachments/assets/1ca5e5cf-fad5-4964-8224-0ac56c62bff8" />
+An existing `.env` means upgrade. The installer:
+- fetches the new release's compose files, keeping each old one as `<file>.prev`;
+- keeps your `.env`, TLS certificate and data;
+- creates any database the new release adds;
+- runs every migration and restarts the stack.
 
-# Repository layout
+Accounts and passwords stay as they are. `seyalrunctl update` only pulls new
+images for the same compose files, so use the installer for a release that adds
+services.
+
+### From source
+
+For development, or to change the code, follow [Quickstart](#quickstart)
+below, which builds the images from this checkout.
+
+<img width="2842" height="1622" alt="SeyalRun screenshot" src="https://github.com/user-attachments/assets/1ca5e5cf-fad5-4964-8224-0ac56c62bff8" />
+
+## Repository layout
 
 SeyalRun is a standalone SSH PAM + Automation platform. Integrations with other
 systems are optional modules, not part of the product's core.
@@ -82,11 +192,14 @@ security/     scanning rules enforced by CI
 discovered from `app/plugins/<axis>/` at startup — so a deployment that does not
 use an integration never even imports its code.
 
-# Documentation
-Please refer to [seyalrun.com](https://seyalrun.com/)
+## Documentation
+
+Full documentation is at [seyalrun.com](https://seyalrun.com/), and topic guides are in [docs/](docs/).
+
+## Installer options
 
 Every choice has a default and can be overridden by exporting a variable
-before running the command above:
+before running the installer:
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -120,11 +233,11 @@ see [Quickstart](#quickstart) below, which uses `docker compose ... --build`
 against this checkout. The same local-DB setup (`ops/init-db.sh`) is shared
 by both paths.
 
+## Architecture notes
 
 - **edge-proxy** is the *only* service published to the host (HTTP redirect
   on `EDGE_HTTP_PORT`, TLS on `EDGE_HTTPS_PORT`).
-- **identity-service** and **inventory-service** are internal-only — every
-  call from api-gateway carries a short-lived `X-Service-Token` (HS256,
+- **Every other service** is internal-only. Every call from api-gateway carries a short-lived `X-Service-Token` (HS256,
   `SERVICE_JWT_SECRET`) that they verify before doing any work.
 - **redis** holds sessions, elevation flags, rate limits and lockout counters, and
   requires a password (`REDIS_PASSWORD`, generated by `install.sh`).
@@ -132,7 +245,6 @@ by both paths.
   (`/webhook/zabbix/monitor`, served by zabbix-integration-service through
   edge-proxy) that fans out to every service's `/health` and `/metrics` —
   no sidecar container and no Docker-socket exposure.
-
 
 ## Quickstart
 
@@ -186,17 +298,23 @@ by both paths.
    — `ops/init-db.sh` only creates the databases and imports the identity/
    inventory schema; every service's tables come from its own migrations):
 
+   The service images are Rust binaries with no Python, so migrations run
+   from the one-shot `migrate` image (`core/services/migrate`), which holds
+   every service's migrations. It sits behind a compose profile, so `up`
+   neither builds nor starts it:
+
    ```sh
+   docker compose build migrate      # rebuild after pulling new migrations
    for svc in identity-service inventory-service terminal-service automation-service \
               recording-service zabbix-integration-service metrics-service posture-service; do
-     docker compose run --rm --no-deps "$svc" python -m alembic upgrade head
+     docker compose run --rm --no-deps -T migrate "$svc"
    done
    ```
 
 5. **Seed the superadmin user**:
 
    ```sh
-   docker compose run --rm --no-deps identity-service python -m app.seed
+   docker compose run --rm --no-deps --entrypoint /identity-service identity-service --seed
    ```
 
    If `SEED_ADMIN_PASSWORD` is unset in `.env`, a random password is
