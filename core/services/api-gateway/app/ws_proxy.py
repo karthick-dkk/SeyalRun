@@ -103,7 +103,9 @@ async def ws_gateway(websocket: WebSocket, path: str):
     }
     if identity.get("kiosk_host_id"):
         extra_headers["X-Kiosk-Host-Id"] = identity["kiosk_host_id"]
-    extra_headers.update(gateway_identity_header(audience, extra_headers, settings.gateway_signing_key))
+    # A WebSocket upgrade is a GET of the upstream path (L-6).
+    extra_headers.update(gateway_identity_header(audience, extra_headers, settings.gateway_signing_key,
+                                                 "GET", f"/ws/{path}"))
 
     sid = path.split("/")[-1][:8]  # short session-id prefix for log correlation
 

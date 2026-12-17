@@ -33,7 +33,9 @@ import httpx
 import jwt
 import redis as redis_sync
 
-from libs.servicetoken.gateway import gateway_identity_header
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 from libs.servicetoken.reader import read_audience
 from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, mint_signed
 
@@ -314,6 +316,11 @@ class Phase:
             hosts=["h1"], created="2026-01-01T00:00:53+00:00")
         tpl("t-denyhost", "Host nobody is granted", "bash_script", default_params=L, script="echo deny", hosts=["deny-1"],
             created="2026-01-01T00:00:54+00:00")
+        # third round: remote templates (no run_local, so the controller rule does not answer first)
+        tpl("t-r3-deny", "Remote on a host nobody is granted", "bash_script", script="echo r3", hosts=["deny-1"], created="2026-01-01T00:00:58+00:00")
+        tpl("t-r3-ok", "Remote on a granted host", "bash_script", script="echo r3", hosts=["h1"], created="2026-01-01T00:00:59+00:00")
+        tpl("t-r3-pin", "Remote with a credential nobody is granted", "bash_script", script="echo r3", hosts=["h1"], cred="c-deny-9",
+            created="2026-01-01T00:01:00+00:00")
         tpl("t-chain-pin", "Chain with a pinned credential", "chain", chain=[st("t-ok"), st("t-pin")], created="2026-01-01T00:00:55+00:00")
         tpl("t-chain-deny", "Chain reaching another host", "chain", chain=[st("t-denyhost", True)], created="2026-01-01T00:00:56+00:00")
         tpl("t-ans-res", "Playbook letting ansible_port through", "ansible_playbook", allowed=["ansible_port", "msg"],
@@ -762,6 +769,67 @@ def scenario(p: Phase):
         MUST[n] = (400, ["only a superadmin may set Ansible connection variables (ansible_*): ansible_port"], ["run_id"])
     for n in ("reserved: an unparsable playbook is the server's", "reserved: a host list naming localhost"):
         MUST[n] = (403, ["only a superadmin may save a template that runs on the SeyalRun server"], [])
+
+    # third review round (alpha.12): the host's own credential, who saved the template, who may see a run
+    R("authz3: host's own credential not granted", "POST", run("t-ok"), OPER(), {"target_host_ids": ["h1", "h-linkdeny-1"]})
+    R("authz3: a chosen credential replaces the host's own", "POST", run("t-h2"), OPER(),
+      {"target_host_ids": ["h-linkdeny-1"], "credential_mode": "all", "credential_id": "c1", "dry_run": True})
+    R("authz3: admin is not held to the host's own credential", "POST", run("t-h2"), ADMIN(), {"target_host_ids": ["h-linkdeny-1"], "dry_run": True})
+    R("authz3: inventory cannot name the host's credential", "POST", run("t-ok"), OPER(), {"target_host_ids": ["h-invdown-1"]})
+    NEWT = lambda name, **kw: {"project_id": "prj-a1", "name": name, "action_type": "bash_script", "script_content": "echo r3", **kw}  # noqa: E731
+    R("save: non-admin points a template at a host it lacks", "POST", T, SUPPORT(), NEWT("r3 a", target_host_ids=["h1", "deny-1"]))
+    R("save: non-admin with no grant at all", "POST", T, H("user-nohost-5", "admin", real="support"), NEWT("r3 b", target_host_ids=["h1"]))
+    R("save: non-admin pins a credential it lacks", "POST", T, SUPPORT(), NEWT("r3 c", target_host_ids=["h1"], credential_id="c-deny-3"))
+    R("save: non-admin names a sudo credential it lacks", "POST", T, SUPPORT(),
+      NEWT("r3 d", target_host_ids=["h1"], default_params={"sudo_credential_id": "c-deny-4"}))
+    R("save: non-admin chains a step it could not run", "POST", T, SUPPORT(),
+      {"project_id": "prj-a1", "name": "r3 e", "action_type": "chain", "chain_steps": [{"template_id": "t-denyhost"}]})
+    R("save: identity down", "POST", T, H("user-authzdown-3", "admin", real="support"), NEWT("r3 f", target_host_ids=["h1"]))
+    R("save: non-admin with the grants", "POST", T, SUPPORT(), NEWT("r3 g", target_host_ids=["h1", "h2"], credential_id="c1"))
+    R("save: non-admin, no hosts, nothing to check", "POST", T, H("user-nohost-5", "admin", real="support"), NEWT("r3 h"))
+    R("save: admin is not checked", "POST", T, ADMIN(), NEWT("r3 i", target_host_ids=["deny-1"], credential_id="c-deny-3"))
+    R("save: non-admin edits the hosts to one it lacks", "PUT", f"{T}/t-r3-ok", SUPPORT(), {"target_host_ids": ["deny-2"]})
+    R("save: non-admin edits the script of a template on hosts it lacks", "PUT", f"{T}/t-r3-deny", SUPPORT(), {"script_content": "echo mine"})
+    R("save: non-admin edits the params of a template with a credential it lacks", "PUT", f"{T}/t-r3-pin", SUPPORT(), {"default_params": {"x": 1}})
+    R("save: non-admin renames a template on hosts it lacks", "PUT", f"{T}/t-r3-deny", SUPPORT(), {"name": "Renamed by support"})
+    R("save: admin edits the script", "PUT", f"{T}/t-r3-deny", ADMIN(), {"script_content": "echo deny"})
+    for n in ("save: non-admin points a template at a host it lacks", "save: non-admin chains a step it could not run",
+              "save: non-admin edits the script of a template on hosts it lacks"):
+        MUST[n] = (403, ["not authorized for host deny-1"], ["created_at", "updated_at"])
+    MUST["save: non-admin with no grant at all"] = (403, ["not authorized for host h1"], ["created_at"])
+    for n in ("save: non-admin pins a credential it lacks", "save: non-admin names a sudo credential it lacks",
+              "save: non-admin edits the params of a template with a credential it lacks"):
+        MUST[n] = (403, ["credential not authorized for host h1"], ["created_at", "updated_at"])
+    MUST["save: identity down"] = (503, ["host authorization could not be checked"], ["created_at"])
+    MUST["save: non-admin with the grants"] = (201, ["r3 g"], [])
+    MUST["save: non-admin, no hosts, nothing to check"] = (201, ["r3 h"], [])
+    MUST["save: admin is not checked"] = (201, ["r3 i"], [])
+    MUST["save: non-admin edits the hosts to one it lacks"] = (403, ["not authorized for host deny-2"], ["updated_at"])
+    MUST["save: non-admin renames a template on hosts it lacks"] = (200, ["Renamed by support"], [])
+    MUST["save: admin edits the script"] = (200, ["echo deny"], [])
+    MUST["authz3: host's own credential not granted"] = (403, ["credential not authorized for host h-linkdeny-1"], ["run_id"])
+    MUST["authz3: a chosen credential replaces the host's own"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz3: admin is not held to the host's own credential"] = (202, ["run_id"], ["not authorized"])
+    MUST["authz3: inventory cannot name the host's credential"] = (503, ["could not be checked"], ["run_id"])
+    # M-2: a non-admin sees the runs it started and the runs on hosts it holds a grant for
+    NOHOST6 = lambda: H("user-nohost-6", "operator")           # noqa: E731
+    R("see: list for a non-admin with no grant", "GET", J, NOHOST6())
+    R("see: another's run on a host without a grant", "GET", f"{J}/seed-done-hosts", NOHOST6())
+    R("see: another's run with no hosts", "GET", f"{J}/seed-done", NOHOST6())
+    R("see: another's run on a granted host", "GET", f"{J}/seed-done-hosts", H("user-7", "operator"))
+    R("see: admin sees every run", "GET", f"{J}/seed-done-hosts", H("admin-nohost-2", "admin"))
+    R("see: vouched admin is still a non-admin", "GET", f"{J}/seed-done-hosts", H("user-nohost-6", "admin", real="support"))
+    R("see: identity down", "GET", f"{J}/seed-done-hosts", H("user-authzdown-4", "operator"))
+    R("see: identity down, list", "GET", J, H("user-authzdown-4", "operator"))
+    R("see: a missing run", "GET", f"{J}/no-such-run", NOHOST6())
+    for n in ("see: another's run on a host without a grant", "see: another's run with no hosts", "see: vouched admin is still a non-admin",
+              "see: a missing run"):
+        MUST[n] = (404, ["Not Found"], ["triggered_by", "output_lines"])
+    MUST["see: list for a non-admin with no grant"] = (200, [], ["seed-done", "triggered_by"])
+    MUST["see: another's run on a granted host"] = (200, ["triggered_by"], [])
+    MUST["see: admin sees every run"] = (200, ["triggered_by"], [])
+    for n in ("see: identity down", "see: identity down, list"):
+        MUST[n] = (503, ["could not be checked"], ["triggered_by"])
 
     # ------------------------------------------------------------ rerun
     RR = lambda r: f"{J}/{r}/rerun"  # noqa: E731

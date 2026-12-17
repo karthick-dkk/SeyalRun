@@ -153,11 +153,42 @@ pub fn downstream_role(roles: &[String], method: &str, seg: &str) -> String {
     if roles.iter().any(|r| r == "admin") {
         return "admin".into();
     }
-    if seg == "ssh" {
+    // The always-allowed segments never elevate: every signed-in caller may write there, so
+    // no role decided anything and there is nothing to vouch for (4.2 security review L-4).
+    if seg == "ssh" || ALWAYS.contains(&seg) {
         return primary_role(roles);
     }
     if method != "GET" {
         return "admin".into();
     }
     primary_role(roles)
+}
+
+#[cfg(test)]
+mod downstream_role_tests {
+    use super::*;
+
+    fn r(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// 4.2 security review L-4, the same table as core/tests/test_security_review_round3_gateway.py.
+    #[test]
+    fn always_allowed_segments_never_vouch_admin() {
+        for seg in ["auth", "notifications", "ssh"] {
+            for method in ["POST", "PUT", "PATCH", "DELETE", "GET"] {
+                for roles in [r(&["user"]), r(&["support"]), r(&["operator"]), r(&["user", "support"])] {
+                    let got = downstream_role(&roles, method, seg);
+                    assert_ne!(got, "admin", "{method} {seg} {roles:?}");
+                    assert_eq!(got, primary_role(&roles), "{method} {seg} {roles:?}");
+                }
+            }
+        }
+        // real admins are still admins there
+        assert_eq!(downstream_role(&r(&["admin"]), "POST", "notifications"), "admin");
+        assert_eq!(downstream_role(&r(&["user", "superadmin"]), "POST", "auth"), "superadmin");
+        // an authorized write elsewhere is still vouched for, and a read keeps the real role
+        assert_eq!(downstream_role(&r(&["support"]), "POST", "hosts"), "admin");
+        assert_eq!(downstream_role(&r(&["support"]), "GET", "hosts"), "support");
+    }
 }

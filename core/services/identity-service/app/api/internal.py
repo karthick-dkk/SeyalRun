@@ -815,6 +815,13 @@ async def verify_token(payload: TokenVerifyRequest, session: AsyncSession = Depe
         user = user_result.scalar_one_or_none()
         if user is None or not user.is_active:
             return TokenVerifyResponse(valid=False)
+        # A token is held to its owner's login IP restrictions (their own and their
+        # groups'), like a password login (review L-2). With a restriction in force
+        # and no address given, the answer is no.
+        from ..grouppolicy import ip_login_allowed
+        if not await ip_login_allowed(session, user, payload.client_ip or ""):
+            logger.warning("api token %s refused: caller address is outside its owner's IP restrictions", token.id)
+            return TokenVerifyResponse(valid=False)
 
         # PAT role = effective primary role (group-aware), not the legacy role_id.
         from ..rbacresolve import effective_roles

@@ -829,8 +829,9 @@ async fn tokens_verify(s: S, r: Req) -> HResult {
     authdeps::require_service_token(&s, &r)?;
     let mut f = Fields::new(fapi::body_object(&body)?);
     let token = f.req_str("token", None, None);
+    let client_ip = f.opt_str("client_ip");
     f.done()?;
-    let token = token.unwrap();
+    let (token, client_ip) = (token.unwrap(), client_ip.unwrap().unwrap_or_default());
     if !token.starts_with("sr_") {
         return util::ok(200, &token_invalid());
     }
@@ -862,6 +863,12 @@ async fn tokens_verify(s: S, r: Req) -> HResult {
         let Some(user) = user.filter(|u| u.is_active) else {
             return util::ok(200, &token_invalid());
         };
+        // A token is held to its owner's login IP restrictions, like a password login (review
+        // L-2). With a restriction in force and no address given, the answer is no.
+        if !rbac::ip_login_allowed(&s, &user.id, user.ip_restriction_enabled, &user.allowed_ips_list(), &client_ip).await? {
+            tracing::warn!("api token {id} refused: caller address is outside its owner's IP restrictions");
+            return util::ok(200, &token_invalid());
+        }
         let eff = rbac::effective_roles(&s, &user.id).await?;
         let role = if eff.is_empty() { "user".to_string() } else { sr_rbaccore::primary_role(&eff) };
         let scopes: Option<Value> = t.try_get("scopes")?;

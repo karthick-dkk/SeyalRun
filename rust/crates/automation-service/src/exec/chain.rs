@@ -8,7 +8,7 @@ use crate::approval::{
     any_production_hosts, deciders, people_waiver, without_internal, PRODUCTION, TEMPLATE, WAIVER_PARAM,
 };
 use crate::attribution::ACCOUNTABLE_PARAM;
-use crate::run_authz::{authorize_people, Leg};
+use crate::run_authz::{authorize_people, template_people, without, Leg};
 use crate::models::{get_template, get_run, insert_run, Template};
 use crate::params::template_code_params;
 use crate::pyval::{py_repr, py_str, truthy};
@@ -123,6 +123,18 @@ impl Executor for ChainExecutor {
                 None => step_templates.push((tid, t)),
             }
         }
+        // Whoever wrote or edited the chain put these steps in it.
+        let chain_authors: Vec<String> = match &parent_run_id {
+            Some(pid) => match get_run(&s.db, pid).await.map_err(|_| unhandled("run lookup"))? {
+                Some(parent) => get_template(&s.db, &parent.job_template_id)
+                    .await
+                    .map_err(|_| unhandled("template lookup"))?
+                    .map(|t| template_people(&t))
+                    .unwrap_or_default(),
+                None => vec![],
+            },
+            None => vec![],
+        };
         let all_step_host_ids: Vec<Value> = step_templates
             .iter()
             .filter_map(|(_, t)| t.as_ref())
@@ -254,21 +266,42 @@ impl Executor for ChainExecutor {
             // held to each step as to a run of their own (run_authz), asked now: the step
             // template may have changed since the chain was started.
             let tb = req.triggered_by.as_deref().unwrap_or("");
+            let leg = Leg {
+                target_host_ids: target_host_ids.clone(),
+                mode: Some("default".into()),
+                pinned_credential_id: step_tmpl.credential_id.clone().map(Value::String),
+                params: Some(Value::Object(stored.clone())),
+                action_type: Some(step_tmpl.action_type.clone()),
+                ..Default::default()
+            };
+            let mut asked: Vec<String> = vec![];
             if tb.starts_with("user:") || tb.starts_with("schedule:") {
-                let leg = Leg {
-                    target_host_ids: target_host_ids.clone(),
-                    mode: Some("default".into()),
-                    pinned_credential_id: step_tmpl.credential_id.clone().map(Value::String),
-                    params: Some(Value::Object(stored.clone())),
-                    ..Default::default()
-                };
-                if let Err((_, detail)) = authorize_people(s, &w.decided_by, &[leg]).await {
+                asked = w.decided_by.clone();
+                if let Err((_, detail)) = authorize_people(s, &w.decided_by, &[leg.clone()]).await {
                     publish
                         .line(format!("[error] step {i}: '{}' {detail} \u{2014} chain stopped", step_tmpl.name))
                         .await;
                     return Ok(RunResult::new(
                         false,
                         "a chain step is not authorized for whoever started the chain \u{2014} blocked",
+                        Some(1),
+                    ));
+                }
+            }
+            // Whatever started the chain (an admin, a trigger): the step runs on hosts its
+            // template's author and editors chose, in a chain its author and editors put it in.
+            // They are held to the step too.
+            let mut authors = chain_authors.clone();
+            authors.extend(without(&template_people(&step_tmpl), &chain_authors));
+            let authors = without(&authors, &asked);
+            if !authors.is_empty() {
+                if let Err((_, detail)) = authorize_people(s, &authors, &[leg]).await {
+                    publish
+                        .line(format!("[error] step {i}: '{}' {detail} \u{2014} chain stopped", step_tmpl.name))
+                        .await;
+                    return Ok(RunResult::new(
+                        false,
+                        "a chain step is not authorized for whoever wrote it \u{2014} blocked",
                         Some(1),
                     ));
                 }

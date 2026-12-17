@@ -36,9 +36,13 @@ async def _svc_get(service_url: str, path: str, settings=None, timeout: float = 
     token = mint("api-gateway", audience, settings.service_jwt_secret)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            headers = {"X-Service-Token": token, "X-User-Id": "__system__", "X-User-Role": "admin"}
+            # The real role too: services decide what a caller may READ from it (a non-admin
+            # sees only its own job runs), and these are the gateway's own dashboard counts.
+            headers = {"X-Service-Token": token, "X-User-Id": "__system__", "X-User-Role": "admin",
+                       "X-User-Real-Role": "admin"}
             from libs.servicetoken.gateway import gateway_identity_header
-            headers.update(gateway_identity_header(audience, headers, settings.gateway_signing_key))
+            headers.update(gateway_identity_header(audience, headers, settings.gateway_signing_key,
+                                                   "GET", f"/api/v1{path}".split("?", 1)[0]))
             resp = await client.get(f"{service_url}/api/v1{path}", headers=headers)
         if resp.status_code == 200:
             return resp.json()

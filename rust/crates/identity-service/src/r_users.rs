@@ -536,8 +536,11 @@ async fn update_user(s: S, r: Req) -> HResult {
         || allowed.as_ref().is_some_and(|l| *l != user.allowed_ips_list())
         || ipr.is_some_and(|x| x != user.ip_restriction_enabled)
         // The mail address receives the account's one-time codes; single-session and the
-        // service-account flag change how it may sign in. display_name is shown only.
+        // service-account flag change how it may sign in. The display name is what approvers,
+        // mail and the audit trail show for the account: renaming one at or above your own rank
+        // is impersonation material, refused like the rest.
         || email.as_ref().is_some_and(|e| *e != user.email)
+        || display.as_ref().is_some_and(|d| *d != user.display_name)
         || single.is_some_and(|x| x != user.single_session_enabled)
         || is_sa.is_some_and(|x| x != user.is_service_account)
     {
@@ -1266,7 +1269,7 @@ mod tests {
         // the rank comes from sr-rbaccore, one rule for both languages
         assert!(x.contains("sr_rbaccore::role_rank(") || x.contains("role_rank("));
         assert_eq!(DENY_GRANT, "you may not assign a role at or above your own");
-        assert_eq!(DENY_TARGET, "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own");
+        assert_eq!(DENY_TARGET, "you may not change the roles, password, name, email, active flag, MFA, session or IP settings of an account whose role is at or above your own");
         assert_eq!(DENY_ROLE_RANK, "you may not change or delete a role at or above your own");
         assert_eq!(DENY_ROLE_OWN, "you may not change a role you hold yourself");
         assert_eq!(DENY_ROLE_PERMS, "you may not define a role that grants permissions you do not hold yourself");
@@ -1274,7 +1277,7 @@ mod tests {
         let u = body("update_user");
         let at = u.find("guard_target(&s, &uid, &real)").unwrap();
         for field in ["pw_truthy", "roles_change", "role_id_change", "is_active.is_some_and", "allowed.as_ref()", "ipr.is_some_and",
-                      "email.as_ref().is_some_and", "single.is_some_and", "is_sa.is_some_and"] {
+                      "email.as_ref().is_some_and", "display.as_ref().is_some_and", "single.is_some_and", "is_sa.is_some_and"] {
             assert!(u[..at].contains(field), "{field} is not rank-guarded");
         }
         assert_eq!(DENY_GROUP, "you may not change the roles or members of a group that carries a role at or above your own");

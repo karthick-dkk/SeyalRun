@@ -28,7 +28,9 @@ from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
 from libs.servicetoken import mint  # noqa: E402
-from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 
 SVC = "automation-service"
 FAILS = 0
@@ -350,7 +352,8 @@ def ws_connect(base, path, headers, timeout=15):
     s = socket.create_connection((h, int(p)), timeout=timeout)
     s.settimeout(timeout)
     key = base64.b64encode(os.urandom(16)).decode()
-    extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    import gwbind
+    extra = "".join(f"{k}: {v}\r\n" for k, v in gwbind.bound(headers, "GET", path).items())
     s.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
               f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n".encode())
     buf = b""
@@ -599,6 +602,8 @@ SCH_STUB = {
     "/api/v1/internal/hosts/check-production": J({"production_host_ids": ["h-prod"]}),
     # a non-admin author is held to the hosts the schedule runs on, at every fire (run_authz)
     "/api/v1/internal/authz/host-ids": J({"host_ids": ["h-prod"]}),
+    # ...and to the host's own linked credential (alpha.12): these hosts have none
+    "/api/v1/credentials": J([]),
 }
 SCH_STUB_BAD = {**SCH_STUB, "/api/v1/internal/hosts/check-production": {"status": 200, "body": "nope"}}
 

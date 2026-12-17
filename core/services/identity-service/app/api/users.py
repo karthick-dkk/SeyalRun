@@ -131,7 +131,7 @@ def _guard_group_mfa_enforce(current: bool, new: bool, actor_role: str) -> None:
 # Ranks: libs.rbaccore.role_rank (superadmin > admin > support > user; a custom role
 # ranks by what its stored document grants, never by its name).
 _DENY_GRANT = "you may not assign a role at or above your own"
-_DENY_TARGET = ("you may not change the roles, password, email, active flag, MFA, session or IP settings "
+_DENY_TARGET = ("you may not change the roles, password, name, email, active flag, MFA, session or IP settings "
                 "of an account whose role is at or above your own")
 _DENY_ROLE_RANK = "you may not change or delete a role at or above your own"
 _DENY_ROLE_OWN = "you may not change a role you hold yourself"
@@ -698,8 +698,11 @@ async def update_user(
             or (payload.ip_restriction_enabled is not None
                 and payload.ip_restriction_enabled != user.ip_restriction_enabled)
             # The mail address receives the account's one-time codes; single-session and the
-            # service-account flag change how it may sign in. display_name is shown only.
+            # service-account flag change how it may sign in. The display name is what
+            # approvers, mail and the audit trail show for the account: renaming one at or
+            # above your own rank is impersonation material, refused like the rest.
             or (payload.email is not None and payload.email != user.email)
+            or (payload.display_name is not None and payload.display_name != user.display_name)
             or (payload.single_session_enabled is not None
                 and payload.single_session_enabled != user.single_session_enabled)
             or (payload.is_service_account is not None

@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from libs.servicetoken import mint
 
+from . import clientip
 from . import http as _http
 from . import platform_settings
 from .config import get_settings
@@ -242,7 +243,8 @@ async def verify_pat(token: str) -> dict:
     try:
         resp = await _http.client.post(
             f"{settings.identity_service_url}/api/v1/internal/tokens/verify",
-            json={"token": token},
+            # the caller's address: a token is held to its owner's login IP restrictions
+            json={"token": token, "client_ip": clientip.current.get()},
             headers={"X-Service-Token": service_token},
             timeout=5.0,
         )

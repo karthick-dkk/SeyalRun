@@ -1045,7 +1045,7 @@ def s_ws(users, tokens):
                 if "x-gateway-identity" in h:
                     pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(PUB)[-32:])
                     c = pyjwt.decode(h["x-gateway-identity"][0], pub, algorithms=["EdDSA"], options={"verify_aud": False})
-                    h["x-gateway-identity"] = {"iss": c["iss"], "aud": c["aud"], "idh": c["idh"]}
+                    h["x-gateway-identity"] = {"iss": c["iss"], "aud": c["aud"], "idh": c["idh"], "m": c.get("m"), "p": c.get("p")}
         return o
 
     cases = [

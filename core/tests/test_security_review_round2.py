@@ -112,7 +112,7 @@ def test_account_control_fields_and_unlock_are_rank_guarded():
     upd = _handler("update_user")
     guard = upd[:upd.index("await _guard_target(session, user_id, actor)")]
     guard = guard[guard.rindex("\n    if "):]
-    for field in ("email", "is_active", "single_session_enabled", "is_service_account"):
+    for field in ("email", "display_name", "is_active", "single_session_enabled", "is_service_account"):
         assert f"payload.{field}" in guard, field
     unlock = _handler("unlock_login_lockout")
     assert unlock.index("await _guard_target(session, uid, actor)") < unlock.index("await clear_username(")

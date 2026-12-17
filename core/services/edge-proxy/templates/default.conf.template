@@ -18,6 +18,12 @@ resolver 127.0.0.11 valid=30s;
 # (8080/8443) it redirected to a port nothing listens on, so plain-HTTP visitors
 # got a connection failure instead of the app. Emit the real published port,
 # and only omit it for 443, where it is implied.
+# A WebSocket upgrade carries the session token in its query string (a browser cannot
+# set a header on an upgrade), so /ws/ is logged by path only: the token never reaches
+# the access log (4.2 security review L-1).
+log_format seyalrun_noquery '$remote_addr - - [$time_local] "$request_method $uri $server_protocol" '
+                            '$status $body_bytes_sent "$http_user_agent"';
+
 map "${PUBLIC_HTTPS_PORT}" $public_https_port_suffix {
     "443"   "";
     default ":${PUBLIC_HTTPS_PORT}";
@@ -139,6 +145,7 @@ server {
     }
 
     location /ws/ {
+        access_log /var/log/nginx/access.log seyalrun_noquery;
         set $upstream_api api-gateway:8000;
         proxy_ssl_name     api-gateway;
         proxy_pass         ${INTERNAL_PROTO}://$upstream_api;

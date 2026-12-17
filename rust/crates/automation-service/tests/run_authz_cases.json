@@ -526,5 +526,915 @@
    ],
    "want": "user"
   }
+ ],
+ "linked_hosts": [
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "bash_script",
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "action_type": "bash_script",
+   "want": []
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": null,
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": null,
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": null,
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "action_type": null,
+   "want": []
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "",
+   "action_type": null,
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "all",
+   "credential_id": "c1",
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "bash_script",
+   "want": []
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "all",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": "p1",
+   "action_type": "bash_script",
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "all",
+   "credential_id": "",
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "bash_script",
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2",
+    "h3"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": {
+    "h1": "c1",
+    "h3": ""
+   },
+   "pinned": "p1",
+   "action_type": "bash_script",
+   "want": [
+    "h2",
+    "h3"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "bash_script",
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "per_host",
+   "credential_id": null,
+   "host_credentials": {
+    "h1": "c1",
+    "h2": "c2",
+    "h9": "c9"
+   },
+   "pinned": null,
+   "action_type": "account_push",
+   "want": []
+  },
+  {
+   "targets": [
+    "h1",
+    "h1",
+    "h2"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "salt_ssh",
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "chain",
+   "want": []
+  },
+  {
+   "targets": [],
+   "mode": "default",
+   "credential_id": null,
+   "host_credentials": null,
+   "pinned": null,
+   "action_type": "bash_script",
+   "want": []
+  },
+  {
+   "targets": [
+    "h1"
+   ],
+   "mode": "default",
+   "credential_id": "c1",
+   "host_credentials": {
+    "h1": "c1"
+   },
+   "pinned": null,
+   "action_type": "bash_script",
+   "want": [
+    "h1"
+   ]
+  }
+ ],
+ "linked_credential": [
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "bash_script",
+   "want": "c1"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "ansible_playbook",
+   "want": "c1"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": null,
+   "want": "c1"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "posture_facts",
+   "want": "c1"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "account_push",
+   "want": "c3"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "rotate_secret",
+   "want": "c3"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "disable_account",
+   "want": "c3"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    },
+    {
+     "id": "c3",
+     "is_push_account": true
+    }
+   ],
+   "action_type": "remove_account",
+   "want": "c3"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "id": "c2",
+     "is_sudo": true
+    }
+   ],
+   "action_type": "account_push",
+   "want": "c2"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    }
+   ],
+   "action_type": "account_push",
+   "want": "c1"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1",
+     "is_push_account": false,
+     "is_sudo": 0
+    },
+    {
+     "id": "c2"
+    }
+   ],
+   "action_type": "rotate_secret",
+   "want": "c1"
+  },
+  {
+   "creds": [],
+   "action_type": "bash_script",
+   "want": null
+  },
+  {
+   "creds": [],
+   "action_type": "account_push",
+   "want": null
+  },
+  {
+   "creds": [
+    {
+     "id": 7
+    }
+   ],
+   "action_type": "bash_script",
+   "want": "7"
+  },
+  {
+   "creds": [
+    {
+     "id": ""
+    },
+    {
+     "id": "c2"
+    }
+   ],
+   "action_type": "bash_script",
+   "want": null
+  },
+  {
+   "creds": [
+    {
+     "name": "x"
+    }
+   ],
+   "action_type": "bash_script",
+   "want": null
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    {
+     "is_push_account": true
+    }
+   ],
+   "action_type": "account_push",
+   "want": null
+  },
+  {
+   "creds": {
+    "a": 1
+   },
+   "action_type": "bash_script",
+   "want": "error"
+  },
+  {
+   "creds": "abc",
+   "action_type": "bash_script",
+   "want": "error"
+  },
+  {
+   "creds": null,
+   "action_type": "bash_script",
+   "want": "error"
+  },
+  {
+   "creds": [
+    {
+     "id": "c1"
+    },
+    "c2"
+   ],
+   "action_type": "bash_script",
+   "want": "error"
+  },
+  {
+   "creds": [
+    [
+     "c1"
+    ]
+   ],
+   "action_type": "account_push",
+   "want": "error"
+  }
+ ],
+ "trigger_people": [
+  {
+   "triggered_by": "manual_trigger:b1:u7",
+   "accountable": [
+    "a1",
+    "a2"
+   ],
+   "want": [
+    "u7"
+   ]
+  },
+  {
+   "triggered_by": "manual_trigger:b1:u7",
+   "accountable": [],
+   "want": [
+    "u7"
+   ]
+  },
+  {
+   "triggered_by": "manual_trigger:b1:",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "?"
+   ]
+  },
+  {
+   "triggered_by": "manual_trigger:b1",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "?"
+   ]
+  },
+  {
+   "triggered_by": "manual_trigger:",
+   "accountable": [],
+   "want": [
+    "?"
+   ]
+  },
+  {
+   "triggered_by": "manual_trigger:b1:u7:x",
+   "accountable": [],
+   "want": [
+    "u7:x"
+   ]
+  },
+  {
+   "triggered_by": "user:u1",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "u1"
+   ]
+  },
+  {
+   "triggered_by": "user:",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "?"
+   ]
+  },
+  {
+   "triggered_by": "user:admin",
+   "accountable": [],
+   "want": [
+    "admin"
+   ]
+  },
+  {
+   "triggered_by": "u9",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "u9"
+   ]
+  },
+  {
+   "triggered_by": "zabbix_event:9",
+   "accountable": [
+    "a1",
+    "a2",
+    "a1",
+    ""
+   ],
+   "want": [
+    "a1",
+    "a2"
+   ]
+  },
+  {
+   "triggered_by": "zabbix_event:9",
+   "accountable": [],
+   "want": []
+  },
+  {
+   "triggered_by": "zabbix_manual:9",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "a1"
+   ]
+  },
+  {
+   "triggered_by": "zabbix:3",
+   "accountable": [],
+   "want": []
+  },
+  {
+   "triggered_by": "system:rotation_due_sweep",
+   "accountable": [],
+   "want": []
+  },
+  {
+   "triggered_by": "schedule:s1",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "a1"
+   ]
+  },
+  {
+   "triggered_by": "",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "a1"
+   ]
+  },
+  {
+   "triggered_by": "",
+   "accountable": [],
+   "want": []
+  },
+  {
+   "triggered_by": "User:u1",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "a1"
+   ]
+  },
+  {
+   "triggered_by": ":u1",
+   "accountable": [
+    "a1"
+   ],
+   "want": [
+    "a1"
+   ]
+  }
+ ],
+ "may_see_run": [
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u1",
+   "targets": [
+    "h9"
+   ],
+   "allowed": [],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u1",
+   "targets": [],
+   "allowed": null,
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "manual_trigger:b1:u1",
+   "targets": [
+    "h9"
+   ],
+   "allowed": [],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "u1",
+   "targets": [],
+   "allowed": [],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u2",
+   "targets": [
+    "h1"
+   ],
+   "allowed": [
+    "h1",
+    "h2"
+   ],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u2",
+   "targets": [
+    "h1",
+    "h2"
+   ],
+   "allowed": [
+    "h1",
+    "h2"
+   ],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u2",
+   "targets": [
+    "h1",
+    "h3"
+   ],
+   "allowed": [
+    "h1",
+    "h2"
+   ],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u2",
+   "targets": [],
+   "allowed": [
+    "h1",
+    "h2"
+   ],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u2",
+   "targets": [
+    "h1"
+   ],
+   "allowed": null,
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u2",
+   "targets": [
+    "h1"
+   ],
+   "allowed": [],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "schedule:s1",
+   "targets": [
+    "h1"
+   ],
+   "allowed": [
+    "h1"
+   ],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "schedule:s1",
+   "targets": [
+    "h2"
+   ],
+   "allowed": [
+    "h1"
+   ],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "schedule:u1",
+   "targets": [],
+   "allowed": [
+    "h1"
+   ],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "zabbix_event:9",
+   "targets": [],
+   "allowed": [],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "manual_trigger:u1:u2",
+   "targets": [
+    "h9"
+   ],
+   "allowed": [
+    "h1"
+   ],
+   "want": false
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "user:u1x",
+   "targets": [
+    "h9"
+   ],
+   "allowed": [],
+   "want": false
+  },
+  {
+   "user_id": "",
+   "triggered_by": "user:",
+   "targets": [],
+   "allowed": [],
+   "want": false
+  },
+  {
+   "user_id": "",
+   "triggered_by": "",
+   "targets": [],
+   "allowed": [
+    "h1"
+   ],
+   "want": false
+  },
+  {
+   "user_id": "",
+   "triggered_by": "",
+   "targets": [
+    "h1"
+   ],
+   "allowed": [
+    "h1"
+   ],
+   "want": true
+  },
+  {
+   "user_id": "u1",
+   "triggered_by": "User:u1",
+   "targets": [
+    "h9"
+   ],
+   "allowed": [],
+   "want": false
+  }
+ ],
+ "run_targets": [
+  {
+   "params": {
+    "_target_host_ids": [
+     "h1",
+     "h2"
+    ]
+   },
+   "template": [
+    "t1"
+   ],
+   "want": [
+    "h1",
+    "h2"
+   ]
+  },
+  {
+   "params": {
+    "_target_host_ids": []
+   },
+   "template": [
+    "t1"
+   ],
+   "want": [
+    "t1"
+   ]
+  },
+  {
+   "params": {},
+   "template": [
+    "t1"
+   ],
+   "want": [
+    "t1"
+   ]
+  },
+  {
+   "params": {
+    "_target_host_ids": null
+   },
+   "template": null,
+   "want": []
+  },
+  {
+   "params": {},
+   "template": null,
+   "want": []
+  },
+  {
+   "params": {
+    "_target_host_ids": [
+     7
+    ]
+   },
+   "template": [],
+   "want": [
+    "7"
+   ]
+  },
+  {
+   "params": {
+    "_target_host_ids": "h1"
+   },
+   "template": [
+    "t1"
+   ],
+   "want": []
+  },
+  {
+   "params": {
+    "_target_host_ids": []
+   },
+   "template": [],
+   "want": []
+  }
  ]
 }

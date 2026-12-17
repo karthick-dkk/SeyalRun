@@ -41,7 +41,7 @@ pub fn actor(r: &Req) -> Actor {
 // Ranks: sr_rbaccore::role_rank (superadmin > admin > support > user; a custom role ranks by
 // what its stored document grants, never by its name).
 pub const DENY_GRANT: &str = "you may not assign a role at or above your own";
-pub const DENY_TARGET: &str = "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own";
+pub const DENY_TARGET: &str = "you may not change the roles, password, name, email, active flag, MFA, session or IP settings of an account whose role is at or above your own";
 pub const DENY_ROLE_RANK: &str = "you may not change or delete a role at or above your own";
 pub const DENY_ROLE_OWN: &str = "you may not change a role you hold yourself";
 pub const DENY_ROLE_PERMS: &str = "you may not define a role that grants permissions you do not hold yourself";

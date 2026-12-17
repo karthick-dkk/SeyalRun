@@ -26,7 +26,9 @@ import asyncpg
 import httpx
 import jwt
 
-from libs.servicetoken.gateway import gateway_identity_header
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, CREDENTIAL_AUDIENCE, mint_signed
 
 SECRET = os.environ["SERVICE_JWT_SECRET"]
@@ -387,6 +389,40 @@ def scenario(p: Phase):
                                                   "target_host_ids": ["prod-1"]})
     R("run prod identity junk", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "user:idjunk-1",
                                                     "target_host_ids": ["prod-1"]})
+    # third review round (alpha.12): a run asked for in a person's name needs that person's own grants
+    PERSON = lambda who, hosts, **kw: {"job_template_id": "tpl-web", "triggered_by": f"manual_trigger:b9:{who}",   # noqa: E731
+                                       "target_host_ids": hosts, **kw}
+    R("person: no grant on the host", "POST", R_RUN, zbx, PERSON("user-nohost-1", ["h-ok"]))
+    R("person: host not granted", "POST", R_RUN, zbx, PERSON("user-1", ["h-ok", "deny-1"]))
+    R("person: unknown user", "POST", R_RUN, zbx, PERSON("ghost-1", ["h-ok"]))
+    R("person: disabled user", "POST", R_RUN, zbx, PERSON("inactive-1", ["h-ok"]))
+    R("person: nobody named", "POST", R_RUN, zbx, PERSON("", ["h-ok"]))
+    R("person: user form with no id", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "user:", "target_host_ids": ["h-ok"]})
+    R("person: identity down", "POST", R_RUN, zbx, PERSON("user-authzdown-1", ["h-ok"]))
+    R("person: roles unreadable", "POST", R_RUN, zbx, PERSON("idjunk-2", ["h-ok"]))
+    R("person: host's own credential not granted", "POST", R_RUN, zbx, {**PERSON("user-1", ["h-linkdeny-2"]), "job_template_id": "tpl-nohosts"})   # no pinned credential: the host's own is used
+    R("person: inventory cannot name the host's credential", "POST", R_RUN, zbx, {**PERSON("user-1", ["h-invdown-2"]), "job_template_id": "tpl-nohosts"})
+    R("person: user form, no grant", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "user:user-nohost-2", "target_host_ids": ["h-ok"]})
+    R("person: bare id, no grant", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "user-nohost-3", "target_host_ids": ["h-ok"]})
+    R("person: with the grants", "POST", R_RUN, zbx, PERSON("user-1", ["h-ok"]))
+    R("person: with the grants, host's own credential", "POST", R_RUN, zbx, {**PERSON("user-1", ["h-ok"]), "job_template_id": "tpl-nohosts"})
+    R("person: pinned credential replaces the host's own", "POST", R_RUN, zbx, PERSON("user-1", ["h-linkdeny-3"]))
+    R("person: admin is not checked", "POST", R_RUN, zbx, PERSON("admin-3", ["deny-1"]))
+    R("machine trigger with nobody on record runs", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix_event:77",
+                                                                        "target_host_ids": ["deny-1"]})
+    for n in ("person: no grant on the host", "person: user form, no grant", "person: bare id, no grant"):
+        MUST[n] = (403, ["not authorized for host h-ok"], ["<dispatched>", '"new"'])
+    MUST["person: host not granted"] = (403, ["not authorized for host deny-1"], ["<dispatched>", '"new"'])
+    for n in ("person: unknown user", "person: disabled user", "person: nobody named", "person: user form with no id"):
+        MUST[n] = (403, [], ["<dispatched>", '"new"'])
+    for n in ("person: identity down", "person: roles unreadable", "person: inventory cannot name the host's credential"):
+        MUST[n] = (503, [], ["<dispatched>", '"new"'])
+    MUST["person: host's own credential not granted"] = (403, ["credential not authorized for host h-linkdeny-2"], ["<dispatched>", '"new"'])
+    MUST["person: with the grants"] = (202, [], ["not authorized"])
+    MUST["person: with the grants, host's own credential"] = (202, [], ["not authorized"])
+    MUST["person: pinned credential replaces the host's own"] = (202, [], ["not authorized"])
+    MUST["person: admin is not checked"] = (202, [], ["not authorized"])
+    MUST["machine trigger with nobody on record runs"] = (202, [], ["not authorized"])
     R("run inventory down fails closed", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:3",
                                                              "target_host_ids": ["invdown-1"]})
     R("run inventory junk", "POST", R_RUN, zbx, {"job_template_id": "tpl-web", "triggered_by": "zabbix:3",

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
 from app._approval import PRODUCTION, TEMPLATE, WAIVER_PARAM, caller_waiver
-from app._run_authz import RunRefused, authorize_run, chain_legs, step_templates
+from app._run_authz import RunRefused, authorize_run, chain_legs, run_targets, step_templates, visible_runs
 from app._attribution import ACCOUNTABLE_PARAM, accountable_ids, actor_user_id, is_requester
 from app._host_ops import APPROVED_BY_PARAM, HOOK_TEMPLATE_PARAM, NO_RERUN_ACTIONS
 from app._posture import HOST_OP_TEMPLATES, mutating_host_ops
@@ -46,6 +46,8 @@ async def list_runs(
     job_template_id: str | None = None,
     status: str | None = None,
     parent_run_id: str | None = None,
+    user_id: str = Depends(get_user_id),
+    real_role: str = Depends(get_user_real_role),
     session: AsyncSession = Depends(get_session),
 ):
     q = select(ZAJobRun)
@@ -65,15 +67,31 @@ async def list_runs(
     if tmpl_ids:
         tr = await session.execute(select(ZAJobTemplate).where(ZAJobTemplate.id.in_(tmpl_ids)))
         tmpls = {t.id: t for t in tr.scalars().all()}
-    return [_out(r, tmpls.get(r.job_template_id)) for r in runs]
+    # A run record carries its output: a non-admin (real role) gets the runs they
+    # started and those on hosts they hold a grant for, nothing else (_run_authz, M-2).
+    seen = await _visible(real_role, user_id, [(r, tmpls.get(r.job_template_id)) for r in runs])
+    return [_out(r, tmpls.get(r.job_template_id)) for r, ok in zip(runs, seen) if ok]
+
+
+async def _visible(real_role: str | None, user_id: str, runs: list) -> list[bool]:
+    """visible_runs for (run, its template or None) pairs; 503 when it cannot be checked."""
+    try:
+        return await visible_runs(real_role, user_id, [
+            (r.triggered_by, run_targets(r.params, list(t.target_host_ids or []) if t else [])) for r, t in runs])
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
 
 @router.get("/job-runs/{run_id}", dependencies=[Depends(require_user)])
-async def get_run(run_id: str, session: AsyncSession = Depends(get_session)):
+async def get_run(run_id: str, user_id: str = Depends(get_user_id), real_role: str = Depends(get_user_real_role),
+                  session: AsyncSession = Depends(get_session)):
     run = await session.get(ZAJobRun, run_id)
     if run is None:
         raise HTTPException(status_code=404)
     tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run.job_template_id else None
+    # Somebody else's run on hosts the caller holds no grant for does not exist for them.
+    if not (await _visible(real_role, user_id, [(run, tmpl)]))[0]:
+        raise HTTPException(status_code=404)
     return _out(run, tmpl)
 
 
@@ -149,7 +167,7 @@ async def rerun(
                             params.get("_credential_mode"), params.get("_credential_id"),
                             params.get("_host_credentials"),
                             pinned_credential_id=params.get("_credential_id", tmpl.credential_id),
-                            params=params, legs=legs)
+                            params=params, legs=legs, action_type=tmpl.action_type)
     except RunRefused as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     # A re-run is a new run: an approval covered the run it was given for, and a run can
@@ -370,6 +388,19 @@ async def ws_job_log(websocket: WebSocket, run_id: str):
     # 1. Replay everything captured so far.
     async with SessionLocal() as session:
         run = await session.get(ZAJobRun, run_id)
+        tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run is not None and run.job_template_id else None
+    # The log is the run's output: the same people as GET /job-runs/{id} (M-2). On a
+    # WebSocket the gateway forwards the caller's real role as X-User-Role. A run the
+    # caller may not see, or whose visibility cannot be checked, ends like an unknown one.
+    if run is not None:
+        try:
+            seen = await visible_runs(websocket.headers.get("x-user-real-role") or websocket.headers.get("x-user-role"),
+                                      websocket.headers.get("x-user-id", ""),
+                                      [(run.triggered_by, run_targets(run.params, list(tmpl.target_host_ids or []) if tmpl else []))])
+        except RunRefused:
+            seen = [False]
+        if not seen[0]:
+            run = None
     if run is None:
         await websocket.send_text(json.dumps({"type": "done", "status": "error", "exit_code": None}))
         await websocket.close()

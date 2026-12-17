@@ -88,6 +88,11 @@ class Settings(BaseSettings):
     frontend_origin: str = ""
 
     audit_log_retention_days: int = 180
+    # The longest a Personal Access Token may live (4.2 review L-2): a token created
+    # without an expiry gets this one, and a later expiry is refused. 0 = no limit.
+    # Tokens made before 4.2.0-alpha.12 with no expiry keep working and are listed
+    # as non_expiring.
+    pat_max_lifetime_days: int = 90
 
     seed_admin_username: str = "Admin"
 

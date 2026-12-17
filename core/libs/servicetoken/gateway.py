@@ -7,11 +7,16 @@ one directly with `X-User-Role: superadmin` and be believed.
 
 Now the gateway also sends X-Gateway-Identity: a short-lived Ed25519 token
 signed with api-gateway's own key (GATEWAY_SIGNING_KEY), audience
-`<service>/user`, whose `idh` claim carries those header values. The
-GatewayIdentity middleware on each service:
+`<service>/user`, whose `idh` claim carries those header values and whose `m`
+and `p` claims name the one request it was made for (method and URL path, as
+the service receives them: 4.2 security review L-6, so a token seen on the
+internal network cannot be replayed against another route or with another
+method while it is still fresh). The GatewayIdentity middleware on each service:
 
 - always removes inbound identity headers;
-- puts them back only from a verified gateway token;
+- puts them back only from a verified gateway token whose `m` and `p` are this
+  request's (a WebSocket upgrade is a GET; the path is compared percent-decoded,
+  without the query);
 - 403 for a gateway token that does not verify, 503 when the service has no
   GATEWAY_SIGNING_PUB (fail closed).
 
@@ -44,13 +49,23 @@ def audience(service: str) -> str:
     return f"{service}/user"
 
 
-def gateway_identity_header(service: str, headers: dict[str, str], private_key: str) -> dict[str, str]:
+def bound_to(claims: dict, method: str, path: str) -> bool:
+    """Was this token made for this request? Both claims must be present strings."""
+    m, p = claims.get("m"), claims.get("p")
+    return isinstance(m, str) and isinstance(p, str) and m == method.upper() and p == path
+
+
+def gateway_identity_header(service: str, headers: dict[str, str], private_key: str,
+                            method: str, path: str) -> dict[str, str]:
     """{X-Gateway-Identity: token} carrying the identity headers in `headers`
-    (matched case-insensitively). {} without a key: the service then sees no user."""
+    (matched case-insensitively), for one request: `method` and the percent-decoded
+    URL `path` the service will receive (no query). {} without a key: the service then
+    sees no user."""
     if not private_key:
         return {}
     idh = {k.lower(): str(v) for k, v in headers.items() if k.lower() in IDENTITY_HEADERS and v not in (None, "")}
-    return {HEADER: mint_signed(GATEWAY, audience(service), private_key, claims={"idh": idh})}
+    return {HEADER: mint_signed(GATEWAY, audience(service), private_key,
+                                claims={"idh": idh, "m": method.upper(), "p": path})}
 
 
 class GatewayIdentity:
@@ -81,6 +96,12 @@ class GatewayIdentity:
                 claims = verify_signed(token, audience(self.service), {GATEWAY: pub}, {GATEWAY})
             except ServiceTokenError as exc:
                 log.warning("refused a gateway identity token: %s", exc,
+                            extra={"event_type": "gateway_identity_refused", "path": scope.get("path")})
+                return await _refuse(scope, receive, send, 403, "gateway identity not accepted")
+            # A WebSocket upgrade is a GET; scope["path"] is already percent-decoded.
+            method = scope.get("method", "GET") if scope["type"] == "http" else "GET"
+            if not bound_to(claims, method, scope.get("path") or ""):
+                log.warning("refused a gateway identity token made for another request",
                             extra={"event_type": "gateway_identity_refused", "path": scope.get("path")})
                 return await _refuse(scope, receive, send, 403, "gateway identity not accepted")
             idh = claims.get("idh") or {}

@@ -29,7 +29,9 @@ import jwt
 os.environ.setdefault("DB_PASSWORD", "routes-diff-not-used-0123456789")
 os.environ.setdefault("SERVICE_JWT_SECRET", "routes-diff-not-used-0123456789abcdef")
 from app.main import app  # noqa: E402
-from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 
 logging.disable(logging.CRITICAL)
 
@@ -79,15 +81,19 @@ TOKEN = jwt.encode({"iss": "api-gateway", "aud": "automation-service", "iat": _n
                    os.environ["SERVICE_JWT_SECRET"], algorithm="HS256")
 
 
-IDENT = "".join(f"{k}: {v}\r\n" for k, v in gateway_identity_header(
-    "automation-service", {"X-User-Id": "routes-diff"}, os.environ["GATEWAY_PRIV"]).items())
+def ident(path: str) -> str:
+    """The identity header lines for a GET of `path` (a token is made per request)."""
+    from urllib.parse import unquote
+    return "".join(f"{k}: {v}\r\n" for k, v in gateway_identity_header(
+        "automation-service", {"X-User-Id": "routes-diff"}, os.environ["GATEWAY_PRIV"], "GET",
+        unquote(path.split("?", 1)[0])).items())
 
 
 def ws_status(path):
     u = urlparse(RS)
     s = socket.create_connection((u.hostname, u.port), timeout=10)
     s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-               f"X-Service-Token: {TOKEN}\r\n{IDENT}Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+               f"X-Service-Token: {TOKEN}\r\n{ident(path)}Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
     s.settimeout(10)
     head = b""
     try:

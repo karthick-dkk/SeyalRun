@@ -108,7 +108,8 @@ pub async fn handle(
                 HeaderValue::from_bytes(k.as_bytes()).ok()?,
             );
         }
-        crate::proxy::add_gateway_identity(&app, audience, &mut hdrs).ok()
+        // A WebSocket upgrade is a GET of the upstream path (L-6).
+        crate::proxy::add_gateway_identity(&app, audience, &mut hdrs, "GET", &format!("/ws/{path}")).ok()
     })();
     if ok.is_none() {
         return refuse();

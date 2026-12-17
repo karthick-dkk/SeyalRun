@@ -142,7 +142,7 @@
               {{ (t.scopes || []).join(', ') }}
               <span v-if="(t.scopes || []).some((s: string) => s === 'read' || s === 'write')" class="badge" style="margin-left:6px;color:var(--warn);border-color:rgba(210,153,34,0.4)" title="Issued before per-domain scopes: 'read' reaches every readable area your role allows, including users and audit. Revoke it and issue a scoped token.">legacy — reissue</span>
             </td>
-            <td class="text-muted-sm">{{ t.expires_at ? formatDate(t.expires_at) : 'Never' }}</td>
+            <td class="text-muted-sm"><template v-if="t.expires_at">{{ formatDate(t.expires_at) }}</template><span v-else title="Issued before tokens had a maximum lifetime. Revoke it and issue a new one.">Never — reissue</span></td>
             <td class="text-muted-sm">{{ t.last_used_at ? formatDate(t.last_used_at) : 'Never' }}</td>
             <td class="text-muted-sm">{{ formatDate(t.created_at) }}</td>
             <td>
@@ -356,7 +356,7 @@
               <p class="scope-note">A token can only ever do what its owner's role already allows — scopes just narrow it. Credentials and admin are never grantable, and a token can never read a secret.</p>
             </div>
           </div>
-          <div class="form-group"><label class="form-label">Expires (optional)</label><input v-model="tokenForm.expires_at" type="datetime-local" class="input" /></div>
+          <div class="form-group"><label class="form-label">Expires (optional — 90 days when left empty, which is also the longest allowed by default)</label><input v-model="tokenForm.expires_at" type="datetime-local" class="input" /></div>
           <div class="text-danger-sm" v-if="tokenError">{{ tokenError }}</div>
         </div>
         <div class="modal-footer">

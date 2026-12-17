@@ -44,7 +44,8 @@ async def _authorize_author(request: Request, session: AsyncSession, user_id: st
     try:
         await authorize_run(real_role, user_id, list(tmpl.target_host_ids or []), "default", None, None,
                             pinned_credential_id=tmpl.credential_id,
-                            params={**(tmpl.default_params or {}), **(params_override or {})}, legs=legs)
+                            params={**(tmpl.default_params or {}), **(params_override or {})}, legs=legs,
+                            action_type=tmpl.action_type)
     except RunRefused as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 

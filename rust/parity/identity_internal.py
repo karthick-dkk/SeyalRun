@@ -433,6 +433,15 @@ def run(h):
         o.append(["inactive user's token still stamped", pg("select last_used_at from za_api_tokens where id=$1", t3["id"])[0]["last_used_at"] is not None])
         pg("delete from za_users where id=$1", nor, write=True)
         o.append(ver(t2["token"]))
+        # L-2: a token is held to its owner's login IP restrictions
+        vip = lambda tok, ip=...: go(h, side, n, "POST", f"{I}/tokens/verify", json={"token": tok, **({} if ip is ... else {"client_ip": ip})})
+        o += [["no restriction: any address"], vip(t1["token"]), vip(t1["token"], "203.0.113.9"), vip(t1["token"], ""), vip(t1["token"], None), vip(t1["token"], "nonsense")]
+        pg("update za_users set ip_restriction_enabled=true, allowed_ips=$2::json where id=$1", u, json.dumps(["10.9.0.0/16", "192.0.2.7"]), write=True)
+        o += [["restricted owner"], vip(t1["token"], "10.9.4.4"), vip(t1["token"], "192.0.2.7"), vip(t1["token"], "10.8.4.4"), vip(t1["token"], "203.0.113.9"),
+              vip(t1["token"]), vip(t1["token"], ""), vip(t1["token"], None), vip(t1["token"], "nonsense"), vip(t1["token"], " 10.9.4.4")]
+        o += [["bad client_ip types"], vip(t1["token"], 5), vip(t1["token"], ["10.9.4.4"]), vip(t1["token"], {"a": 1})]
+        pg("update za_users set ip_restriction_enabled=false where id=$1", u, write=True)
+        o += [["restriction switched off"], vip(t1["token"], "203.0.113.9")]
         return o
     h.scenario("tokens verify", pat)
     for a, b in ((h.py, "rs"), (h.rs, "py")):

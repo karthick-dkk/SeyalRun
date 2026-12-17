@@ -407,7 +407,7 @@ def run(h):
         What may be done is decided from the roles the caller really holds."""
         t = side.tag; o = []
         DENY_GRANT = {"detail": "you may not assign a role at or above your own"}
-        DENY_TARGET = {"detail": "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own"}
+        DENY_TARGET = {"detail": "you may not change the roles, password, name, email, active flag, MFA, session or IP settings of an account whose role is at or above your own"}
         DENY_ROLE_RANK = {"detail": "you may not change or delete a role at or above your own"}
         DENY_ROLE_PERMS = {"detail": "you may not define a role that grants permissions you do not hold yourself"}
         DENY_GROUP = {"detail": "you may not change the roles or members of a group that carries a role at or above your own"}
@@ -476,7 +476,7 @@ def run(h):
         # --- changing an account at or above your own rank
         for label, body in (("password", {"password": "N3w-Passw0rd!x"}), ("active flag", {"is_active": False}), ("roles", {"role_ids": [rid["user"]]}),
                             ("allowed_ips", {"allowed_ips": ["10.0.0.0/8"]}), ("ip_restriction_enabled", {"ip_restriction_enabled": True}),
-                            ("email", {"email": "taken-over@example.org"}), ("single-session setting", {"single_session_enabled": True}),
+                            ("email", {"email": "taken-over@example.org"}), ("display name", {"display_name": "Renamed By Someone Below"}), ("single-session setting", {"single_session_enabled": True}),
                             ("service-account flag", {"is_service_account": True})):
             call(f"support cannot change an admin's {label}", 403, DENY_TARGET, "sup", "PUT", f"{U}/{ids['adm']}", json=body)
             call(f"support cannot change a peer's {label}", 403, DENY_TARGET, "sup", "PUT", f"{U}/{ids['sup2']}", json=body)
@@ -486,11 +486,16 @@ def run(h):
         call("admin cannot restrict a superadmin's IPs", 403, DENY_TARGET, "adm", "PUT", f"{U}/{ids['sa']}", json={"allowed_ips": ["10.0.0.0/8"]})
         o.append(pg("select username, is_active, allowed_ips::text a, ip_restriction_enabled e from za_users where id = any($1::text[]) order by username", [ids[k] for k in ("adm", "adm2", "sup2", "gadm", "sa")]))
         h.check(f"rank: none of those accounts changed on {t}", all(x["is_active"] and x["a"] in ("[]", "null", None) and not x["e"] for x in o[-1]), o[-1])
+        o.append(pg("select count(*) c from za_users where display_name = 'Renamed By Someone Below'")[0]["c"])
+        h.check(f"rank: nobody was renamed on {t}", o[-1] == 0, o[-1])
+        call("admin may rename an account below its rank", 200, None, "adm", "PUT", f"{U}/{ids['usr']}", json={"display_name": "Renamed From Above"})
         o.append(pg("select username, email, single_session_enabled s, is_service_account v, account_type y from za_users where id = any($1::text[]) order by username", [ids[k] for k in ("adm", "adm2", "sup2", "gadm")]))
         h.check(f"rank: nor their email, session or service settings on {t}", all(x["email"] == "" and not x["s"] and not x["v"] for x in o[-1]), o[-1])
         call("support may change a user's email", 200, None, "sup", "PUT", f"{U}/{ids['usr']}", json={"email": "usr@example.org"})
         # the edit form resends the account as it is: that is not a change
-        call("support may rename an admin when nothing guarded changes", 200, None, "sup", "PUT", f"{U}/{ids['adm']}",
+        call("support may resend an admin unchanged", 200, None, "sup", "PUT", f"{U}/{ids['adm']}",
+             json={"is_active": True, "role_ids": [rid["admin"]], "allowed_ips": [], "ip_restriction_enabled": False})
+        call("support may not rename an admin, even with nothing else changed", 403, DENY_TARGET, "sup", "PUT", f"{U}/{ids['adm']}",
              json={"display_name": "renamed", "is_active": True, "role_ids": [rid["admin"]], "allowed_ips": [], "ip_restriction_enabled": False})
         call("support may reset a user's password", 200, None, "sup", "PUT", f"{U}/{ids['usr']}", json={"password": "N3w-Passw0rd!x"})
         call("admin may deactivate a support account", 200, None, "adm", "PUT", f"{U}/{ids['sup2']}", json={"is_active": False})

@@ -4,7 +4,7 @@ run (rust/parity/run_automation_c1.sh). One instance per side; it records every 
 Behaviour is keyed on ids so the scenario needs no setup calls:
   check-production : an id starting "prod" is production; "invdown" -> 500; "invjunk" -> 200 non-JSON;
                      "invlist" -> 200 JSON list (not a dict)
-  users/{id}/roles : "admin*" -> active admin; "user*" -> active operator; "inactive*" -> is_active false;
+  users/{id}/roles : "admin*" / "ed-*" (the seeded templates' author) -> active admin; "user*" -> active operator; "inactive*" -> is_active false;
                      "idjunk*" -> 200 non-JSON; anything else -> 404
   authz/host-ids?user_id= : "user-nohost*" -> no host; "user-authzdown*" -> 500; "user-authzjunk*" -> 200 non-JSON;
                      "user-authzlist*" -> 200 JSON list; anyone else -> every id the scenarios name except
@@ -14,7 +14,8 @@ Behaviour is keyed on ids so the scenario needs no setup calls:
   audit            : user_id starting "noaudit" -> 500, else 200
   hosts/{id}       : "slow*" -> sleep 6 s then 404; "h-ok*" -> a host; "h-junk" -> 200 non-JSON;
                      "h-307" -> 307; else 404
-  credentials?host_id= : per host id (see CREDS); else 404
+  credentials?host_id= : "h-ok*" per host id (see CREDS), else 404; "h-linkdeny*" -> a credential nobody is granted;
+                     "h-invdown*" -> 500; any other host -> [] (no credential of its own)
   credentials/{id}/secret : "c1" / "7" -> a password secret; "c-junk" -> 200 non-JSON; "c-null" -> null; else 404
 GET /_log returns the recorded requests, DELETE /_log clears them.
 """
@@ -113,7 +114,7 @@ async def authz_resolve(request: Request):
 async def roles(request: Request):
     await record(request)
     uid = request.path_params["uid"]
-    if uid.startswith("admin"):
+    if uid.startswith(("admin", "ed-")):
         return JSONResponse({"known": True, "is_active": True, "roles": ["admin"]})
     if uid.startswith("user"):
         return JSONResponse({"known": True, "is_active": True, "roles": ["operator"]})
@@ -149,6 +150,12 @@ async def host(request: Request):
 async def creds(request: Request):
     await record(request)
     hid = request.query_params.get("host_id", "")
+    if hid.startswith("h-linkdeny"):
+        return JSONResponse([{"id": "c-deny-5"}])
+    if hid.startswith("h-invdown"):
+        return PlainTextResponse("down", status_code=500)
+    if not hid.startswith("h-ok"):
+        return JSONResponse([])
     v = CREDS.get(hid, None)
     if v is None:
         return JSONResponse({"detail": "Not Found"}, status_code=404)

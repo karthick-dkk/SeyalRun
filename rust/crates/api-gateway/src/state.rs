@@ -38,6 +38,8 @@ pub struct Cfg {
     pub frontend_origin: String,
     pub rate_limit_requests: i64,
     pub rate_limit_window_seconds: i64,
+    /// Peers whose X-Real-IP names the client the rate limit is keyed on (review L-3).
+    pub rate_limit_trusted_proxies: String,
     pub metrics_refresh_interval_seconds: u64,
 }
 
@@ -114,6 +116,7 @@ impl Cfg {
             frontend_origin: env_str("FRONTEND_ORIGIN", "https://localhost"),
             rate_limit_requests: env_int("RATE_LIMIT_REQUESTS", 600)?,
             rate_limit_window_seconds: env_int("RATE_LIMIT_WINDOW_SECONDS", 60)?,
+            rate_limit_trusted_proxies: env_str("RATE_LIMIT_TRUSTED_PROXIES", "edge-proxy,127.0.0.1,::1"),
             metrics_refresh_interval_seconds: env_int("METRICS_REFRESH_INTERVAL_SECONDS", 30)?
                 .max(1) as u64,
         })

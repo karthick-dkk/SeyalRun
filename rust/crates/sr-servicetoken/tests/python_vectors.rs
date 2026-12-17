@@ -124,10 +124,25 @@ fn minting_is_byte_identical_to_python() {
     assert_eq!(signed::caller_header("a", "b", "", None).unwrap(), None);
 }
 
+/// The request GATEWAY_TOKEN was made for, as a service receives it.
+const METHOD: &str = "POST";
+const RAW_PATH: &str = "/api/v1/recordings/a%20b";
+
 fn apply(
     headers: &[(&str, &str)],
     service: &str,
     pubkey: &str,
+    now: u64,
+) -> Result<HeaderMap, sr_servicetoken::Refusal> {
+    apply_to(headers, service, pubkey, METHOD, RAW_PATH, now)
+}
+
+fn apply_to(
+    headers: &[(&str, &str)],
+    service: &str,
+    pubkey: &str,
+    method: &str,
+    raw_path: &str,
     now: u64,
 ) -> Result<HeaderMap, sr_servicetoken::Refusal> {
     let mut h = HeaderMap::new();
@@ -137,7 +152,7 @@ fn apply(
             HeaderValue::from_str(v).unwrap(),
         );
     }
-    gateway::apply_at(&mut h, service, pubkey, now).map(|_| h)
+    gateway::apply_at(&mut h, service, pubkey, method, raw_path, now).map(|_| h)
 }
 
 #[test]
@@ -173,7 +188,7 @@ fn gateway_identity_from_python_rebuilds_headers() {
         ("X-Other", "no"),
         ("X-User-Name", ""),
     ];
-    let (name, tok) = gateway::gateway_identity_header("recording-service", &idh, GW_PRIV)
+    let (name, tok) = gateway::gateway_identity_header("recording-service", &idh, GW_PRIV, METHOD, "/api/v1/recordings/a b")
         .unwrap()
         .unwrap();
     assert_eq!(name, "X-Gateway-Identity");
@@ -232,6 +247,14 @@ fn forged_or_misdirected_gateway_identity_is_refused() {
     )
     .unwrap_err();
     assert_eq!(late.status, 403, "expired");
+    // L-6: Python's token is good for the one request it was made for, and a token that names
+    // no request (an older gateway's) for none.
+    for (m, p) in [("GET", RAW_PATH), ("POST", "/api/v1/recordings/a%20b/x"), ("POST", "/api/v1/recordings"), ("DELETE", "/")] {
+        let e = apply_to(&[("x-gateway-identity", GATEWAY_TOKEN)], "recording-service", GW_PUB, m, p, T).unwrap_err();
+        assert_eq!(e.status, 403, "{m} {p}");
+    }
+    assert!(apply_to(&[("x-gateway-identity", GATEWAY_TOKEN)], "recording-service", GW_PUB, "post", "/api/v1/recordings/a b", T).is_ok());
+    assert_eq!(call(vectors::GATEWAY_TOKEN_UNBOUND, GW_PUB).status, 403, "not bound to a request");
 }
 
 #[test]

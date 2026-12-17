@@ -106,13 +106,17 @@ pub async fn route(s: S, req: Request, path: &str) -> Response {
     if user_id.is_empty() {
         return refuse();
     }
+    // On a WebSocket the gateway forwards the caller's real role as X-User-Role.
+    let role = header_str(&parts.headers, "x-user-real-role")
+        .filter(|r| !r.is_empty())
+        .or_else(|| header_str(&parts.headers, "x-user-role").filter(|r| !r.is_empty()));
     let mut resp = upgrade
         .max_message_size(16 * 1024 * 1024)
         .on_upgrade(move |socket| async move {
             let (tx, rx) = socket.split();
             let mut c = Conn::new(tx, rx);
             let end = match t {
-                Target::JobLog(id) => job_log(&s, &mut c, &id).await,
+                Target::JobLog(id) => job_log(&s, &mut c, &id, role.as_deref(), &user_id).await,
                 Target::Notifications => notifications(&s, &mut c, &user_id).await,
             };
             match end {
@@ -414,11 +418,28 @@ async fn subscribe(s: &S, channels: &[String]) -> Option<redis::aio::PubSub> {
 }
 
 /// `ws_job_log`: replay what was captured, then tail Redis until `done`.
-async fn job_log(s: &S, c: &mut Conn, run_id: &str) -> End {
-    let run = match get_run(&s.db, run_id).await {
+async fn job_log(s: &S, c: &mut Conn, run_id: &str, role: Option<&str>, user_id: &str) -> End {
+    let mut run = match get_run(&s.db, run_id).await {
         Ok(r) => r,
         Err(_) => return End::Error,
     };
+    // The log is the run's output: the same people as GET /job-runs/{id} (M-2). A run the
+    // caller may not see, or whose visibility cannot be checked, ends like an unknown one.
+    if let Some(r) = &run {
+        let tmpl = if r.job_template_id.is_empty() {
+            None
+        } else {
+            match crate::models::get_template(&s.db, &r.job_template_id).await {
+                Ok(t) => t,
+                Err(_) => return End::Error,
+            }
+        };
+        let asked = [(r.triggered_by.clone(), crate::run_authz::run_targets(&r.params, tmpl.as_ref().map(|t| &t.target_host_ids)))];
+        let seen = crate::run_authz::visible_runs(s, role, user_id, &asked).await.unwrap_or_else(|_| vec![false]);
+        if !seen[0] {
+            run = None;
+        }
+    }
     let Some(run) = run else {
         if !c.send_text(done_frame("error", None)).await {
             return End::Closed;

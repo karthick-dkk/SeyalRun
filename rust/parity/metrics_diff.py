@@ -6,7 +6,9 @@ Executed inside the Python metrics-service container by rust/parity/run_metrics_
 """
 import asyncio, base64, os, sys, time
 import httpx, jwt
-from libs.servicetoken.gateway import gateway_identity_header
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 from libs.servicetoken.signed import mint_signed
 
 PY, RS = os.environ["PY_URL"], os.environ["RS_URL"]

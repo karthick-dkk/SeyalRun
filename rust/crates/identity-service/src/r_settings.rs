@@ -86,8 +86,13 @@ async fn put_integration(s: S, r: Req) -> HResult {
     let (console, api, token) = (console.unwrap(), api.unwrap(), token.unwrap());
     let current = store::setting_value(&s, "integration").await?;
     let t = x::py_trim(&token);
+    // A blank token keeps the stored one, unless the API URL changes: the stored token belongs
+    // to the old server and is never sent to a new one (review L-5).
+    let url_changed = json!(x::py_trim(&api)) != current.get("zabbix_api_url").cloned().unwrap_or_else(|| json!(""));
     let tok = if !t.is_empty() {
         json!(t)
+    } else if url_changed {
+        json!("")
     } else {
         current.get("zabbix_api_token").cloned().unwrap_or_else(|| json!(""))
     };

@@ -41,7 +41,7 @@ ADMIN = {"X-User-Id": "u-1", "X-User-Role": "superadmin", "X-User-Real-Role": "s
          "X-User-Name": "Admin", "X-Elevated-Until": "1999999999"}
 
 
-def _run(headers: dict, pub=GW[1], kind="http", service="inventory-service"):
+def _run(headers: dict, pub=GW[1], kind="http", service="inventory-service", method="GET", path="/api/v1/x"):
     """Drive the middleware once; return (status sent, headers the app saw)."""
     seen, sent = {}, {}
 
@@ -59,13 +59,15 @@ def _run(headers: dict, pub=GW[1], kind="http", service="inventory-service"):
         elif msg["type"] == "websocket.close":
             sent["status"] = msg["code"]
 
-    scope = {"type": kind, "path": "/api/v1/x", "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]}
+    scope = {"type": kind, "path": path, "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]}
+    if kind == "http":
+        scope["method"] = method
     asyncio.run(GatewayIdentity(app, service, lambda: pub)(scope, receive, send))
     return sent.get("status"), seen
 
 
 def test_signed_identity_is_rebuilt():
-    status, seen = _run({"X-Service-Token": "t", **ADMIN, **gateway_identity_header("inventory-service", ADMIN, GW[0])})
+    status, seen = _run({"X-Service-Token": "t", **ADMIN, **gateway_identity_header("inventory-service", ADMIN, GW[0], "GET", "/api/v1/x")})
     assert status == 200
     assert seen["x-user-role"] == "superadmin" and seen["x-user-id"] == "u-1" and seen["x-elevated-until"] == "1999999999"
     assert seen["x-service-token"] == "t"
@@ -79,7 +81,7 @@ def test_unsigned_identity_headers_are_dropped():
 
 
 def test_headers_beside_a_valid_token_are_replaced_not_merged():
-    signed = gateway_identity_header("inventory-service", {"X-User-Id": "u-2", "X-User-Role": "user"}, GW[0])
+    signed = gateway_identity_header("inventory-service", {"X-User-Id": "u-2", "X-User-Role": "user"}, GW[0], "GET", "/api/v1/x")
     _, seen = _run({**signed, "X-User-Role": "superadmin", "X-Elevated-Until": "1999999999"})
     assert seen["x-user-role"] == "user" and "x-elevated-until" not in seen
 
@@ -88,9 +90,9 @@ def test_headers_beside_a_valid_token_are_replaced_not_merged():
 def test_forged_gateway_tokens_are_refused(forge):
     now = int(time.time())
     if forge == "other_key":
-        tok = gateway_identity_header("inventory-service", ADMIN, OTHER[0])["X-Gateway-Identity"]
+        tok = gateway_identity_header("inventory-service", ADMIN, OTHER[0], "GET", "/api/v1/x")["X-Gateway-Identity"]
     elif forge == "other_audience":  # a token the gateway made for another service, replayed here
-        tok = gateway_identity_header("metrics-service", ADMIN, GW[0])["X-Gateway-Identity"]
+        tok = gateway_identity_header("metrics-service", ADMIN, GW[0], "GET", "/api/v1/x")["X-Gateway-Identity"]
     elif forge == "hs256":
         tok = jwt.encode({"iss": "api-gateway", "aud": audience("inventory-service"), "iat": now, "exp": now + 60,
                           "idh": {"x-user-role": "superadmin"}}, "shared-secret", algorithm="HS256")
@@ -99,12 +101,49 @@ def test_forged_gateway_tokens_are_refused(forge):
                           claims={"idh": {"x-user-role": "superadmin"}})
     else:  # a valid token cannot smuggle a non-identity header such as X-Service-Token
         tok = mint_signed("api-gateway", audience("inventory-service"), GW[0],
-                          claims={"idh": {"x-service-token": "forged", "x-user-role": "user"}})
+                          claims={"idh": {"x-service-token": "forged", "x-user-role": "user"}, "m": "GET", "p": "/api/v1/x"})
         status, seen = _run({"X-Gateway-Identity": tok})
         assert status == 200 and "x-service-token" not in seen and seen["x-user-role"] == "user"
         return
     status, seen = _run({"X-Gateway-Identity": tok, **ADMIN})
     assert status == 403 and not seen
+
+
+def test_a_token_is_good_for_one_request_only():
+    """L-6: method and path are signed in. A token read off the internal network cannot
+    be replayed against another route, or with another method, while it is fresh."""
+    signed = gateway_identity_header("inventory-service", ADMIN, GW[0], "post", "/api/v1/credentials/a b")
+    ok = dict(method="POST", path="/api/v1/credentials/a b")
+    status, seen = _run(signed, **ok)
+    assert status == 200 and seen["x-user-role"] == "superadmin"
+    for kw in (dict(ok, method="GET"), dict(ok, method="DELETE"), dict(ok, path="/api/v1/credentials"),
+               dict(ok, path="/api/v1/credentials/a b/reveal"), dict(ok, path="/api/v1/users"), dict(ok, path="/")):
+        status, seen = _run({**signed, **ADMIN}, **kw)
+        assert status == 403 and not seen, kw
+    # a WebSocket upgrade is a GET of its path
+    ws = gateway_identity_header("terminal-service", ADMIN, GW[0], "GET", "/ws/ssh/s1")
+    assert _run(ws, kind="websocket", service="terminal-service", path="/ws/ssh/s1")[1]["x-user-id"] == "u-1"
+    assert _run(ws, kind="websocket", service="terminal-service", path="/ws/ssh/s2")[0] == 4403
+    # a token that names no request (an older gateway), or names it oddly, is not accepted
+    for claims in ({}, {"m": "GET"}, {"p": "/api/v1/x"}, {"m": "get", "p": "/api/v1/x"}, {"m": 1, "p": "/api/v1/x"},
+                   {"m": "GET", "p": ["/api/v1/x"]}):
+        tok = mint_signed("api-gateway", audience("inventory-service"), GW[0], claims={"idh": {"x-user-role": "admin"}, **claims})
+        status, seen = _run({"X-Gateway-Identity": tok})
+        assert status == 403 and not seen, claims
+
+
+def test_the_gateway_binds_every_token_it_mints():
+    gw = CORE / "services/api-gateway/app"
+    for f, needle in (("proxy.py", 'request.method, f"/api/v1/{path}")'), ("ws_proxy.py", '"GET", f"/ws/{path}")'),
+                      ("collectors.py", '"GET", f"/api/v1{path}".split("?", 1)[0])'), ("main.py", '"GET", "/api/v1/roles")')):
+        assert needle in (gw / f).read_text(), f
+    assert (gw / "proxy.py").read_text().count('_system_identity("inventory-service", "GET", "/api/v1/hosts")') == 3
+    rs = CORE.parent / "rust/crates"
+    for svc in ("automation-service", "identity-service", "inventory-service", "metrics-service", "posture-service",
+                "recording-service", "terminal-service", "zabbix-integration-service"):
+        src = (rs / svc / "src/main.rs").read_text()
+        at = src.index("apply_gateway_identity(")
+        assert re.search(r"gw_method, &gw_path|&gw_method,\s+&gw_path|method\.as_str\(\),\s+uri\.path\(\)", src[at:at + 300]), svc
 
 
 def test_another_service_cannot_sign_as_gateway():
@@ -113,14 +152,14 @@ def test_another_service_cannot_sign_as_gateway():
 
 
 def test_missing_verify_key_fails_closed():
-    signed = gateway_identity_header("inventory-service", ADMIN, GW[0])
+    signed = gateway_identity_header("inventory-service", ADMIN, GW[0], "GET", "/api/v1/x")
     assert _run(signed, pub="")[0] == 503
 
 
 def test_websocket_upgrades_are_covered():
     status, seen = _run({**ADMIN}, kind="websocket")
     assert "x-user-role" not in seen
-    bad = gateway_identity_header("inventory-service", ADMIN, OTHER[0])
+    bad = gateway_identity_header("inventory-service", ADMIN, OTHER[0], "GET", "/api/v1/x")
     assert _run(bad, kind="websocket")[0] == 4403
 
 
@@ -197,7 +236,8 @@ def test_real_route_refuses_self_asserted_admin(tmp_path):
         c = TestClient(api)
         hs = {"X-Service-Token": mint("posture-service", "inventory-service", secret)}
         assert c.get("/api/v1/credentials/weak", headers={**hs, "X-User-Role": "superadmin"}).status_code == 403
-        signed = gateway_identity_header("inventory-service", {"X-User-Id": "u", "X-User-Role": "admin"}, GW[0])
+        signed = gateway_identity_header("inventory-service", {"X-User-Id": "u", "X-User-Role": "admin"}, GW[0],
+                                        "GET", "/api/v1/credentials/weak")
         assert c.get("/api/v1/credentials/weak", headers={**hs, **signed}).status_code == 200
     finally:
         for k in [k for k in sys.modules if k == alias or k.startswith(alias + ".")]:

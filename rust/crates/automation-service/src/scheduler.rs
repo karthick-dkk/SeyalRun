@@ -7,7 +7,7 @@
 
 use crate::api::templates::live_run_id;
 use crate::approval::{any_production_hosts, audit, people_waiver, without_internal, PRODUCTION, WAIVER_PARAM};
-use crate::run_authz::{authorize_people, template_legs, Leg};
+use crate::run_authz::{authorize_people, chain_legs, step_templates, template_leg, template_people, without, Leg};
 use crate::attribution::{accountable_ids, ACCOUNTABLE_PARAM};
 use crate::exec::RunRequest;
 use crate::models::{self, get_template, list_or_empty, Run, Schedule, RUN_COLS, SCHEDULE_COLS};
@@ -165,10 +165,31 @@ async fn fire(s: &S, sched: &Schedule, now: DateTime<Utc>) -> Result<(), TickErr
         mode: Some("default".into()),
         pinned_credential_id: tmpl.credential_id.clone().map(Value::String),
         params: Some(Value::Object(params.clone())),
+        action_type: Some(tmpl.action_type.clone()),
         ..Default::default()
     }];
-    legs.extend(template_legs(s, &tmpl).await?);
-    if let Err((_, reason)) = authorize_people(s, &accountable, &legs).await {
+    let steps = if tmpl.action_type == "chain" { step_templates(s, &tmpl.chain_steps).await? } else { vec![] };
+    legs.extend(chain_legs(&steps));
+    // The template's author and editors pointed it at these hosts, and a chain's at its steps':
+    // they answer for it like the schedule's own people. Each step template's, for that step.
+    let refused = async {
+        authorize_people(s, &accountable, &legs).await?;
+        let authors = without(&template_people(&tmpl), &accountable);
+        if !authors.is_empty() {
+            authorize_people(s, &authors, &legs).await?;
+        }
+        let mut asked = accountable.clone();
+        asked.extend(authors);
+        for step in &steps {
+            let step_authors = without(&template_people(step), &asked);
+            if !step_authors.is_empty() {
+                authorize_people(s, &step_authors, &[template_leg(step)]).await?;
+            }
+        }
+        Ok::<(), crate::run_authz::Refusal>(())
+    }
+    .await;
+    if let Err((_, reason)) = refused {
         let next = cron_next(&sched.cron_expression, local_now(&sched.timezone, now))?;
         models::insert_run(&s.db, &run_id, &sched.job_template_id, &format!("schedule:{}", sched.id), "failed", params.clone(), None).await?;
         sqlx::query("UPDATE za_job_runs SET output_lines = $2::text::json, ended_at = $3 WHERE id = $1")

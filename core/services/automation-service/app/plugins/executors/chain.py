@@ -27,7 +27,7 @@ class ChainExecutor(ActionExecutor):
         from app._attribution import ACCOUNTABLE_PARAM
         from app._params import template_code_params
         from app._production_gate import any_production_hosts
-        from app._run_authz import RunRefused, authorize_people
+        from app._run_authz import RunRefused, authorize_people, template_people, without
         from app.database import SessionLocal
         from app.models import ZAJobRun, ZAJobTemplate
         from app import runner as _runner
@@ -52,6 +52,9 @@ class ChainExecutor(ActionExecutor):
                 step.get("template_id"): await session.get(ZAJobTemplate, step.get("template_id"))
                 for step in steps
             }
+            # Whoever wrote or edited the chain put these steps in it.
+            parent = await session.get(ZAJobRun, parent_run_id) if parent_run_id else None
+            chain_authors = template_people(await session.get(ZAJobTemplate, parent.job_template_id)) if parent else []
         all_step_host_ids = [
             hid
             for tmpl in step_templates.values() if tmpl is not None
@@ -152,13 +155,30 @@ class ChainExecutor(ActionExecutor):
             # person who started the chain (or everyone on record for the schedule that
             # did) is held to each step as to a run of their own (_run_authz), asked now:
             # the step template may have changed since the chain was started.
+            asked: list[str] = []
             if (request.triggered_by or "").startswith(("user:", "schedule:")):
+                asked = list(decided_by)
                 try:
                     await authorize_people(decided_by, target_host_ids, "default", None, None,
-                                           pinned_credential_id=step_tmpl.credential_id, params=stored_params)
+                                           pinned_credential_id=step_tmpl.credential_id, params=stored_params,
+                                           action_type=step_tmpl.action_type)
                 except RunRefused as exc:
                     await publish_line(f"[error] step {i}: '{step_tmpl.name}' {exc.detail} — chain stopped")
                     return RunResult(ok=False, output="a chain step is not authorized for whoever started the chain — blocked",
+                                     exit_code=1)
+            # Whatever started the chain (an admin, a trigger): the step runs on hosts its
+            # template's author and editors chose, in a chain its author and editors put
+            # it in. They are held to the step too, so nobody gets a host through
+            # somebody else's run.
+            authors = without([*chain_authors, *without(template_people(step_tmpl), chain_authors)], asked)
+            if authors:
+                try:
+                    await authorize_people(authors, target_host_ids, "default", None, None,
+                                           pinned_credential_id=step_tmpl.credential_id, params=stored_params,
+                                           action_type=step_tmpl.action_type)
+                except RunRefused as exc:
+                    await publish_line(f"[error] step {i}: '{step_tmpl.name}' {exc.detail} — chain stopped")
+                    return RunResult(ok=False, output="a chain step is not authorized for whoever wrote it — blocked",
                                      exit_code=1)
             if waived is not None:
                 skipped = [*([TEMPLATE] if step_tmpl.requires_approval else []),

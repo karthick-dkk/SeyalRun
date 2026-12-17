@@ -127,9 +127,9 @@ support role cannot; with support when it can write something the built-in user 
 as user otherwise.
 
 - You cannot give anyone, or bind to a group, a role at or above your own.
-- You cannot change the roles, password, email, active flag, single-session setting,
-  service-account flag or IP settings of an account whose highest role is at or above your
-  own, nor disable it with a deprovision token, nor lift its login lockout. Changing your own
+- You cannot change the roles, password, display name, email, active flag, single-session
+  setting, service-account flag or IP settings of an account whose highest role is at or above
+  your own (your own account included: an admin's display name is changed by a superadmin), nor disable it with a deprovision token, nor lift its login lockout. Changing your own
   password stays in your profile (`/auth/change-password`).
 - You cannot change the roles or members of a group that carries a role at or above your
   own, nor move an account at or above your own into or out of any group, nor change the IP
@@ -152,8 +152,9 @@ access rule; view-only access does not count), and every credential the run uses
 must be one that rule grants there: the one you pick, the template's own credential when you
 pick none, and the sudo and subject credentials the template names. Otherwise the run is
 refused with 403 (`not authorized for host <id>`, `credential not authorized for host <id>`);
-if the check itself cannot be made the answer is 503 and nothing runs. Not checked: the
-credential linked to a host itself, used when neither you nor the template name one.
+if the check itself cannot be made the answer is 503 and nothing runs. The credential linked
+to a host itself, used when neither you nor the template name one, is checked the same way
+(4.2.0-alpha.12); if inventory cannot say which credential that is, the answer is 503.
 
 - A chain is checked on the hosts and credentials of every step, when it is started and again
   before each step runs (a step that fails the check stops the chain).
@@ -161,7 +162,29 @@ credential linked to a host itself, used when neither you nor the template name 
   everyone who created or edited it. If one of them has lost access, is disabled, or nobody
   is on record, the fire is refused: a failed run that says why, and an audit entry
   (`job.refused`). Editors are never removed from a schedule, so re-create it to drop one.
-- Runs started by triggers, webhooks and host operations are not checked this way.
+- Saving a template is checked too (alpha.12). Unless you are an admin or superadmin, creating
+  a template, or changing its hosts, credential, script, playbook, action, chain steps or
+  default parameters, needs the access you would need to run it. Renaming or describing it
+  does not. Everyone who created or edited a template (and each chain step's template) is
+  checked again when a schedule fires it and before each chain step runs, so a schedule or an
+  admin's chain never runs what a non-admin pointed at hosts they cannot reach. A template
+  whose author or editor has been disabled or deleted is refused there: editors are never
+  removed, so re-create the template to drop one.
+- A run another service asks for in a person's name (a manual Zabbix trigger, a host
+  operation, a patching hook: `manual_trigger:<binding>:<user>`, `user:<id>`) is checked for
+  that person before it is recorded: 403, or 503 when the check cannot be made. A machine
+  trigger (a Zabbix event, a webhook, the rotation sweep) is checked for the people on record
+  for it when there are any. With nobody on record it runs: only a superadmin can create or
+  edit a trigger binding, the rotation sweep is admin policy, and only signed service callers
+  reach that endpoint.
+
+### Who may see a job run (4.2.0-alpha.12)
+
+An admin or superadmin sees every run. Anyone else sees the runs they started, and the runs
+on hosts they are authorized for (every target host of the run must be one). The list, a
+single run, its output and the live log stream all follow that rule; a run you may not see
+answers 404, as a run that does not exist. If the check cannot be made the answer is 503.
+Cancelling, approving and re-running keep their own role rules.
 
 Ansible's own variables (any name starting `ansible_`, such as `ansible_connection`,
 `ansible_host`, `ansible_python_interpreter`, `ansible_ssh_common_args`) decide where and how
@@ -178,3 +201,36 @@ such as `web,localhost` and values written as `{{ ... }}` count; a playbook that
 read as a single YAML document (custom tags such as `!vault` included) is treated the same. Templates saved earlier keep running; each run writes a
 warning to the automation-service log when someone other than a superadmin wrote or edited
 it, so they can be reviewed and saved again by a superadmin.
+
+## Personal access tokens (4.2.0-alpha.12)
+
+- A token lives at most `PAT_MAX_LIFETIME_DAYS` (identity-service, default 90). Created without
+  an expiry it gets that one; a later expiry is refused (400). `0` switches the limit off.
+- Tokens created before this release with no expiry keep working. The token list marks them
+  `non_expiring: true`; revoke and re-create them to put them under the limit.
+- A token is held to its owner's login IP restrictions (their own and their groups'), like a
+  password login: used from another address it is refused as an invalid token (401).
+  The address is the one the edge proxy reports (see below). MFA is not asked for at token
+  creation beyond the session's own; login ACLs (the session-open rules) apply where they
+  always did, when a session is opened.
+
+## Edge and gateway hardening (4.2.0-alpha.12)
+
+- **Rate limit.** The gateway rate limit is keyed on the client's own address, not the edge
+  proxy's. The address comes from `X-Real-IP` only when the request's peer is the edge proxy
+  (`RATE_LIMIT_TRUSTED_PROXIES` on api-gateway: addresses, CIDRs or host names; default
+  `edge-proxy,127.0.0.1,::1`); from any other peer the header is ignored. If you front the
+  gateway with something else, list it there.
+- **WebSocket log lines.** A WebSocket upgrade carries the session token in its query string.
+  The edge logs `/ws/` requests by path only, so the token is not in the access log. nginx's
+  error log still prints the full request line when an upgrade fails upstream (gateway down,
+  timeout); protect and rotate it accordingly.
+- **Forwarded role.** Writes under the always-allowed sections (`auth`, `notifications`) are
+  forwarded with your real role, never as `admin`.
+- **Zabbix API URL.** Changing the Zabbix API URL clears the stored API token unless a token
+  is sent in the same save: the old server's token is never sent to a new URL. The settings
+  page shows the token as not configured afterwards.
+- **Gateway identity token.** The signed identity the gateway sends to each service names the
+  one request it is for (method and path) and is refused for any other. Gateway and services
+  must be upgraded together: a service on alpha.12 refuses the tokens of an older gateway
+  (403), and so every request.

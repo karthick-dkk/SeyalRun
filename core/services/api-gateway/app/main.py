@@ -18,6 +18,7 @@ from libs.securelog import configure_logging
 from libs.pluginbase import AXES
 from libs.servicetoken import mint
 
+from . import clientip
 from . import http as _http
 from . import mcp_gate
 from . import platform_settings
@@ -65,7 +66,8 @@ async def _load_role_perms() -> None:
         # /roles needs a user; the gateway signs a system identity for its own load.
         sys_id = {"X-User-Id": "__system__"}
         headers = {"X-Service-Token": token, **sys_id,
-                   **gateway_identity_header("identity-service", sys_id, settings.gateway_signing_key)}
+                   **gateway_identity_header("identity-service", sys_id, settings.gateway_signing_key,
+                                             "GET", "/api/v1/roles")}
         resp = await _http.client.get(f"{settings.identity_service_url}/api/v1/roles",
                                       headers=headers, timeout=5.0)
         if resp.status_code == 200:
@@ -107,6 +109,7 @@ app = FastAPI(title="SeyalRun API Gateway", version="2.0.0", lifespan=lifespan)
 app.include_router(ws_router)
 app.include_router(health_router)
 app.include_router(metrics_router)
+app.add_middleware(clientip.ClientAddress, spec=settings.rate_limit_trusted_proxies)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -760,7 +763,11 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
             identity.get("roles") or [identity.get("role", "user")], request.method, path.split("/", 1)[0])
 
     client_ip = request.client.host if request.client else "unknown"
-    rate_key = f"{client_ip}:{identity['user_id'] if identity else 'anon'}"
+    # The client's own address, as the edge proxy reports it (review L-3): behind the proxy
+    # every caller has the same peer address, and one bucket for all of them.
+    rate_ip = clientip.client_ip(client_ip, request.headers.get("x-real-ip"),
+                                 await clientip.trusted(settings.rate_limit_trusted_proxies))
+    rate_key = f"{rate_ip}:{identity['user_id'] if identity else 'anon'}"
     # Elevated bucket for trusted, module-originated traffic — auth/zbx-sso-init is the
     # only endpoint the Zabbix module itself calls (every other embedded-page call comes
     # from the end user's own browser session and stays on the ordinary per-user limit);

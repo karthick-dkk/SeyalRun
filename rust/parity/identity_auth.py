@@ -399,7 +399,7 @@ def run(h):
         SUP = dict(user=sup_id, role="superadmin", name=sup_name)
         peer = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", **ADM)
         ok("an admin cannot unlock another admin, and nothing is cleared", peer.status == 403 and rd.exists(f"totp_lock:{uid}") == 1
-           and peer.json() == {"detail": "you may not change the roles, password, email, active flag, MFA, session or IP settings of an account whose role is at or above your own"},
+           and peer.json() == {"detail": "you may not change the roles, password, name, email, active flag, MFA, session or IP settings of an account whose role is at or above your own"},
            [peer.status, peer.text[:160]])
         ghost = side.req("POST", f"/api/v1/users/lockouts/{u}/unlock", user="00000000-0000-4000-8000-0000000000ad", role="admin", name="pt-unlock-ghost")
         ok("X-User-Role: admin without a role in the database cannot unlock anyone", ghost.status == 403 and rd.exists(f"totp_lock:{uid}") == 1, [ghost.status, ghost.text[:160]])

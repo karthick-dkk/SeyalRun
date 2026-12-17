@@ -265,7 +265,8 @@ pub async fn verify_pat(app: &App, token: &str) -> AResult<Identity> {
         ))
         .header("X-Service-Token", st)
         .header("content-type", "application/json")
-        .body(json!({ "token": token }).to_string())
+        // the caller's address: a token is held to its owner's login IP restrictions
+        .body(json!({ "token": token, "client_ip": crate::clientip::current() }).to_string())
         .timeout(Duration::from_secs(5))
         .send()
         .await

@@ -311,6 +311,96 @@
    "default_params": {},
    "script_content": "- hosts: web\n  gather_facts: false\n  tasks:\n    - command: uptime\n      delegate_to: db01,db02\n",
    "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: ansible.builtin.local\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  vars:\n    ansible_connection: Ansible.Builtin.Local\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  tasks:\n    - ping:\n      vars:\n        ansible_connection: community.general.local\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: ansible.builtin.ssh\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: local.ssh\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: ansible.netcommon.network_cli\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"localhost[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"127.0.0.1[0:1]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"web[0],LocalHost[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"all[0]\"\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"web[0:2]\"\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"web[1:],db[0]\"\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  tasks:\n    - ping:\n      delegate_to: \"localhost[0]\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts:\n    - web\n    - \"127.0.0.1[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"&localhost[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
   }
  ],
  "authors": [

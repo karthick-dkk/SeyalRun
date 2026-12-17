@@ -14,9 +14,10 @@ who wrote or edited it are not all superadmins (runner.py).
 
 The playbook is read as YAML and judged on its structure (``local_play``): any
 ``hosts`` or ``delegate_to`` naming localhost / 127.0.0.1 / ::1 (a string, a pattern
-list such as ``web,localhost``, or a YAML list), any ``connection`` or
-``ansible_connection`` of ``local``, any ``local_action``, at any depth (plays, blocks,
-tasks, vars). A value written as a Jinja expression cannot be shown not to be local and
+list such as ``web,localhost``, or a YAML list; a subscript such as ``localhost[0]`` or
+``127.0.0.1[0:1]`` is read without it), any ``connection`` or ``ansible_connection``
+whose last dotted part is ``local`` (``local``, ``ansible.builtin.local``), any
+``local_action``, at any depth (plays, blocks, tasks, vars). A value written as a Jinja expression cannot be shown not to be local and
 counts as local. A playbook that does not parse as one YAML document (unknown tags
 such as ``!vault`` included) cannot be judged and counts as running on the server:
 refused for everyone but a superadmin. The older text match on the obvious forms still
@@ -47,6 +48,7 @@ _LOCAL_PLAY = re.compile(
 
 _LOCAL_HOSTS = ("localhost", "127.0.0.1")
 _HOST_SEPARATORS = re.compile(r"[,:;\s]+")
+_SUBSCRIPT = re.compile(r"\[[^\[\]]*\]")     # localhost[0], 127.0.0.1[0:1], web[1:]
 _HOST_KEYS = ("hosts", "delegate_to")
 _CONNECTION_KEYS = ("connection", "ansible_connection")
 
@@ -61,14 +63,19 @@ def _names_localhost(value: object) -> bool:
         if _templated(value):
             return True
         text = value.strip().lower()
-        return text == "::1" or any(part.lstrip("&") in _LOCAL_HOSTS for part in _HOST_SEPARATORS.split(text))
+        # Read as written and with every [subscript] taken off: "127.0.0.1[0:1]" must not
+        # hide behind the ":" inside its own subscript.
+        return text == "::1" or any(part.lstrip("&") in _LOCAL_HOSTS
+                                    for form in (text, _SUBSCRIPT.sub("", text))
+                                    for part in _HOST_SEPARATORS.split(form))
     if isinstance(value, list):
         return any(_names_localhost(v) for v in value)
     return False
 
 
 def _is_local_connection(value: object) -> bool:
-    return isinstance(value, str) and (_templated(value) or value.strip().lower() == "local")
+    # The plugin's short name or any collection-qualified one: ansible.builtin.local.
+    return isinstance(value, str) and (_templated(value) or value.strip().lower().rsplit(".", 1)[-1].strip() == "local")
 
 
 def _walk_local(node: object, seen: set) -> bool:

@@ -265,8 +265,13 @@ def run(h):
         G = lambda role: h.obs(side, side.req("GET", "/api/v1/settings/integration", user=U(side) if role == "superadmin" else "x", role=role), n)
         out += [P({"zabbix_console_url": "  https://z.example  ", "zabbix_api_url": " http://z/api ", "zabbix_api_token": " tok-1 "}),
                 last_audit(n), get_row("integration"), G("admin"), G("superadmin")]
-        out += [P({"zabbix_console_url": "https://z2"}), last_audit(n), get_row("integration")]  # blank token keeps
-        out += [P({"zabbix_api_token": "   "}), get_row("integration")]
+        out += [P({"zabbix_console_url": "https://z2", "zabbix_api_url": "http://z/api"}), last_audit(n), get_row("integration")]  # blank token keeps
+        out += [P({"zabbix_api_url": " http://z/api ", "zabbix_api_token": "   "}), get_row("integration")]                        # same URL: kept
+        # L-5: a new API URL drops the stored token unless one comes with it
+        out += [P({"zabbix_console_url": "https://z2", "zabbix_api_url": "http://evil/api"}), last_audit(n), get_row("integration"), G("superadmin")]
+        out += [P({"zabbix_api_url": "http://z3/api", "zabbix_api_token": "tok-3"}), get_row("integration")]
+        out += [P({"zabbix_api_token": "   "}), last_audit(n), get_row("integration")]                                              # URL left out = URL cleared: token goes too
+        out += [P({"zabbix_api_url": "http://z4/api", "zabbix_api_token": "tok-4"}), P({"zabbix_api_url": "http://z4/api/"}), get_row("integration")]
         out += [P({"zabbix_api_token": 5}), P({"zabbix_console_url": None}), P({"zabbix_console_url": ["x"]}), P({"extra": 1})]
         out += [P({"zabbix_console_url": "ünï", "zabbix_api_token": "t"}), get_row("integration")]
         return out

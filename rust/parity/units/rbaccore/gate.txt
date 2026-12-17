@@ -21,5 +21,5 @@ pass  coverage       the recorded cases ran 148 of the original's 148 lines (100
 pass  api            exports merge_roles, primary_role, role_rank, doc_within, highest_rank, outranks, role_allows, doc_can_reveal, doc_can_mfa, bypasses_authz, authz_bypass_role_names
 pass  behavior       7439/7440 recorded cases match exactly, 1 more accepted as a known difference (known-diffs.jsonl)
 pass  accepted diffs 1 of 7440 cases accepted as a known difference, 1 entry in known-diffs.jsonl; 1 named by --accept-known-diffs
-pass  held-out       244 fresh and 350 perturbed inputs match the original (seed 10285175, 0.7s)
+pass  held-out       245 fresh and 350 perturbed inputs match the original (seed 238489957, 0.5s)
 Gate passed.

@@ -24,6 +24,7 @@ def pair(seed):
 
 
 GW, AUTO, TERM = pair(1), pair(2), pair(3)
+BOUND = {"m": "POST", "p": "/api/v1/recordings/a b"}    # the request GATEWAY_TOKEN is made for
 
 
 def mint(issuer, aud, key, **kw):
@@ -43,9 +44,11 @@ v = {
 with mock.patch.object(signed.time, "time", lambda: T):
     v["GATEWAY_TOKEN"] = gateway.gateway_identity_header(
         "recording-service",
-        {"X-User-Id": "u-9", "X-User-Role": "admin", "X-User-Scopes": "a,b", "X-Other": "no", "X-User-Name": ""}, GW[0])[gateway.HEADER]
-v["GATEWAY_TOKEN_OTHER_AUD"] = mint("api-gateway", "identity-service/user", GW[0], claims={"idh": {"x-user-id": "u-9"}})
-v["GATEWAY_TOKEN_FORGED"] = mint("api-gateway", "recording-service/user", AUTO[0], claims={"idh": {"x-user-role": "superadmin"}})
+        {"X-User-Id": "u-9", "X-User-Role": "admin", "X-User-Scopes": "a,b", "X-Other": "no", "X-User-Name": ""}, GW[0],
+        "post", "/api/v1/recordings/a b")[gateway.HEADER]
+v["GATEWAY_TOKEN_OTHER_AUD"] = mint("api-gateway", "identity-service/user", GW[0], claims={"idh": {"x-user-id": "u-9"}, **BOUND})
+v["GATEWAY_TOKEN_FORGED"] = mint("api-gateway", "recording-service/user", AUTO[0], claims={"idh": {"x-user-role": "superadmin"}, **BOUND})
+v["GATEWAY_TOKEN_UNBOUND"] = mint("api-gateway", "recording-service/user", GW[0], claims={"idh": {"x-user-id": "u-9"}})
 with mock.patch.object(token.time, "time", lambda: T):
     v["HS256_TOKEN"] = token.mint("recording-service", "terminal-service", "interop-secret", subject="u1")
 

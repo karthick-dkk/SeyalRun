@@ -54,7 +54,7 @@ chmod 600 "$T/keys.env"
 k() { grep "^$1=" "$T/keys.env" | cut -d= -f2-; }
 docker run -d --name $P-redis --network $NET redis:7-alpine redis-server --save "" --appendonly no >/dev/null
 for s in py rs; do
-  docker run -d --name $P-stub-$s --network $NET --env-file "$T/base.env" -v "$PWD/rust/parity":/parity:ro -w /app \
+  docker run -d --name $P-stub-$s --network $NET --env-file "$T/base.env" -v "$PWD/rust/parity":/parity:ro -v "$PWD/core/libs":/app/libs:ro -w /app \
     $IMG python -u /parity/automation_c1_stub.py >/dev/null
 done
 ALLPUBS="-e IDENTITY_SIGNING_PUB=$(k IDENTITY_PUB) -e INVENTORY_SIGNING_PUB=$(k INVENTORY_PUB) -e ZABBIX_SIGNING_PUB=$(k ZABBIX_PUB) -e POSTURE_SIGNING_PUB=$(k POSTURE_PUB)"

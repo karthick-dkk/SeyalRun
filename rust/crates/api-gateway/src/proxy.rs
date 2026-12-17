@@ -136,12 +136,16 @@ fn hv(s: &str) -> Result<HeaderValue, Fail> {
     HeaderValue::from_bytes(s.as_bytes()).map_err(|_| Fail::Internal)
 }
 
-/// Sign `headers` (identity ones) for `audience` and add `X-Gateway-Identity`.
+/// Sign `headers` (identity ones) for `audience` and add `X-Gateway-Identity`, made for the
+/// one request it is sent with: `method` and the percent-decoded URL `path` the service
+/// receives (4.2 security review L-6).
 /// Without a key the header is simply absent (services then see no user).
 pub fn add_gateway_identity(
     app: &App,
     audience: &str,
     headers: &mut HeaderMap,
+    method: &str,
+    path: &str,
 ) -> Result<(), Fail> {
     let pairs: Vec<(String, String)> = headers
         .iter()
@@ -155,6 +159,8 @@ pub fn add_gateway_identity(
         audience,
         &refs,
         &app.cfg.gateway_signing_key,
+        method,
+        path,
     ) {
         Ok(Some((name, tok))) => {
             headers.insert(HeaderName::from_static("x-gateway-identity"), hv(&tok)?);
@@ -168,13 +174,13 @@ pub fn add_gateway_identity(
 
 /// Headers for the gateway's own reads (not on behalf of a user): service token
 /// plus a signed `__system__` identity.
-pub fn system_headers(app: &App, audience: &str) -> Result<HeaderMap, Fail> {
+pub fn system_headers(app: &App, audience: &str, method: &str, path: &str) -> Result<HeaderMap, Fail> {
     let mut h = HeaderMap::new();
     h.insert("x-service-token", hv(&app.token_or_fail(audience)?)?);
     h.insert("x-user-id", HeaderValue::from_static("__system__"));
     let mut sid = HeaderMap::new();
     sid.insert("x-user-id", HeaderValue::from_static("__system__"));
-    add_gateway_identity(app, audience, &mut sid)?;
+    add_gateway_identity(app, audience, &mut sid, method, path)?;
     if let Some(v) = sid.remove("x-gateway-identity") {
         h.insert("x-gateway-identity", v);
     }
@@ -274,7 +280,7 @@ pub async fn proxy(
     if id.elevated_until != 0 {
         headers.insert("x-elevated-until", hv(&id.elevated_until.to_string())?);
     }
-    add_gateway_identity(app, audience, &mut headers)?;
+    add_gateway_identity(app, audience, &mut headers, inp.method.as_str(), &format!("/api/v1/{path}"))?;
 
     // httpx announces an empty body on POST/PUT/PATCH with Content-Length: 0.
     if inp.body.is_empty() && matches!(inp.method.as_str(), "POST" | "PUT" | "PATCH") {
@@ -365,7 +371,7 @@ async fn all_hosts(app: &App) -> Result<Vec<Value>, Fail> {
     let hosts = get_json(
         app,
         format!("{}/api/v1/hosts", app.cfg.inventory_url),
-        system_headers(app, "inventory-service")?,
+        system_headers(app, "inventory-service", "GET", "/api/v1/hosts")?,
         &[],
     )
     .await?;

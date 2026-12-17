@@ -160,6 +160,9 @@ def downstream_role(roles: list[str], method: str, seg: str) -> str:
     - superadmin/admin pass through as-is.
     - terminal (ssh) NEVER elevates — terminal-service bypasses PAM for admins, so a
       guest/custom role must keep its real role for correct host scoping.
+    - the always-allowed segments (auth, notifications) NEVER elevate: every signed-in
+      caller may write there, so no role decided anything and there is nothing to vouch
+      for (4.2 security review L-4: 'admin' on every such write was the root of H-1).
     - authorized writes vouch 'admin' (downstream write-guards are admin-gated CRUD, which
       the gateway has already authorized — this is what lets custom roles write).
     - GETs keep the real role so downstream per-role read scoping (e.g. recordings,
@@ -170,7 +173,7 @@ def downstream_role(roles: list[str], method: str, seg: str) -> str:
         return "superadmin"
     if "admin" in roles:
         return "admin"
-    if seg == "ssh":
+    if seg == "ssh" or seg in _ALWAYS:
         return primary_role(roles)
     if method != "GET":
         return "admin"

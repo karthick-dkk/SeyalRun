@@ -8,8 +8,10 @@
 //! a warning when its authors are not all superadmins (runner.rs).
 //!
 //! The playbook is read as YAML and judged on its structure (`local_play`): any `hosts` or
-//! `delegate_to` naming localhost / 127.0.0.1 / ::1 (a string, a pattern list, a YAML list), any
-//! `connection` / `ansible_connection` of `local`, any `local_action`, at any depth. A Jinja
+//! `delegate_to` naming localhost / 127.0.0.1 / ::1 (a string, a pattern list, a YAML list; a
+//! subscript such as `localhost[0]` or `127.0.0.1[0:1]` is read without it), any `connection` /
+//! `ansible_connection` whose last dotted part is `local` (`local`, `ansible.builtin.local`),
+//! any `local_action`, at any depth. A Jinja
 //! value counts as local. A playbook that does not parse as one YAML document cannot be judged
 //! and counts as running on the server. The older text match still applies as well.
 //! Stricter than Python where the parsers differ (serde_yaml vs PyYAML): any tagged value, a
@@ -42,17 +44,24 @@ fn templated(v: &str) -> bool {
 
 fn names_localhost(v: &serde_yaml::Value) -> bool {
     static SEP: OnceLock<regex::Regex> = OnceLock::new();
+    static SUBSCRIPT: OnceLock<regex::Regex> = OnceLock::new();
     match v {
         serde_yaml::Value::String(t) => {
             if templated(t) {
                 return true;
             }
             let text = t.trim().to_lowercase();
+            // Read as written and with every [subscript] taken off: "127.0.0.1[0:1]" must not
+            // hide behind the ":" inside its own subscript.
+            let bare = SUBSCRIPT
+                .get_or_init(|| regex::Regex::new(r"\[[^\[\]]*\]").expect("regex"))
+                .replace_all(&text, "")
+                .into_owned();
+            let sep = SEP.get_or_init(|| regex::Regex::new(r"[,:;\s]+").expect("regex"));
             text == "::1"
-                || SEP
-                    .get_or_init(|| regex::Regex::new(r"[,:;\s]+").expect("regex"))
-                    .split(&text)
-                    .any(|part| matches!(part.trim_start_matches('&'), "localhost" | "127.0.0.1"))
+                || [text.as_str(), bare.as_str()].into_iter().any(|form| {
+                    sep.split(form).any(|part| matches!(part.trim_start_matches('&'), "localhost" | "127.0.0.1"))
+                })
         }
         serde_yaml::Value::Sequence(a) => a.iter().any(names_localhost),
         _ => false,
@@ -60,7 +69,10 @@ fn names_localhost(v: &serde_yaml::Value) -> bool {
 }
 
 fn is_local_connection(v: &serde_yaml::Value) -> bool {
-    v.as_str().is_some_and(|t| templated(t) || t.trim().to_lowercase() == "local")
+    // The plugin's short name or any collection-qualified one: ansible.builtin.local.
+    v.as_str().is_some_and(|t| {
+        templated(t) || t.trim().to_lowercase().rsplit('.').next().is_some_and(|last| last.trim() == "local")
+    })
 }
 
 /// Any mapping, at any depth, with a key that puts work on the controller. A node that cannot
@@ -164,7 +176,7 @@ mod tests {
             assert_eq!(not_all_superadmin(&got, &roles), c["warn"].as_bool().unwrap(), "{c}");
             n += 1;
         }
-        assert!(n >= 50, "{n}");
+        assert!(n >= 65, "{n}");
         let _ = json!(null);
     }
 

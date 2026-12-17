@@ -287,10 +287,14 @@ async fn entry(
     // only from a verified X-Gateway-Identity token. A refusal is 403/503 for HTTP and a rejected
     // handshake (403) for WebSocket.
     let ws = is_ws_upgrade(&parts.headers);
+    // The token is good for this request only: its method and path (L-6; an upgrade is a GET).
+    let (gw_method, gw_path) = (parts.method.as_str().to_string(), parts.uri.path().to_string());
     match sr_servicetoken::gateway::apply_gateway_identity(
         &mut parts.headers,
         SERVICE,
         &s.cfg.gateway_signing_pub,
+        &gw_method,
+        &gw_path,
     ) {
         Ok(dropped) => {
             if !dropped.is_empty() {

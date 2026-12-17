@@ -95,10 +95,25 @@ pub fn run_out(r: &Run, tmpl: Option<&Template>) -> Value {
     Value::Object(o)
 }
 
+/// `_visible`: visible_runs for (run, its template) pairs; 503 when it cannot be checked.
+async fn visible(c: &Ctx, user_id: &str, runs: &[(&Run, Option<&Template>)]) -> Res<Vec<bool>> {
+    // The real role, defaulting to "user" as get_user_real_role does.
+    let real_role = crate::fapi::header_str(&c.headers, "x-user-real-role").unwrap_or_else(|| "user".to_string());
+    let asked: Vec<(String, Vec<String>)> = runs
+        .iter()
+        .map(|(r, t)| (r.triggered_by.clone(), crate::run_authz::run_targets(&r.params, t.map(|t| &t.target_host_ids))))
+        .collect();
+    match crate::run_authz::visible_runs(&c.s, Some(real_role.as_str()), user_id, &asked).await {
+        Ok(v) => Ok(v),
+        Err((status, detail)) => http(status, detail),
+    }
+}
+
 pub async fn list_runs(c: &Ctx) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
     d.require_user()?;
+    let user_id = d.user_id();
     d.finish()?;
     let mut sql = format!("SELECT {RUN_COLS} FROM za_job_runs WHERE TRUE");
     let mut binds: Vec<String> = vec![];
@@ -133,7 +148,11 @@ pub async fn list_runs(c: &Ctx) -> Res<Response> {
             tmpls.insert(t.id.clone(), t);
         }
     }
-    let out: Vec<Value> = runs.iter().map(|r| run_out(r, tmpls.get(&r.job_template_id))).collect();
+    // A run record carries its output: a non-admin (real role) gets the runs they started and
+    // those on hosts they hold a grant for, nothing else (run_authz, M-2).
+    let pairs: Vec<(&Run, Option<&Template>)> = runs.iter().map(|r| (r, tmpls.get(&r.job_template_id))).collect();
+    let seen = visible(c, &user_id, &pairs).await?;
+    let out: Vec<Value> = pairs.iter().zip(&seen).filter(|(_, ok)| **ok).map(|((r, t), _)| run_out(r, *t)).collect();
     Ok(json_response(200, &Value::Array(out)))
 }
 
@@ -141,6 +160,7 @@ pub async fn get_run_route(c: &Ctx, id: &str) -> Res<Response> {
     let mut d = Deps::new(c);
     d.service_token()?;
     d.require_user()?;
+    let user_id = d.user_id();
     d.finish()?;
     let Some(run) = get_run(&c.s.db, id).await? else {
         return http(404, "Not Found");
@@ -150,6 +170,10 @@ pub async fn get_run_route(c: &Ctx, id: &str) -> Res<Response> {
     } else {
         get_template(&c.s.db, &run.job_template_id).await?
     };
+    // Somebody else's run on hosts the caller holds no grant for does not exist for them.
+    if !visible(c, &user_id, &[(&run, tmpl.as_ref())]).await?[0] {
+        return http(404, "Not Found");
+    }
     Ok(json_response(200, &run_out(&run, tmpl.as_ref())))
 }
 
@@ -285,6 +309,7 @@ pub async fn rerun(c: &Ctx, id: &str) -> Res<Response> {
             None => tmpl.credential_id.clone().map(Value::String),
         },
         params: Some(Value::Object(params.clone())),
+        action_type: Some(tmpl.action_type.clone()),
     }];
     legs.extend(crate::run_authz::template_legs(&c.s, &tmpl).await?);
     crate::run_authz::authorize_run(&c.s, real_role.as_deref(), &user_id, &legs).await?;

@@ -732,7 +732,7 @@ pub async fn admin_health(ctx: &Ctx) -> Result<Response, Fail> {
 /// Fetch role permission documents from identity-service into the RBAC cache.
 pub async fn load_role_perms(app: &App) {
     let go = async {
-        let mut h = proxy::system_headers(app, "identity-service").ok()?;
+        let mut h = proxy::system_headers(app, "identity-service", "GET", "/api/v1/roles").ok()?;
         h.remove("x-user-id");
         h.insert("x-user-id", "__system__".parse().ok()?);
         let r = app
@@ -923,7 +923,11 @@ async fn gateway_inner(
     }
 
     let user_key = identity.as_ref().map_or("anon", |i| i.user_id.as_str());
-    let rate_key = format!("{}:{}", ctx.peer_ip, user_key);
+    // The client's own address, as the edge proxy reports it (review L-3): behind the proxy
+    // every caller has the same peer address, and one bucket for all of them.
+    let trusted = crate::clientip::trusted(&app.cfg.rate_limit_trusted_proxies).await;
+    let client_ip = crate::clientip::client_ip(&ctx.peer_ip, util::header_first(&ctx.headers, "x-real-ip").as_deref(), &trusted);
+    let rate_key = format!("{}:{}", client_ip, user_key);
     let module_traffic = settings::zabbix_module_enabled(app)
         && (path == "auth/zbx-sso-init"
             || settings::zabbix_module_trusted_ips(app).contains(&ctx.peer_ip));

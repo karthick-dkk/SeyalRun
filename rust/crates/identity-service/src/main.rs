@@ -85,6 +85,8 @@ pub struct Cfg {
     pub terminal_service_url: String,
     pub frontend_origin: String,
     pub audit_log_retention_days: i64,
+    /// Longest life of a Personal Access Token in days; 0 = no limit (review L-2).
+    pub pat_max_lifetime_days: i64,
     pub seed_admin_username: String,
     pub login_max_failures: i64,
     pub login_lockout_seconds: i64,
@@ -326,10 +328,13 @@ async fn entry(
 ) -> Response {
     let st = &sh.st;
     // GatewayIdentity is the outermost middleware: X-User-* come back only from a verified token.
+    // The token is good for this request only: its method and path (L-6).
     match sr_servicetoken::gateway::apply_gateway_identity(
         &mut headers,
         SERVICE,
         &st.cfg.gateway_signing_pub,
+        method.as_str(),
+        uri.path(),
     ) {
         Ok(dropped) => {
             if !dropped.is_empty() {
@@ -590,6 +595,7 @@ fn load_cfg() -> (Cfg, PgConnectOptions) {
         terminal_service_url: env_raw("TERMINAL_SERVICE_URL", "http://terminal-service:8103"),
         frontend_origin: env_raw("FRONTEND_ORIGIN", ""),
         audit_log_retention_days: env_int("AUDIT_LOG_RETENTION_DAYS", 180),
+        pat_max_lifetime_days: env_int("PAT_MAX_LIFETIME_DAYS", 90),
         seed_admin_username: env_raw("SEED_ADMIN_USERNAME", "Admin"),
         login_max_failures: env_int("LOGIN_MAX_FAILURES", 5),
         login_lockout_seconds: env_int("LOGIN_LOCKOUT_SECONDS", 900),

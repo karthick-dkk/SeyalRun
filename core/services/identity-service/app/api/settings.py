@@ -61,6 +61,10 @@ async def put_integration(
         # blank token = keep existing (never overwrite a set token with an empty one)
         "zabbix_api_token": payload.zabbix_api_token.strip() or current.get("zabbix_api_token", ""),
     }
+    # ...unless the API URL changes: the stored token belongs to the old server and is
+    # never sent to a new one. A new URL needs its token in the same request (review L-5).
+    if not payload.zabbix_api_token.strip() and new["zabbix_api_url"] != current.get("zabbix_api_url", ""):
+        new["zabbix_api_token"] = ""
     row = await session.get(ZASetting, INTEGRATION_KEY)
     if row is None:
         session.add(ZASetting(key=INTEGRATION_KEY, value=new))

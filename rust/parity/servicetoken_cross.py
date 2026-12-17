@@ -21,6 +21,7 @@ import time
 from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import unquote
 
 REPO = os.environ.get("REPO", "/repo")
 sys.path.insert(0, f"{REPO}/core")
@@ -251,7 +252,10 @@ GW_PRIV, GW_PUB = KEYS["api-gateway"][1], KEYS["api-gateway"][2]
 IDH = {"X-User-Id": "u-9", "X-User-Role": "admin", "x-user-name": "zoë", "X-User-Scopes": "a,b", "X-Other": "ignored", "X-User-Real-Role": ""}
 
 
-def py_apply(headers, service="recording-service", pub=GW_PUB):
+BOUND = {"m": "GET", "p": "/x y"}     # the request the gateway tokens below are made for
+
+
+def py_apply(headers, service="recording-service", pub=GW_PUB, method="GET", path="/x%20y"):
     """Run the Python GatewayIdentity middleware; -> (status, headers) ."""
     seen = {}
 
@@ -263,7 +267,8 @@ def py_apply(headers, service="recording-service", pub=GW_PUB):
     async def send(m):
         sent.append(m)
 
-    scope = {"type": "http", "path": "/x", "headers": [(k.lower().encode(), v.encode("latin-1")) for k, v in headers]}
+    scope = {"type": "http", "method": method, "path": unquote(path),      # uvicorn hands the app the decoded path
+             "headers": [(k.lower().encode(), v.encode("latin-1")) for k, v in headers]}
     with mock.patch("jwt.api_jwt.datetime", FrozenDT):
         asyncio.run(pygw.GatewayIdentity(app, service, lambda: pub)(scope, None, send))
     if "headers" in seen:
@@ -271,8 +276,8 @@ def py_apply(headers, service="recording-service", pub=GW_PUB):
     return sent[0]["status"], json.loads(sent[1]["body"])["detail"]
 
 
-def rs_apply(headers, service="recording-service", pub=GW_PUB):
-    r = rs("gateway-apply", {"service": service, "pub": pub, "headers": headers, "now": NOW})
+def rs_apply(headers, service="recording-service", pub=GW_PUB, method="GET", path="/x%20y"):
+    r = rs("gateway-apply", {"service": service, "pub": pub, "headers": headers, "now": NOW, "method": method, "path": path})
     return (200, sorted(map(tuple, r["headers"]))) if r["ok"] else (r["status"], r["detail"])
 
 
@@ -284,15 +289,17 @@ def gw_agree(name, headers, expect_status, **kw):
 
 
 with mock.patch.object(pysigned.time, "time", lambda: NOW):
-    py_tok = pygw.gateway_identity_header("recording-service", IDH, GW_PRIV)[pygw.HEADER]
-rs_tok = rs("gateway-mint", {"service": "recording-service", "headers": IDH, "key": GW_PRIV})["value"]
+    py_tok = pygw.gateway_identity_header("recording-service", IDH, GW_PRIV, "get", "/x y")[pygw.HEADER]
+rs_tok = rs("gateway-mint", {"service": "recording-service", "headers": IDH, "key": GW_PRIV, "method": "get", "path": "/x y"})["value"]
 # rs-minted at real time: re-mint at NOW via signed-mint with the same idh claim, for the frozen-clock Python.
 idh_claim = {k.lower(): v for k, v in IDH.items() if k.lower() in pygw.IDENTITY_HEADERS and v}
-rs_tok_now = rs_mint("api-gateway", "recording-service/user", claims={"idh": idh_claim})
+rs_tok_now = rs_mint("api-gateway", "recording-service/user", claims={"idh": idh_claim, **BOUND})
 check("rust gateway token verifies in python (real clock)", pygw.GatewayIdentity and
       pysigned.verify_signed(rs_tok, "recording-service/user", {"api-gateway": GW_PUB}, {"api-gateway"})["idh"]["x-user-id"] == "u-9")
 check("python gateway-minted idh == rust gateway-minted idh",
       jwt.decode(py_tok, options={"verify_signature": False})["idh"] == json.loads(json.dumps(idh_claim)))
+check("python and rust bind the token to the same method and path",
+      [{k: jwt.decode(t, options={"verify_signature": False}).get(k) for k in ("m", "p")} for t in (py_tok, rs_tok)] == [BOUND, BOUND])
 
 for name, tok in (("python-minted", py_tok), ("rust-minted", rs_tok_now)):
     out = gw_agree(f"{name} identity", [("X-Gateway-Identity", tok), ("x-user-role", "superadmin"), ("host", "h")], 200)
@@ -307,15 +314,24 @@ r = rs_apply([("x-user-id", "attacker")])
 check("no token: nothing survives", not any(k.startswith("x-user") for k, _ in r[1]))
 gw_agree("forged: signed with a service key, not the gateway's",
          [("X-Gateway-Identity", craft({"iss": "api-gateway", "aud": "recording-service/user", "iat": NOW - 1, "exp": NOW + 60,
-                                       "idh": {"x-user-role": "superadmin"}}, signer="automation-service"))], 403)
+                                       "idh": {"x-user-role": "superadmin"}, **BOUND}, signer="automation-service"))], 403)
 gw_agree("forged: claims another service issuer", [("X-Gateway-Identity", rs_mint("automation-service", "recording-service/user",
-                                                                                     claims={"idh": {"x-user-role": "superadmin"}}))], 403)
-gw_agree("token for another service's audience", [("X-Gateway-Identity", rs_mint("api-gateway", "identity-service/user", claims={"idh": idh_claim}))], 403)
-gw_agree("expired gateway token", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user", ttl=-5, claims={"idh": idh_claim}))], 403)
+                                                                                     claims={"idh": {"x-user-role": "superadmin"}, **BOUND}))], 403)
+gw_agree("token for another service's audience", [("X-Gateway-Identity", rs_mint("api-gateway", "identity-service/user", claims={"idh": idh_claim, **BOUND}))], 403)
+gw_agree("expired gateway token", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user", ttl=-5, claims={"idh": idh_claim, **BOUND}))], 403)
+# L-6: a token is good for the one request (method, path) it was made for
+for name, tok in (("python-minted", py_tok), ("rust-minted", rs_tok_now)):
+    for label, kw in (("another method", {"method": "POST"}), ("another path", {"path": "/x%20y/z"}), ("a prefix of the path", {"path": "/x"}),
+                      ("the root", {"path": "/"})):
+        gw_agree(f"{name} token replayed for {label}", [("X-Gateway-Identity", tok)], 403, **kw)
+    gw_agree(f"{name} token: escapes compare decoded", [("X-Gateway-Identity", tok)], 200, path="/%78%20y")
+for label, extra in (("no binding claims", {}), ("method only", {"m": "GET"}), ("path only", {"p": "/x y"}),
+                     ("lower-case method claim", {"m": "get", "p": "/x y"}), ("non-string claims", {"m": 1, "p": ["/x y"]})):
+    gw_agree(f"unbound token refused: {label}", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user", claims={"idh": idh_claim, **extra}))], 403)
 gw_agree("tampered gateway token", [("X-Gateway-Identity", py_tok[:-4] + "AAAA")], 403)
 gw_agree("garbage gateway token", [("X-Gateway-Identity", "abc")], 403)
-gw_agree("idh is not an object", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user", claims={"idh": "x"}))], 403)
-gw_agree("idh missing is fine", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user"))], 200)
+gw_agree("idh is not an object", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user", claims={"idh": "x", **BOUND}))], 403)
+gw_agree("idh missing is fine", [("X-Gateway-Identity", rs_mint("api-gateway", "recording-service/user", claims=dict(BOUND)))], 200)
 gw_agree("service has no gateway key: fail closed", [("X-Gateway-Identity", py_tok)], 503, pub="")
 gw_agree("no key and no token", [("x-user-id", "a")], 200, pub="")
 

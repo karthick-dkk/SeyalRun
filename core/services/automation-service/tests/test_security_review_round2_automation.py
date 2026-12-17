@@ -49,8 +49,12 @@ def _identity(host_ids, resolve, seen):
     return httpx.MockTransport(handler)
 
 
+async def _no_linked(host_id):
+    return []
+
+
 def _kw(transport, **kw):
-    return dict(transport=transport, base_url="http://identity", token="tok", **kw)
+    return dict(transport=transport, base_url="http://identity", token="tok", **{"linked": _no_linked, **kw})
 
 
 RESOLVE = {"h1": {"credential_ids": ["c1", "sudo1"]}, "h2": {"credential_ids": ["c2"]}}
@@ -120,10 +124,12 @@ def test_the_chain_executor_asks_again_before_each_step():
     assert at < s.index("ZAJobRun(", at), "before the child run row"
     assert 'startswith(("user:", "schedule:"))' in s[at - 200:at]
     assert "chain stopped" in s[at:at + 500] and "return RunResult(ok=False" in s[at:at + 500]
-    for rel in ("api/job_templates.py", "api/job_runs.py", "api/schedules.py", "scheduler.py"):
+    for rel in ("api/job_templates.py", "api/job_runs.py", "api/schedules.py"):
         assert "chain_legs(await step_templates(session, tmpl.chain_steps))" in src(rel), rel
+    sch = src("scheduler.py")
+    assert "steps = await step_templates(session, tmpl.chain_steps)" in sch and "legs = chain_legs(steps)" in sch
     rs = (RUST / "exec/chain.rs").read_text()
-    assert rs.index("authorize_people(s, &w.decided_by, &[leg])") < rs.index("insert_run(\n")
+    assert rs.index("authorize_people(s, &w.decided_by, &[leg.clone()])") < rs.index("insert_run(\n")
 
 
 # ------------------------------------------------------------------ 5: schedules
@@ -176,7 +182,7 @@ def test_schedules_are_authorized_when_saved_and_when_they_fire():
     sch = src("scheduler.py")
     tick = sch[sch.index("async def _tick("):]
     assert tick.index("await _fire_refusal(session, tmpl, params, target_host_ids)") < tick.index("any_production_hosts(")
-    assert "await authorize_people(params.get(ACCOUNTABLE_PARAM) or []" in sch
+    assert "asked = list(params.get(ACCOUNTABLE_PARAM) or [])" in sch and "await authorize_people(asked, target_host_ids," in sch
     refuse = sch[sch.index("async def _refuse_fire("):sch.index("async def scheduler_loop(")]
     for needle in ('status="failed"', '[f"[refused] {reason}"]', 'action="job.refused"', "sched.next_run_at ="):
         assert needle in refuse, needle

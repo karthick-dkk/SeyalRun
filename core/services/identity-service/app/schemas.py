@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -300,6 +300,13 @@ class ApiTokenOut(BaseModel):
     created_at: datetime
     revoked_at: datetime | None = None
 
+    @computed_field
+    @property
+    def non_expiring(self) -> bool:
+        """A token with no expiry: only ones made before the maximum lifetime existed
+        (or with PAT_MAX_LIFETIME_DAYS=0). Shown so an owner can replace them."""
+        return self.expires_at is None
+
 
 class ApiTokenCreated(ApiTokenOut):
     token: str  # raw token, shown once
@@ -307,6 +314,9 @@ class ApiTokenCreated(ApiTokenOut):
 
 class TokenVerifyRequest(BaseModel):
     token: str
+    # The address the call came from, as the gateway saw it: a token is held to its
+    # owner's login IP restrictions like a password login is (review L-2).
+    client_ip: str | None = None
 
 
 class TokenVerifyResponse(BaseModel):

@@ -89,7 +89,7 @@ fn main() {
                 })
                 .unwrap_or_default();
             res(
-                st::gateway::gateway_identity_header(s(&r, "service"), &hs, s(&r, "key"))
+                st::gateway::gateway_identity_header(s(&r, "service"), &hs, s(&r, "key"), s(&r, "method"), s(&r, "path"))
                     .map(|o| json!(o.map(|(_, t)| t))),
             )
         }
@@ -103,7 +103,7 @@ fn main() {
                     HeaderValue::from_bytes(&bytes).unwrap(),
                 );
             }
-            match st::gateway::apply_at(&mut h, s(&r, "service"), s(&r, "pub"), now_of(&r)) {
+            match st::gateway::apply_at(&mut h, s(&r, "service"), s(&r, "pub"), s(&r, "method"), s(&r, "path"), now_of(&r)) {
                 Ok(dropped) => {
                     let mut hs: Vec<(String, String)> = h
                         .iter()

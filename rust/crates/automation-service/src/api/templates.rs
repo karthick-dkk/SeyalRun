@@ -215,6 +215,32 @@ pub async fn create_template(c: &Ctx, raw: &[u8]) -> Res<Response> {
     )?;
     let id = models::new_id();
     let t = now();
+    // Whoever saves a template points it at hosts and a credential others will later use on
+    // their word: a non-admin (real role) needs the grants to run it themselves (run_authz).
+    {
+        let mut leg = Leg {
+            target_host_ids: p.target_host_ids.iter().map(|h| Value::String(h.clone())).collect(),
+            mode: Some("default".into()),
+            pinned_credential_id: p.credential_id.clone().map(Value::String),
+            action_type: Some(p.action_type.clone()),
+            ..Default::default()
+        };
+        let mut dp = p.default_params.clone();
+        if let Some(subject) = p.subject_credential_id.as_deref().filter(|x| !x.is_empty()) {
+            if crate::run_authz::ACCOUNT_ACTIONS.contains(&p.action_type.as_str())
+                && !dp.get("subject_credential_id").is_some_and(truthy)
+            {
+                dp.insert("subject_credential_id".into(), Value::String(subject.to_string()));
+            }
+        }
+        leg.params = Some(Value::Object(dp));
+        let mut legs = vec![leg];
+        if p.action_type == "chain" {
+            let steps = crate::run_authz::step_templates(&c.s, &Value::Array(p.chain_steps.clone())).await?;
+            legs.extend(crate::run_authz::chain_legs(&steps));
+        }
+        crate::run_authz::authorize_run(&c.s, real_role.as_deref(), &user_id, &legs).await?;
+    }
     sqlx::query(
         "INSERT INTO za_job_templates (id, project_id, name, description, action_type, playbook_path, \
          script_content, target_scope, target_host_ids, target_host_group_id, credential_id, \
@@ -450,6 +476,7 @@ pub async fn update_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
         let a = action_param.filter(|a| !a.is_empty()).unwrap_or_else(|| t.action_type.clone());
         check_template(&a, dp_param.as_ref())?;
     }
+    let before = t.clone();
     for (k, v) in &changes {
         match k.as_str() {
             "name" => t.name = v.as_str().unwrap_or_default().into(),
@@ -484,6 +511,10 @@ pub async fn update_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
         return http(403, controller::SUPERADMIN_ONLY);
     }
     check_reserved_vars(real_role.as_deref(), &t.default_params, &t.allowed_param_keys, &t.survey_schema)?;
+    // An edit that changes what the template runs or where is the editor's to answer for.
+    if crate::run_authz::template_changed(&before, &t) {
+        crate::run_authz::authorize_save(&c.s, real_role.as_deref(), &user_id, &t).await?;
+    }
     t.editor_ids = Some(Value::Array(with_editor(t.editor_ids.as_ref(), &user_id)));
     sqlx::query(
         "UPDATE za_job_templates SET name=$2, description=$3, action_type=$4, playbook_path=$5, script_content=$6, \
@@ -755,6 +786,7 @@ pub async fn run_template(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
         host_credentials: Some(Value::Object(payload.host_credentials.clone())),
         pinned_credential_id: eff_credential_id.clone().map(Value::String),
         params: Some(Value::Object(params.clone())),
+        action_type: Some(tmpl.action_type.clone()),
     }];
     legs.extend(template_legs(&c.s, &tmpl).await?);
     // x-user-real-role (read above), never the write-vouched role

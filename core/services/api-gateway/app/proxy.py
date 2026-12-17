@@ -83,10 +83,11 @@ SERVICE_ROUTES: dict[str, tuple[str, str]] = {
 from .http import client as _client  # shared pooled client (closed by app lifespan)
 
 
-def _system_identity(service: str) -> dict:
-    """The gateway's own reads (not on behalf of a user) carry a signed __system__ id."""
+def _system_identity(service: str, method: str, path: str) -> dict:
+    """The gateway's own reads (not on behalf of a user) carry a signed __system__ id,
+    made for the one request (method and URL path) it is sent with."""
     sid = {"X-User-Id": "__system__"}
-    return {**sid, **gateway_identity_header(service, sid, get_settings().gateway_signing_key)}
+    return {**sid, **gateway_identity_header(service, sid, get_settings().gateway_signing_key, method, path)}
 
 
 def _filtered_headers(headers) -> dict:
@@ -133,7 +134,9 @@ async def proxy(request: Request, path: str, identity: dict) -> Response:
     # The identity above, signed with api-gateway's own key: services accept
     # X-User-* only from this (libs/servicetoken/gateway.py), since every service
     # can mint an X-Service-Token.
-    headers.update(gateway_identity_header(audience, headers, settings.gateway_signing_key))
+    # Made for this one request: its method and the path the service receives (L-6).
+    headers.update(gateway_identity_header(audience, headers, settings.gateway_signing_key,
+                                           request.method, f"/api/v1/{path}"))
 
     body = await request.body()
     url = f"{base_url}/api/v1/{path}"
@@ -182,7 +185,7 @@ async def _visible_hosts(identity: dict) -> list[dict] | None:
 
         hosts_resp = await _client.get(
             f"{settings.inventory_service_url}/api/v1/hosts",
-            headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service")},
+            headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service", "GET", "/api/v1/hosts")},
             timeout=10.0,
         )
         hosts_resp.raise_for_status()
@@ -215,7 +218,7 @@ async def filtered_hosts(identity: dict) -> Response:
         inventory_token = mint("api-gateway", "inventory-service", settings.service_jwt_secret)
         try:
             resp = await _client.get(f"{settings.inventory_service_url}/api/v1/hosts",
-                                     headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service")}, timeout=10.0)
+                                     headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service", "GET", "/api/v1/hosts")}, timeout=10.0)
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="upstream service unreachable") from exc
@@ -262,7 +265,7 @@ async def kiosk_filtered_hosts(kiosk_host_id: str) -> Response:
     try:
         resp = await _client.get(
             f"{settings.inventory_service_url}/api/v1/hosts",
-            headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service")},
+            headers={"X-Service-Token": inventory_token, **_system_identity("inventory-service", "GET", "/api/v1/hosts")},
             timeout=10.0,
         )
         resp.raise_for_status()

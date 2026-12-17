@@ -42,7 +42,15 @@ from ._attribution import ACCOUNTABLE_PARAM, accountable_ids
 from . import audit
 from ._params import template_code_params
 from ._production_gate import any_production_hosts
-from ._run_authz import RunRefused, authorize_people, chain_legs, step_templates
+from ._run_authz import (
+    RunRefused,
+    authorize_people,
+    chain_legs,
+    step_templates,
+    template_leg,
+    template_people,
+    without,
+)
 from .config import get_settings
 from .database import SessionLocal
 from ._concurrency import live_run_id
@@ -112,10 +120,29 @@ async def _alert_stalled_runs(session, now) -> None:
 
 async def _fire_refusal(session, tmpl, params: dict, target_host_ids: list) -> str | None:
     """Why this schedule may not fire now, or None."""
-    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+    steps = await step_templates(session, tmpl.chain_steps) if tmpl.action_type == "chain" else []
+    legs = chain_legs(steps)
+    asked = list(params.get(ACCOUNTABLE_PARAM) or [])
     try:
-        await authorize_people(params.get(ACCOUNTABLE_PARAM) or [], target_host_ids, "default", None, None,
-                               pinned_credential_id=tmpl.credential_id, params=params, legs=legs)
+        await authorize_people(asked, target_host_ids, "default", None, None,
+                               pinned_credential_id=tmpl.credential_id, params=params, legs=legs,
+                               action_type=tmpl.action_type)
+        # The template's author and editors pointed it at these hosts, and a chain's at
+        # its steps': they answer for it like the schedule's own people. Each step
+        # template's, for that step.
+        authors = without(template_people(tmpl), asked)
+        if authors:
+            await authorize_people(authors, target_host_ids, "default", None, None,
+                                   pinned_credential_id=tmpl.credential_id, params=params, legs=legs,
+                                   action_type=tmpl.action_type)
+        asked = [*asked, *authors]
+        for step in steps:
+            step_authors = without(template_people(step), asked)
+            leg = template_leg(step)
+            if step_authors:
+                await authorize_people(step_authors, leg["target_host_ids"], "default", None, None,
+                                       pinned_credential_id=leg["pinned_credential_id"], params=leg["params"],
+                                       action_type=step.action_type)
     except RunRefused as exc:
         return exc.detail
     return None

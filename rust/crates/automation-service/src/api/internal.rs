@@ -440,6 +440,29 @@ pub async fn create_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
     if !chosen.is_empty() {
         return http(400, crate::params::reserved_refusal(&chosen));
     }
+    // The run reaches hosts with the template's credential on somebody's word (run_authz): the
+    // person triggered_by names (a manual trigger, a rotation an admin asked for) must hold a
+    // grant on every host and credential it uses, exactly as if they had pressed Run; a machine
+    // trigger (Zabbix event, webhook) is held to the people on record for its binding. Asked
+    // before a run row exists. A machine trigger with nobody on record is let through: only a
+    // superadmin creates or edits a trigger binding (zabbix-integration-service), the rotation
+    // sweep ("system:") runs the rotation policy an admin set on the credential's own hosts,
+    // and this endpoint accepts only those two services' signed calls.
+    let answerable = crate::run_authz::trigger_people(&p.triggered_by, &p.accountable_user_ids);
+    if !answerable.is_empty() {
+        let mut legs = vec![crate::run_authz::Leg {
+            target_host_ids: target_host_ids.clone(),
+            mode: Some("default".into()),
+            pinned_credential_id: tmpl.credential_id.clone().map(Value::String),
+            params: Some(Value::Object(params.clone())),
+            action_type: Some(tmpl.action_type.clone()),
+            ..Default::default()
+        }];
+        legs.extend(crate::run_authz::template_legs(&c.s, &tmpl).await?);
+        if let Err((status, detail)) = crate::run_authz::authorize_people(&c.s, &answerable, &legs).await {
+            return http(status, detail);
+        }
+    }
     params.insert(
         ACCOUNTABLE_PARAM.into(),
         json!(accountable_ids(ids_of(&p.accountable_user_ids))),

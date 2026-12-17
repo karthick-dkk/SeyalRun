@@ -26,6 +26,14 @@ def tok_obs(h, side, n, r):
     return ob
 
 
+_now = datetime.now(timezone.utc)
+SOON = (_now + timedelta(days=30)).strftime("%Y-%m-%d")       # inside the 90-day maximum
+SOON_TS = int((_now + timedelta(days=30)).timestamp())
+LATE = (_now + timedelta(days=92)).strftime("%Y-%m-%d")       # just past it
+LATE_TS = int((_now + timedelta(days=92)).timestamp())
+EDGE = (_now + timedelta(days=89)).strftime("%Y-%m-%d")       # just inside
+
+
 def run(h):
     ids = {}
     for side in (h.py, h.rs):
@@ -74,13 +82,19 @@ def run(h):
         cat = side.req("GET", f"{P}/scopes", **U).json()["catalog"]
         names = [c.get("scope") or c.get("id") or c.get("name") if isinstance(c, dict) else c for c in cat]
         made = []
-        for body in [{"name": f"pt-t1-{t}", "scopes": names[:1]}, {"name": f"pt-t2-{t}", "scopes": names, "expires_at": "2031-01-02T03:04:05Z"},
-                     {"name": f"pt-t3-{t}", "scopes": [names[0], names[0]], "expires_at": "2031-01-02T03:04:05.123456+05:30"},
-                     {"name": f"pt-t4-{t}", "scopes": names[-1:], "expires_at": "2031-01-02T03:04:05"},
+        for body in [{"name": f"pt-t1-{t}", "scopes": names[:1]}, {"name": f"pt-t2-{t}", "scopes": names, "expires_at": f"{SOON}T03:04:05Z"},
+                     {"name": f"pt-t3-{t}", "scopes": [names[0], names[0]], "expires_at": f"{SOON}T03:04:05.123456+05:30"},
+                     {"name": f"pt-t4-{t}", "scopes": names[-1:], "expires_at": f"{SOON}T03:04:05"},
                      {"name": f"pt-t5-{t}", "scopes": names[:2], "expires_at": "2001-01-01T00:00:00Z"},
                      {"name": "", "scopes": names[:1]}, {"name": f"pt-t1-{t}", "scopes": names[:1], "expires_at": None, "token": "sr_mine", "id": "x", "user_id": "x"},
-                     {"name": "é☃ " + "n" * 300 + f"-{t}", "scopes": names[:1]}, {"name": f"pt-t9-{t}", "scopes": names[:1], "expires_at": "2031-01-02"},
-                     {"name": f"pt-t10-{t}", "scopes": names[:1], "expires_at": 1924992000}]:
+                     {"name": "é☃ " + "n" * 300 + f"-{t}", "scopes": names[:1]}, {"name": f"pt-t9-{t}", "scopes": names[:1], "expires_at": SOON},
+                     {"name": f"pt-t10-{t}", "scopes": names[:1], "expires_at": SOON_TS},
+                     # L-2: a token lives at most PAT_MAX_LIFETIME_DAYS (90): later is refused, none given means the maximum
+                     {"name": f"pt-t11-{t}", "scopes": names[:1], "expires_at": "2099-01-02T03:04:05Z"},
+                     {"name": f"pt-t12-{t}", "scopes": names[:1], "expires_at": f"{LATE}T00:00:00Z"},
+                     {"name": f"pt-t13-{t}", "scopes": names[:1], "expires_at": f"{LATE}T00:00:00"},
+                     {"name": f"pt-t14-{t}", "scopes": names[:1], "expires_at": LATE_TS},
+                     {"name": f"pt-t15-{t}", "scopes": names[:1], "expires_at": f"{EDGE}T00:00:00Z"}]:
             r = mk(body); o.append(tok_obs(h, side, n, r))
             if r.status == 201:
                 made.append(r.json())
@@ -91,6 +105,14 @@ def run(h):
         # the stored hash is the peppered token: the Python verifier accepts what either side stored
         from app.security import verify_pat
         o.append(["python verify_pat accepts every stored hash", all(verify_pat(m["token"], pg("select token_hash from za_api_tokens where id=$1", m["id"])[0]["token_hash"]) for m in made)])
+        aware = lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        days = lambda m: round((aware(datetime.fromisoformat(m["expires_at"].replace("Z", "+00:00"))) - datetime.now(timezone.utc)).total_seconds() / 86400) if m.get("expires_at") else None
+        o.append(["lifetimes in days (none given -> 90)", [[m["name"].replace(t, "@"), days(m), m.get("non_expiring")] for m in made]])
+        # a token from before the limit: still listed, and reported as non-expiring
+        pg("update za_api_tokens set expires_at=null where id=$1", made[0]["id"], write=True)
+        old = [r for r in side.req("GET", P, **U).json() if r["id"] == made[0]["id"]]
+        o.append(["legacy token without expiry", [[r["expires_at"], r["non_expiring"]] for r in old]])
+        o.append(go(h, side, n, "POST", f"{V}/internal/tokens/verify", json={"token": made[0]["token"]}))
         lst = lambda who: (lambda ob: (ob.update(body=sorted(ob["body"], key=lambda r: r["name"])) if isinstance(ob["body"], list) else None, ob)[1])(tok_obs(h, side, n, _by_age(side.req("GET", P, **who))))
         def _by_age(r):   # the list has no ORDER BY (heap order): put it in creation order before ids are numbered
             j = r.json()

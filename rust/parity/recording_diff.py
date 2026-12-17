@@ -7,7 +7,9 @@ H={"X-Service-Token":tok}
 PY,RS=os.environ.get("PY_URL","http://127.0.0.1:8104"),os.environ.get("RS_URL","http://127.0.0.1:8204")
 # A user request must carry a gateway-signed identity (4.1). GATEWAY_TEST_PRIV is the private half of the
 # key both services under test were started with as GATEWAY_SIGNING_PUB.
-from libs.servicetoken.gateway import gateway_identity_header
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 ADMIN=gateway_identity_header("recording-service",{"X-User-Id":"u1","X-User-Role":"admin"},os.environ["GATEWAY_TEST_PRIV"])
 frames=[{"t":0.1,"d":"héllo 😀 \"q\"\n","k":"o"},{"t":1e-5,"d":"x","k":"o","n":{"b":2,"a":[1.0,100.0,1e16,-0.0,None,True]}},{"t":2,"d":"","k":"i"}]
 fails=0

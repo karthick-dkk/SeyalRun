@@ -24,7 +24,9 @@ SECRET = os.environ["SERVICE_JWT_SECRET"]
 PRIV = os.environ["GATEWAY_TEST_PRIV"]
 MODE = os.environ.get("MODE", "main")
 SVC = "posture-service"
-from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 
 SIDES = {
     "py": dict(url=os.environ["PY_URL"], stub=os.environ["STUB_PY"], db=os.environ["DB_PY"]),

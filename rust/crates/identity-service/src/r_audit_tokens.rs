@@ -34,6 +34,12 @@ fn token_out(r: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
     }))
 }
 
+/// `non_expiring` goes last, where pydantic puts a computed field (after `token` on create).
+fn with_non_expiring(mut out: Value) -> Value {
+    out["non_expiring"] = json!(out["expires_at"].is_null());
+    out
+}
+
 const TOK_COLS: &str = "id, name, token_prefix, scopes, expires_at, last_used_at, created_at, revoked_at";
 
 async fn list_tokens(s: S, r: Req) -> HResult {
@@ -45,7 +51,7 @@ async fn list_tokens(s: S, r: Req) -> HResult {
         .await?;
     let mut out = vec![];
     for r in &rows {
-        out.push(token_out(r)?);
+        out.push(with_non_expiring(token_out(r)?));
     }
     util::ok(200, &Value::Array(out))
 }
@@ -94,6 +100,22 @@ async fn create_token(s: S, r: Req) -> HResult {
             format!("scopes not grantable to a token: [{rep}] \u{2014} pick from the agent scope catalog (GET /api-tokens/scopes)"),
         );
     }
+    // A token does not live for ever (review L-2): no expiry given means the maximum, and a
+    // later one is refused.
+    let max_days = s.cfg.pat_max_lifetime_days;
+    if max_days > 0 {
+        let latest = Utc::now() + chrono::Duration::days(max_days);
+        match expires {
+            None => expires = Some(latest),
+            Some(e) if e > latest => {
+                return fapi::http(
+                    400,
+                    format!("a token may live at most {max_days} days \u{2014} pick an earlier expires_at, or leave it out for the maximum"),
+                );
+            }
+            Some(_) => {}
+        }
+    }
     let raw = security::generate_pat();
     let hash = security::hash_pat(&s, &raw).await;
     let id = util::new_id();
@@ -126,7 +148,7 @@ async fn create_token(s: S, r: Req) -> HResult {
     .await?;
     let mut out = token_out(&row)?;
     out["token"] = json!(raw);
-    util::ok(201, &out)
+    util::ok(201, &with_non_expiring(out))
 }
 
 async fn revoke_token(s: S, r: Req) -> HResult {

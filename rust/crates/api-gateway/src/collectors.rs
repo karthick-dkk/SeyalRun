@@ -25,7 +25,11 @@ async fn svc_get(app: &App, service_url: &str, path: &str) -> Option<Value> {
     h.insert("x-service-token", app.mint(&audience)?.parse().ok()?);
     h.insert("x-user-id", "__system__".parse().ok()?);
     h.insert("x-user-role", "admin".parse().ok()?);
-    crate::proxy::add_gateway_identity(app, &audience, &mut h).ok()?;
+    // The real role too: services decide what a caller may READ from it (a non-admin sees only
+    // its own job runs), and these are the gateway's own dashboard counts.
+    h.insert("x-user-real-role", "admin".parse().ok()?);
+    let signed_path = format!("/api/v1{}", path.split('?').next().unwrap_or(""));
+    crate::proxy::add_gateway_identity(app, &audience, &mut h, "GET", &signed_path).ok()?;
     let r = app
         .http
         .get(format!("{service_url}/api/v1{path}"))

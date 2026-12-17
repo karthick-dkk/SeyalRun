@@ -9,6 +9,7 @@
 //! match FastAPI's) and a CORS layer plays CORSMiddleware.
 
 mod auth;
+mod clientip;
 mod collectors;
 mod handlers;
 mod log;
@@ -224,6 +225,24 @@ fn redirect(host: Option<String>, new_path: &str, query: Option<&str>) -> Respon
 async fn dispatch(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ws: Option<WebSocketUpgrade>,
+    req: Request,
+) -> Response {
+    // The client's own address for this request or upgrade (clientip.rs).
+    let trusted = clientip::trusted(&app.cfg.rate_limit_trusted_proxies).await;
+    let client = clientip::client_ip(
+        &peer.ip().to_string(),
+        util::header_first(req.headers(), "x-real-ip").as_deref(),
+        &trusted,
+    );
+    clientip::CURRENT
+        .scope(client, dispatch_inner(app, peer, ws, req))
+        .await
+}
+
+async fn dispatch_inner(
+    app: Arc<App>,
+    peer: SocketAddr,
     ws: Option<WebSocketUpgrade>,
     req: Request,
 ) -> Response {

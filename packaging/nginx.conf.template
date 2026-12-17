@@ -7,6 +7,12 @@
 # services are on 127.0.0.1, and the web UI is served straight from disk instead
 # of through a second nginx. tests/test_baremetal_packaging.py holds the two in step.
 
+# A WebSocket upgrade carries the session token in its query string (a browser cannot
+# set a header on an upgrade), so /ws/ is logged by path only: the token never reaches
+# the access log (4.2 security review L-1).
+log_format seyalrun_noquery '$remote_addr - - [$time_local] "$request_method $uri $server_protocol" '
+                            '$status $body_bytes_sent "$http_user_agent"';
+
 map "@@EDGE_HTTPS_PORT@@" $seyalrun_https_port_suffix {
     "443"   "";
     default ":@@EDGE_HTTPS_PORT@@";
@@ -93,6 +99,7 @@ server {
     }
 
     location /ws/ {
+        access_log /var/log/nginx/access.log seyalrun_noquery;
         proxy_pass         http://127.0.0.1:8000;
         proxy_http_version 1.1;
         proxy_set_header   Upgrade           $http_upgrade;

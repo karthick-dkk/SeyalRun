@@ -19,7 +19,9 @@ logging.disable(logging.INFO)
 PY_URL = os.environ.get("PY_URL", "http://sr-identity-py:8101")
 RS_URL = os.environ.get("RS_URL", "http://sr-identity-rs:8201")
 SECRET = os.environ["SERVICE_JWT_SECRET"]
-from libs.servicetoken.gateway import gateway_identity_header
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 from libs.servicetoken import mint
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

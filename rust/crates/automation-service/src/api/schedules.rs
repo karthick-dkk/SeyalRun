@@ -45,6 +45,7 @@ async fn authorize_author(c: &Ctx, user_id: &str, job_template_id: &str, params_
         mode: Some("default".into()),
         pinned_credential_id: tmpl.credential_id.clone().map(Value::String),
         params: Some(Value::Object(params)),
+        action_type: Some(tmpl.action_type.clone()),
         ..Default::default()
     }];
     legs.extend(crate::run_authz::template_legs(&c.s, &tmpl).await?);

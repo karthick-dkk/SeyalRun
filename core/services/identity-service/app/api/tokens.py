@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from libs.apiscopes import SCOPE_CATALOG, validate_agent_scopes
 
 from ..audit import log_action
+from ..config import get_settings
 from ..database import get_session
 from ..deps import current_user_id, require_service_token
 from ..models import ZAApiToken
@@ -58,6 +59,19 @@ async def create_token(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"scopes not grantable to a token: {sorted(bad)} — pick from the agent scope catalog (GET /api-tokens/scopes)",
         )
+    # A token does not live for ever (review L-2): no expiry given means the maximum,
+    # and a later one is refused.
+    expires_at = payload.expires_at
+    max_days = get_settings().pat_max_lifetime_days
+    if max_days > 0:
+        latest = datetime.now(timezone.utc) + timedelta(days=max_days)
+        if expires_at is None:
+            expires_at = latest
+        elif (expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)) > latest:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"a token may live at most {max_days} days — pick an earlier expires_at, or leave it out for the maximum",
+            )
     raw_token = generate_pat()
     token = ZAApiToken(
         user_id=user_id,
@@ -65,7 +79,7 @@ async def create_token(
         token_hash=hash_pat(raw_token),
         token_prefix=pat_prefix(raw_token),
         scopes=payload.scopes,
-        expires_at=payload.expires_at,
+        expires_at=expires_at,
     )
     session.add(token)
     await session.commit()

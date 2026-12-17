@@ -100,11 +100,9 @@ async fn count_requests(State(s): State<S>, req: Request, next: Next) -> Respons
 /// removed and put back only from a verified X-Gateway-Identity token (403 if it does not
 /// verify, 503 when GATEWAY_SIGNING_PUB is unset). A request without the token has no user.
 async fn gateway_identity(State(s): State<S>, mut req: Request, next: Next) -> Response {
-    match sr_servicetoken::gateway::apply_gateway_identity(
-        req.headers_mut(),
-        SERVICE,
-        &s.cfg.gateway_signing_pub,
-    ) {
+    // The token is good for this request only: its method and path (L-6).
+    let (gw_method, gw_path) = (req.method().as_str().to_string(), req.uri().path().to_string());
+    match sr_servicetoken::gateway::apply_gateway_identity(req.headers_mut(), SERVICE, &s.cfg.gateway_signing_pub, &gw_method, &gw_path) {
         Ok(dropped) => {
             if !dropped.is_empty() {
                 tracing::warn!(

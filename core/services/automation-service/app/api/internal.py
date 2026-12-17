@@ -26,6 +26,7 @@ from app._approval import (
     without_internal,
 )
 from app._attribution import ACCOUNTABLE_PARAM, accountable_ids
+from app._run_authz import RunRefused, authorize_people, chain_legs, step_templates, trigger_people
 from app._concurrency import LIVE_STATUSES
 from app._params import (
     ParamNotAllowedError,
@@ -111,6 +112,24 @@ async def create_run_internal(
     chosen = caller_reserved_vars(params, tmpl.default_params)
     if chosen:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reserved_refusal(chosen))
+    # The run reaches hosts with the template's credential on somebody's word
+    # (_run_authz): the person triggered_by names (a manual trigger, a rotation an admin
+    # asked for) must hold a grant on every host and credential it uses, exactly as if
+    # they had pressed Run; a machine trigger (Zabbix event, webhook) is held to the
+    # people on record for its binding. Asked before a run row exists. A machine trigger
+    # with nobody on record is let through: only a superadmin creates or edits a trigger
+    # binding (zabbix-integration-service), the rotation sweep ("system:") runs the
+    # rotation policy an admin set on the credential's own hosts, and this endpoint
+    # accepts only those two services' signed calls.
+    answerable = trigger_people(payload.triggered_by, payload.accountable_user_ids)
+    if answerable:
+        legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+        try:
+            await authorize_people(answerable, target_host_ids, "default", None, None,
+                                   pinned_credential_id=tmpl.credential_id, params=params, legs=legs,
+                                   action_type=tmpl.action_type)
+        except RunRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     params[ACCOUNTABLE_PARAM] = accountable_ids(*payload.accountable_user_ids)
     # The hosts the gate below is decided on are the hosts the run is for: recorded with
     # the run, so an approval starts it on exactly these (approve_run never falls back to

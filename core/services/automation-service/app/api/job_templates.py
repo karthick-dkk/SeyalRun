@@ -16,7 +16,15 @@ from app._attribution import with_editor
 from app._host_ops import NO_RERUN_ACTIONS
 from app._concurrency import live_run_id
 from app._controller import SUPERADMIN_ONLY, may_save
-from app._run_authz import RunRefused, authorize_run, chain_legs, step_templates
+from app._run_authz import (
+    TEMPLATE_RUN_FIELDS,
+    RunRefused,
+    authorize_run,
+    chain_legs,
+    step_templates,
+    template_changed,
+    template_leg,
+)
 from app._params import (
     ParamNotAllowedError,
     caller_reserved_vars,
@@ -132,6 +140,22 @@ def _check_reserved_vars(request: Request, default_params, allowed_param_keys, s
         raise HTTPException(status_code=403, detail=reserved_refusal(names))
 
 
+async def _authorize_save(request: Request, session: AsyncSession, user_id: str, tmpl: ZAJobTemplate) -> None:
+    """Whoever saves a template points it at hosts and a credential that a schedule, a
+    trigger, a chain or an admin pressing Run will later use on their word. A non-admin
+    (real role) is held to what they could run themselves right now (_run_authz): a
+    grant on every target host and on every credential the template names there; for a
+    chain, on its steps' too."""
+    leg = template_leg(tmpl)
+    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+    try:
+        await authorize_run(request.headers.get("X-User-Real-Role"), user_id, leg["target_host_ids"], "default",
+                            None, None, pinned_credential_id=leg["pinned_credential_id"], params=leg["params"],
+                            legs=legs, action_type=tmpl.action_type)
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
 class RunPayload(BaseModel):
     params: dict = {}
     target_host_ids: list[str] | None = None
@@ -179,6 +203,7 @@ async def create_template(
         raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
     _check_reserved_vars(request, payload.default_params, payload.allowed_param_keys, payload.survey_schema)
     tmpl = ZAJobTemplate(**payload.model_dump(), created_by=user_id, editor_ids=[user_id])
+    await _authorize_save(request, session, user_id, tmpl)
     session.add(tmpl)
     await session.commit()
     await session.refresh(tmpl)
@@ -254,6 +279,7 @@ async def update_template(
         _check_template("", payload.default_params)
     else:
         _check_template(payload.action_type or tmpl.action_type, payload.default_params)
+    before = {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}
     for k, v in changes.items():
         setattr(tmpl, k, v)
     # Judged on the template as it would be saved: editing one that runs on the SeyalRun
@@ -262,6 +288,9 @@ async def update_template(
                     tmpl.default_params, tmpl.script_content):
         raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
     _check_reserved_vars(request, tmpl.default_params, tmpl.allowed_param_keys, tmpl.survey_schema)
+    # An edit that changes what the template runs or where is the editor's to answer for.
+    if template_changed(before, {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}):
+        await _authorize_save(request, session, user_id, tmpl)
     tmpl.editor_ids = with_editor(tmpl.editor_ids, user_id)
     tmpl.updated_at = datetime.now(timezone.utc)
     await session.commit()
@@ -389,7 +418,8 @@ async def run_template(
     try:
         await authorize_run(request.headers.get("X-User-Real-Role"), user_id, target_host_ids,
                             mode, payload.credential_id, payload.host_credentials,
-                            pinned_credential_id=eff_credential_id, params=params, legs=legs)
+                            pinned_credential_id=eff_credential_id, params=params, legs=legs,
+                            action_type=tmpl.action_type)
     except RunRefused as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 

@@ -31,7 +31,9 @@ import asyncpg  # noqa: E402
 import httpx  # noqa: E402
 import websockets  # noqa: E402
 from libs.servicetoken import mint  # noqa: E402
-from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+import os as _os, sys as _sys  # noqa: E401,E402
+_sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
 
 PFX = os.environ.get("PFX", "sr-terminal")
 PRIV = os.environ.get("GATEWAY_TEST_PRIV", "")
@@ -138,7 +140,8 @@ async def ws_session(side: Side, path: str, *, kind="a", hdrs=None, script=None,
     {"accepted": True, "frames": [...], "close": [code, reason] | marker, "script": script result}."""
     out: dict = {}
     try:
-        async with websockets.connect(side.wsurl(path, kind), additional_headers=hdrs or {}, open_timeout=30,
+        import gwbind
+        async with websockets.connect(side.wsurl(path, kind), additional_headers=gwbind.bound(hdrs or {}, "GET", path), open_timeout=30,
                                       close_timeout=3, max_size=None, ping_interval=None) as ws:
             out["accepted"] = True
             frames = []

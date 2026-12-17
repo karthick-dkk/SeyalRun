@@ -72,7 +72,8 @@ def fallback(resp):
 def ws_status(path, hdrs=None):
     u = urlparse(RS)
     s = socket.create_connection((u.hostname, u.port), timeout=10)
-    extra = "".join(f"{k}: {v}\r\n" for k, v in (hdrs or {}).items())
+    import gwbind
+    extra = "".join(f"{k}: {v}\r\n" for k, v in gwbind.bound(hdrs or {}, "GET", path).items())
     s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n").encode())
     s.settimeout(10)
@@ -102,7 +103,9 @@ if live:
         fails += 1
     if PRIV:
         from libs.servicetoken import mint
-        from libs.servicetoken.gateway import gateway_identity_header
+        import os as _os, sys as _sys  # noqa: E401,E402
+        _sys.path[:0] = [_d for _d in (_os.path.dirname(_os.path.abspath(globals().get("__file__", "/parity/x"))), "/parity") if _d not in _sys.path]
+        from gwbind import gateway_identity_header  # noqa: E402  (a token is made per request: see gwbind.py)
         ws_hdrs = {"X-Service-Token": mint("api-gateway", "terminal-service", os.environ["SERVICE_JWT_SECRET"])}
         ws_hdrs.update(gateway_identity_header("terminal-service", {"X-User-Id": "routes-diff", "X-User-Role": "user"}, PRIV))
         ctl = ws_status("/ws/no-such/x", ws_hdrs)

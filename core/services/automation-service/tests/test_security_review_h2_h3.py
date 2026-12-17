@@ -73,9 +73,16 @@ def _identity(host_ids, resolve, seen, status=200):
     return httpx.MockTransport(handler)
 
 
+async def _no_linked(host_id):
+    """These hosts have no credential of their own (the linked-credential check has its
+    own tests: test_security_review_round3_automation.py)."""
+    return []
+
+
 def _run(role, targets, mode, cred, host_creds, transport):
     return asyncio.run(authz.authorize_run(role, "u1", targets, mode, cred, host_creds,
-                                           transport=transport, base_url="http://identity", token="tok"))
+                                           transport=transport, base_url="http://identity", token="tok",
+                                           linked=_no_linked))
 
 
 def test_admin_and_superadmin_are_not_checked():
