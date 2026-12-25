@@ -30,7 +30,7 @@ docker run -d --name sr-gw-identity --network $NET --read-only --tmpfs /tmp --ca
   -v stack_seyalrun_logs:/var/log/seyalrun stack-identity-service >/dev/null
 docker run -d --name sr-gw-echo --network $NET --read-only --cap-drop ALL stack-api-gateway \
   python -u -c "$(cat rust/parity/gateway_echo.py)" >/dev/null
-wait_ok() { for _ in $(seq 40); do docker exec sr-gw-echo python -c "import httpx,sys;httpx.get('$1',timeout=2).raise_for_status()" 2>/dev/null && return 0; sleep 2; done; echo "timeout waiting for $1" >&2; return 1; }
+wait_ok() { for _ in $(seq 40); do docker exec sr-gw-echo python -c "import httpx,sys;httpx.get('$1',timeout=10).raise_for_status()" 2>/dev/null && return 0; sleep 2; done; echo "timeout waiting for $1" >&2; return 1; }
 wait_ok http://sr-gw-identity:8101/health
 if [ "${RESET_ADMIN:-}" = 1 ]; then
   HASH=$(docker exec -i -e PW="$GW_ADMIN_PASSWORD" sr-gw-identity python -c "import os;from app.security import hash_password;print(hash_password(os.environ['PW']))")
