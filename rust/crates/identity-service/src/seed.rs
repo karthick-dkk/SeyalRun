@@ -3,7 +3,7 @@
 
 use crate::{security, util, S};
 
-const DEFAULT_SEED_PASSWORD: &str = "seyalrun";
+pub const DEFAULT_SEED_PASSWORD: &str = "seyalrun";
 
 pub async fn run(s: &S) -> i32 {
     let name = &s.cfg.seed_admin_username;

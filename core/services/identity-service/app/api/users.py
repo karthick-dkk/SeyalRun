@@ -30,7 +30,7 @@ from ..schemas import (
     UserOut,
     UserUpdate,
 )
-from ..security import hash_password
+from ..security import hash_password, verify_password
 
 router = APIRouter(tags=["users"], dependencies=[Depends(require_service_token)])
 
@@ -138,6 +138,8 @@ _DENY_ROLE_OWN = "you may not change a role you hold yourself"
 _DENY_ROLE_PERMS = "you may not define a role that grants permissions you do not hold yourself"
 _DENY_GROUP = "you may not change the roles or members of a group that carries a role at or above your own"
 _DENY_MEMBER = "you may not change the group membership of an account whose role is at or above your own"
+_DENY_GROUP_SETTINGS = ("you may not change a group that carries a role, or has a member whose role is, "
+                        "at or above your own")
 _DENY_GROUP_IP = "you may not change the IP restriction of a group with a member whose role is at or above your own"
 
 
@@ -239,7 +241,7 @@ def _guard_role_change(role: ZARole, actor: _Actor, *, editing: bool) -> None:
         raise _forbid(_DENY_ROLE_RANK)
 
 
-async def _guard_group(session: AsyncSession, group_id: str, actor: _Actor) -> None:
+async def _guard_group(session: AsyncSession, group_id: str, actor: _Actor, detail: str = _DENY_GROUP) -> None:
     """The group must not carry a role at or above the caller's."""
     if actor.is_super:
         return
@@ -248,7 +250,7 @@ async def _guard_group(session: AsyncSession, group_id: str, actor: _Actor) -> N
         .join(ZAGroupRole, ZAGroupRole.role_id == ZARole.id)
         .where(ZAGroupRole.group_id == group_id))
     if any(not actor.outranks(role_rank(n, d)) for n, d in rows.all()):
-        raise _forbid(_DENY_GROUP)
+        raise _forbid(detail)
 
 
 async def _guard_users(session: AsyncSession, user_ids: list[str], actor: _Actor, detail: str) -> None:
@@ -263,6 +265,14 @@ async def _guard_users(session: AsyncSession, user_ids: list[str], actor: _Actor
 async def _group_member_ids(session: AsyncSession, group_id: str) -> list[str]:
     rows = await session.execute(select(ZAUserGroupMember.user_id).where(ZAUserGroupMember.group_id == group_id))
     return [u for (u,) in rows.all()]
+
+
+async def _guard_group_settings(session: AsyncSession, group_id: str, actor: _Actor) -> None:
+    """A group's name, policies and alert recipients act on what it grants and on every
+    member. The name matters too: the Zabbix sync adopts a group by name, so a renamed
+    group collects another Zabbix group's members, with the roles it carries."""
+    await _guard_group(session, group_id, actor, _DENY_GROUP_SETTINGS)
+    await _guard_users(session, await _group_member_ids(session, group_id), actor, _DENY_GROUP_SETTINGS)
 
 
 @router.get("/users/groups/{group_id}/roles", dependencies=[Depends(current_user_id)])
@@ -330,6 +340,9 @@ async def set_group_policies(
     # Switching the group's IP restriction on or off is an IP setting of every member.
     if bool((group.policies or {}).get("ip_restriction_enabled")) != payload.ip_restriction_enabled:
         await _guard_users(session, await _group_member_ids(session, group_id), actor, _DENY_GROUP_IP)
+    if any(bool((group.policies or {}).get(k)) != getattr(payload, k)
+           for k in ("setup_wizard", "notifications_enabled", "single_session_enabled")):
+        await _guard_group_settings(session, group_id, actor)
 
     group.policies = {
         "mfa_enforced": payload.mfa_enforced,
@@ -423,6 +436,11 @@ async def put_group_notify_config(
 ):
     if (await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")
+    stored = (await session.execute(
+        select(ZAGroupNotifyConfig).where(ZAGroupNotifyConfig.group_id == group_id))).scalar_one_or_none()
+    if (list(stored.emails or []) if stored else [], stored.min_severity if stored else "medium") != (
+            list(payload.emails), payload.min_severity):
+        await _guard_group_settings(session, group_id, await _real_actor(session, actor_id))
     cfg = await _get_or_create_notify_config(session, group_id)
     cfg.emails = payload.emails
     cfg.min_severity = payload.min_severity
@@ -651,7 +669,8 @@ async def _end_user_access(session: AsyncSession, target_user_id: str, /, *, fin
     """Everything an account still holds stops now (_revoke_all), and the action's audit
     entry is written WHATEVER the outcome. The one place this is done, called on every
     way an account stops: deactivation (update_user), delete_user and deprovision_user,
-    each AFTER it has committed is_active=false.
+    each AFTER it has committed is_active=false; and on a password reset (update_user),
+    after the new hash is committed.
 
     A revocation that did not go through is never reported as done: the entry says
     result="failure" and names what failed (details.revocation_failed), then the first
@@ -745,11 +764,12 @@ async def update_user(
     await _guard_last_superadmin(session)
     await session.commit()
     await session.refresh(user)
-    # Deactivated: what the account already holds must stop working too — its open
-    # sessions and any elevation window (api-gateway does not re-check is_active).
+    # Deactivated, or a password somebody just reset: what the account already holds must
+    # stop working too — its open sessions, any elevation window and its live SSH sessions
+    # (api-gateway does not re-check is_active, and a reset is how an intruder is put out).
     audit = dict(user_id=actor_id, username=actor_name or "", action="user.update",
                  resource_type="user", resource_id=user.id)
-    if payload.is_active is False:
+    if payload.is_active is False or payload.password:
         await _end_user_access(session, user.id, **audit)
     else:
         await log_action(session, **audit, result="success")
@@ -961,11 +981,18 @@ async def create_group(payload: UserGroupCreate, session: AsyncSession = Depends
 
 
 @router.put("/users/groups/{group_id}", response_model=UserGroupOut, dependencies=[Depends(require_admin)])
-async def update_group(group_id: str, payload: UserGroupCreate, session: AsyncSession = Depends(get_session)):
+async def update_group(
+    group_id: str,
+    payload: UserGroupCreate,
+    session: AsyncSession = Depends(get_session),
+    actor_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     result = await session.execute(select(ZAUserGroup).where(ZAUserGroup.id == group_id))
     group = result.scalar_one_or_none()
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="group not found")
+    if (payload.name, payload.description) != (group.name, group.description):
+        await _guard_group_settings(session, group_id, await _real_actor(session, actor_id))
     dup = await session.execute(select(ZAUserGroup).where(ZAUserGroup.name == payload.name, ZAUserGroup.id != group_id))
     if dup.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="group name already exists")
@@ -1020,19 +1047,29 @@ async def delete_group(
 
 
 @router.post("/users/sync-from-zabbix", dependencies=[Depends(require_admin)])
-async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
+async def sync_users_from_zabbix(
+    session: AsyncSession = Depends(get_session),
+    actor_id: str | None = Header(default=None, alias="X-User-Id"),
+    actor_name: str | None = Header(default=None, alias="X-User-Name"),
+):
     """Pull Zabbix usergroups + users into SeyalRun — same upsert-by-Zabbix-id pattern as
     inventory-service's host sync. Groups upsert by zabbix_usrgrpid, users by zabbix_userid.
 
-    Provisions REAL login accounts for new users (shipped default password, forced change
-    at first login — same handover pattern as the seeded admin). Sync NEVER touches an
-    EXISTING user's password, role, or active flag, and NEVER assigns a role automatically —
-    role assignment (direct, or via a synced group) stays an explicit, separate admin action.
+    Provisions REAL login accounts for new users (a random one-time password each, returned
+    once, with a forced change at first login). Sync NEVER touches an EXISTING user's
+    password, role, or active flag, with one exception: an account an earlier version created
+    with the public shipped default, still waiting for its first password change, gets a
+    random one too. Sync NEVER assigns a role automatically — role assignment (direct, or via
+    a synced group) stays an explicit, separate admin action.
     Group membership sync is additive only, mirroring host-group sync: it never removes a
     membership an admin set up by hand.
     """
-    from .._pwpolicy import generate_initial_password
+    from .._pwpolicy import DEFAULT_SEED_PASSWORD, generate_initial_password
     from .settings import get_integration_value
+
+    # The answer carries sign-in passwords, and a synced group may already grant any role,
+    # so only a real superadmin runs this: the vouched X-User-Role is not enough.
+    await _guard_real_superadmin(await _real_actor(session, actor_id))
 
     integration = await get_integration_value(session)
     zbx_api_url = (integration.get("zabbix_api_url") or "").strip()
@@ -1093,6 +1130,7 @@ async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
     # syncing corrects it to the real numeric Zabbix userid going forward.
     synced_users, skipped = 0, 0
     new_accounts: list[dict] = []
+    seed_admin = get_settings().seed_admin_username  # keeps its documented first-run password
     for zu in zbx_users:
         if zu.get("username") == "guest":
             skipped += 1
@@ -1120,6 +1158,11 @@ async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
                 session.add(user)
                 new_accounts.append({"username": zu["username"], "default_password": initial_password})
             await session.flush()
+        elif (user.must_change_password and user.username != seed_admin
+                and verify_password(DEFAULT_SEED_PASSWORD, user.password_hash)):
+            initial_password = generate_initial_password()
+            user.password_hash = hash_password(initial_password)
+            new_accounts.append({"username": user.username, "default_password": initial_password})
 
         # 3. Group membership — additive only.
         for zg in (zu.get("usrgrps") or []):
@@ -1136,6 +1179,12 @@ async def sync_users_from_zabbix(session: AsyncSession = Depends(get_session)):
         synced_users += 1
 
     await session.commit()
+    await log_action(
+        session, user_id=actor_id, username=actor_name or "", action="user.zabbix_sync", resource_type="user",
+        details={"synced_users": synced_users, "synced_groups": synced_groups,
+                 "passwords_issued_for": [a["username"] for a in new_accounts]},
+        result="success",
+    )
     return {
         "synced_users": synced_users, "synced_groups": synced_groups, "skipped": skipped,
         "new_accounts": new_accounts,

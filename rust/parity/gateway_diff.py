@@ -343,6 +343,9 @@ def s_auth_edges(users):
     S["pwc"] = craft_pair({**base, "pwc": True})
     S["mfa_pending"] = craft_pair({**base, "mfa_pending": True})
     S["mfa_setup"] = craft_pair({**base, "mfa_setup_required": True})
+    # two steps outstanding: the password first, and only that
+    S["pwc+mfa_pending"] = craft_pair({**base, "pwc": True, "mfa_pending": True})
+    S["pwc+mfa_setup"] = craft_pair({**base, "pwc": True, "mfa_setup_required": True})
     S["kiosk"] = craft_pair({**base, "kiosk": True, "kiosk_host_id": "h-kiosk"})
     S["role user"] = craft_pair({**base, "role": "user", "roles": ["user"]})
     S["custom role"] = craft_pair({**base, "role": "ghost", "roles": ["ghost"]})

@@ -94,7 +94,10 @@ def _handlers() -> dict[str, str]:
 
 PRIVILEGED = {
     "set_group_roles": ["_guard_group(", "_guard_grant("],
-    "set_group_policies": ["_guard_group_mfa_enforce(", "_guard_users("],
+    "set_group_policies": ["_guard_group_mfa_enforce(", "_guard_users(", "_guard_group_settings("],
+    "put_group_notify_config": ["_guard_group_settings("],
+    "update_group": ["_guard_group_settings("],
+    "sync_users_from_zabbix": ["_guard_real_superadmin("],
     "put_group_ip_restriction": ["_guard_users("],
     "create_role": ["_guard_grants_allpower("],
     "update_role": ["_guard_grants_allpower("],

@@ -21,7 +21,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # ── .env ──────────────────────────────────────────────────────────────────
 if [[ ! -f .env ]]; then
   echo "[*] Generating .env from .env.example with random secrets..."
-  cp .env.example .env
+  (umask 077; cp .env.example .env)
   rand_hex() { openssl rand -hex 32; }
 
   sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(rand_hex)|" .env
@@ -34,6 +34,8 @@ if [[ ! -f .env ]]; then
 else
   echo "[*] Reusing existing .env"
 fi
+# Holds every secret: owner only, for a reused file too.
+chmod 600 .env
 # Redis auth (F-4): fresh or reused .env alike — compose won't start Redis without it.
 bash ops/ensure-redis-password.sh .env
 bash ops/ensure-vault-field-secret.sh .env
@@ -41,6 +43,9 @@ bash ops/ensure-signing-keys.sh .env   # 4.1: per-service keys for the credentia
 
 # ── TLS cert (self-signed, staging only) ────────────────────────────────────
 mkdir -p tls
+# The key below must be readable inside the container; the directory keeps other accounts
+# on this host out.
+chmod 700 tls
 if [[ ! -f tls/cert.pem || ! -f tls/key.pem ]]; then
   echo "[*] Generating self-signed TLS cert for edge-proxy..."
   openssl req -x509 -nodes -newkey rsa:2048 -days 365 \

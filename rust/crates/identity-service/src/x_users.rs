@@ -47,6 +47,7 @@ pub const DENY_ROLE_OWN: &str = "you may not change a role you hold yourself";
 pub const DENY_ROLE_PERMS: &str = "you may not define a role that grants permissions you do not hold yourself";
 pub const DENY_GROUP: &str = "you may not change the roles or members of a group that carries a role at or above your own";
 pub const DENY_MEMBER: &str = "you may not change the group membership of an account whose role is at or above your own";
+pub const DENY_GROUP_SETTINGS: &str = "you may not change a group that carries a role, or has a member whose role is, at or above your own";
 pub const DENY_GROUP_IP: &str = "you may not change the IP restriction of a group with a member whose role is at or above your own";
 
 /// The caller, as the database knows them.
@@ -195,7 +196,7 @@ pub async fn guard_target(s: &S, user_id: &str, actor: &Real) -> Res<()> {
 }
 
 /// The group must not carry a role at or above the caller's.
-pub async fn guard_group(s: &S, group_id: &str, actor: &Real) -> Res<()> {
+pub async fn guard_group(s: &S, group_id: &str, actor: &Real, detail: &str) -> Res<()> {
     if actor.is_super {
         return Ok(());
     }
@@ -206,7 +207,7 @@ pub async fn guard_group(s: &S, group_id: &str, actor: &Real) -> Res<()> {
     .fetch_all(&s.db)
     .await?;
     if !role_rows_outranked(rows, actor).await? {
-        return http(403, DENY_GROUP);
+        return http(403, detail);
     }
     Ok(())
 }
@@ -216,6 +217,14 @@ pub async fn group_member_ids(s: &S, group_id: &str) -> Res<Vec<String>> {
         .bind(group_id)
         .fetch_all(&s.db)
         .await?)
+}
+
+/// A group's name, policies and alert recipients act on what it grants and on every member.
+/// The name matters too: the Zabbix sync adopts a group by name, so a renamed group collects
+/// another Zabbix group's members, with the roles it carries.
+pub async fn guard_group_settings(s: &S, group_id: &str, actor: &Real) -> Res<()> {
+    guard_group(s, group_id, actor, DENY_GROUP_SETTINGS).await?;
+    guard_users(s, &group_member_ids(s, group_id).await?, actor, DENY_GROUP_SETTINGS).await
 }
 
 pub async fn superadmin_role_id(c: &mut PgConnection) -> Res<Option<String>> {

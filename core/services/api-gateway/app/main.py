@@ -23,6 +23,7 @@ from . import http as _http
 from . import mcp_gate
 from . import platform_settings
 from . import rbac
+from . import session_gate
 from .collectors import background_metric_refresh
 from .config import get_settings
 from .proxy import filtered_hosts, host_path_target, host_visible, kiosk_filtered_hosts, proxy
@@ -141,15 +142,9 @@ def _require_settled_session(identity: dict) -> None:
     """The gateway's own authenticated endpoints refuse a session that is still pending a
     password change, MFA verification or MFA enrolment, exactly like the REST catch-all
     (nav, session, prefs, touch and logout stay open: the login flow needs them)."""
-    if identity.get("pwc"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="password change required: POST /api/v1/auth/change-password")
-    if identity.get("mfa_pending"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="MFA verification required: POST /api/v1/auth/mfa/verify-login")
-    if identity.get("mfa_setup_required"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="your group requires MFA: POST /api/v1/auth/mfa/setup")
+    refused = session_gate.refusal(identity, "")
+    if refused:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
 
 
 @app.get("/health")
@@ -689,40 +684,18 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         ctx["identity"] = identity
 
-        # Forced password rotation: a session minted from default seed credentials
-        # may ONLY change its password (plus the nav probe the login flow calls).
-        if identity.get("pwc") and path not in ("auth/change-password", "auth/nav"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="password change required: POST /api/v1/auth/change-password",
-            )
-
-        # Login-time MFA gate: a session minted with MFA pending may ONLY verify
-        # its code, resend an email OTP, or probe nav — mirrors the pwc block above.
-        if identity.get("mfa_pending") and path not in ("auth/mfa/verify-login", "auth/mfa/resend", "auth/nav"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="MFA verification required: POST /api/v1/auth/mfa/verify-login",
-            )
-
-        # Group-enforced MFA gate: the caller has no mfa_method yet but belongs to a
-        # group that requires one — locked to the enrollment endpoints (not
-        # verify-login, since there's no code to verify yet; enrollment IS the proof).
-        _mfa_enroll_paths = ("auth/mfa/setup", "auth/mfa/setup-email", "auth/mfa/enable", "auth/nav")
-        if identity.get("mfa_setup_required") and path not in _mfa_enroll_paths:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="your group requires MFA: POST /api/v1/auth/mfa/setup",
-            )
+        # Forced password change, then MFA: a half-finished sign-in may only call the
+        # endpoints of the step it is on.
+        refused = session_gate.refusal(identity, path)
+        if refused:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
 
         # Zero-trust: deny anything the caller's roles don't explicitly grant.
         # Exception: group-enforced MFA overrides the role-level "mfa" capability
         # flag (rbac.is_authorized's special-case for these same 3 enrollment paths)
         # — a user forced into MFA by their group may always enroll, regardless of
         # whether their role separately carries the "mfa" flag.
-        _mfa_enforced_bypass = identity.get("mfa_setup_required") and path in (
-            "auth/mfa/setup", "auth/mfa/setup-email", "auth/mfa/enable",
-        )
+        _mfa_enforced_bypass = identity.get("mfa_setup_required") and path in session_gate.MFA_ENROLL_PATHS
         if not _mfa_enforced_bypass and not rbac.is_authorized(
             identity.get("roles") or [identity.get("role", "user")], request.method, path
         ):

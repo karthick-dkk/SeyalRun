@@ -187,6 +187,20 @@ def run(h):
         return out
     h.scenario("change-password (policy, success, re-mint, hash format)", change_pw)
 
+    # ---- a changed or reset password ends what was open ------------------------------------------------
+    def pw_ends_sessions(side, n):
+        uid, u = mkuser(side, "pt-pwend", password="OldPassw0rd")
+        login = lambda pw, k: side.req("POST", A + "/login", json={"username": u, "password": pw}, ip=f"10.9.7.{k}").json()["access_token"]
+        a, b = login("OldPassw0rd", 1), login("OldPassw0rd", 2)
+        gen0 = session_blob(a)[0]["gen"]
+        r = side.req("POST", A + "/change-password", json={"current_password": "OldPassw0rd", "new_password": "Newpassw0rd!"}, user=uid, role="user", name=u)
+        c = r.json()["access_token"]
+        alive = [bool(session_blob(x)[0]) for x in (a, b, c)]
+        h.check(f"own password change ends the other sessions, not the new one ({side.name})",
+                r.status == 200 and alive == [False, False, True] and session_blob(c)[0]["gen"] == gen0 + 1, [r.status, alive])
+        return [r.status, alive]
+    h.scenario("change-password ends the user's other sessions", pw_ends_sessions)
+
     # cross-compat: password hashed by one side logs in on the other
     for hasher, verifier in ((h.py, h.rs), (h.rs, h.py)):
         uid, u = mkuser(hasher, "pt-xhash", password="OldPassw0rd", must_change=True)

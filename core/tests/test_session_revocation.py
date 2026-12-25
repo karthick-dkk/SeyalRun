@@ -499,7 +499,7 @@ def test_a_failed_revocation_never_skips_the_other_and_is_never_reported_as_done
 
 def test_deactivate_delete_and_deprovision_all_use_the_one_helper():
     upd, dele, dep = (_func(USERS_PY, f) for f in ("update_user", "delete_user", "deprovision_user"))
-    assert "if payload.is_active is False:\n        await _end_user_access(session, user.id, **audit)" in upd
+    assert "if payload.is_active is False or payload.password:\n        await _end_user_access(session, user.id, **audit)" in upd
     for body in (upd, dele, dep):
         assert body.index("await session.commit()") < body.index("await _end_user_access(")
         # no handler revokes or terminates on its own: that would let the two drift apart again

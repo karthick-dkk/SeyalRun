@@ -220,7 +220,7 @@ info "[3/8] Generating .env..."
 if [[ -f .env ]]; then
   warn ".env already exists — reusing (delete it for a truly fresh install)"
 else
-  cp .env.example .env
+  (umask 077; cp .env.example .env)
   rand_hex() { openssl rand -hex 32; }
   sed -i.bak "s|^JWT_SECRET=.*|JWT_SECRET=$(rand_hex)|" .env
   sed -i.bak "s|^SERVICE_JWT_SECRET=.*|SERVICE_JWT_SECRET=$(rand_hex)|" .env
@@ -257,6 +257,11 @@ else
   esac
 fi
 
+# .env holds the vault key, signing keys and database password: owner only. Runs for a
+# reused .env too, so an upgrade tightens one an older installer left readable. Before
+# the steps below add more secrets to it.
+chmod 600 .env
+
 # Vault field credential (4.1). Fresh AND reused .env: identity-service needs it
 # to open MFA seeds and mail secrets under the master key. Same logic as
 # ops/ensure-vault-field-secret.sh.
@@ -276,7 +281,7 @@ fi
 _sk_b64() { base64 | tr -d '\n'; }
 _sk_set() {
   if grep -q "^$1=" .env; then
-    awk -v k="$1" -v v="$2" 'BEGIN{FS=OFS="="} $1==k {print k "=" v; next} {print}' .env > .env.sk && cat .env.sk > .env && rm -f .env.sk
+    (umask 077; awk -v k="$1" -v v="$2" 'BEGIN{FS=OFS="="} $1==k {print k "=" v; next} {print}' .env > .env.sk) && cat .env.sk > .env && rm -f .env.sk
   else printf '%s=%s\n' "$1" "$2" >> .env; fi
 }
 for _svc in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE GATEWAY; do
@@ -316,6 +321,9 @@ SEYALRUN_HOST="${SEYALRUN_HOST:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 SEYALRUN_HOST="${SEYALRUN_HOST:-$(hostname -f 2>/dev/null)}"
 SEYALRUN_HOST="${SEYALRUN_HOST:-localhost}"
 mkdir -p tls
+# The key file stays 644 because nginx reads it in its container as an unprivileged user;
+# the directory is what keeps other accounts on this host away from it.
+chmod 700 tls
 if [[ ! -f tls/cert.pem || ! -f tls/key.pem ]]; then
   openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
     -keyout tls/key.pem -out tls/cert.pem \

@@ -726,6 +726,9 @@ async fn change_password(s: S, r: Req) -> HResult {
         .bind(&hash)
         .execute(&s.db)
         .await?;
+    // Whoever else is signed in as this user is signed out; this browser gets the session
+    // minted below. Before the mint: that one carries the new generation.
+    crate::sessions::revoke_user(&s, &user.id).await?;
     let user = reload_user(&s, &user.id).await?;
     let (roles, primary) = resolve_roles(&s, &user.id).await?;
     let kiosk = resolve_kiosk_host(&s, kiosk_target.as_deref()).await;

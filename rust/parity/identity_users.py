@@ -566,6 +566,21 @@ def run(h):
         call("support resending the same list is not a change", 200, None, "sup", "PUT", f"{G}/{gplain}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
         call("admin cannot restrict the admin group", 403, DENY_GROUP_IP, "adm", "PUT", f"{G}/{gadm}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
         call("superadmin may", 200, None, "sa", "PUT", f"{G}/{gadm}/ip-restriction", json={"cidrs": ["10.0.0.0/8"]})
+        # --- groups: name, policies and alert recipients
+        DENY_SET = {"detail": "you may not change a group that carries a role, or has a member whose role is, at or above your own"}
+        call("support cannot rename the admin group", 403, DENY_SET, "sup", "PUT", f"{G}/{gadm}", json={"name": f"pt-rk-ren-{t}", "description": ""})
+        call("admin cannot rename the admin group", 403, DENY_SET, "adm", "PUT", f"{G}/{gadm}", json={"name": f"pt-rk-ren-{t}", "description": ""})
+        call("support cannot rename a group with a peer in it", 403, DENY_SET, "sup", "PUT", f"{G}/{gplain}", json={"name": f"pt-rk-ren-{t}", "description": ""})
+        call("support cannot redirect its alerts", 403, DENY_SET, "sup", "PUT", f"{G}/{gplain}/notify-config", json={"emails": ["x@evil.test"], "min_severity": "high"})
+        h.check(f"rank: a refused notify change creates no row on {t}", pg("select count(*) c from za_group_notify_config where group_id=$1", gplain)[0]["c"] == 0, "")
+        call("support sending the defaults changes nothing", 200, None, "sup", "PUT", f"{G}/{gplain}/notify-config", json={"emails": [], "min_severity": "medium"})
+        call("support cannot switch off its single-session policy", 403, DENY_SET, "sup", "PUT", f"{G}/{gplain}/policies", json={"single_session_enabled": True})
+        call("admin may set the alerts of a group of support and users", 200, None, "adm", "PUT", f"{G}/{gplain}/notify-config", json={"emails": ["ops@example.com"], "min_severity": "high"})
+        call("superadmin may set the admin group's", 200, None, "sa", "PUT", f"{G}/{gadm}/notify-config", json={"emails": ["ops@example.com"], "min_severity": "high"})
+        # --- the Zabbix sync returns passwords: only a real superadmin
+        SO = {"detail": "superadmin role required"}
+        for k in ("sup", "adm", "all", "none"):
+            call(f"{k} cannot run the Zabbix sync", 403, SO, k, "POST", f"{U}/sync-from-zabbix")
         return [json.loads(TAGRE[t].sub("@", json.dumps(x, default=str))) for x in o]
     h.scenario("H-1: privilege from the caller's real roles", rank)
 
@@ -576,7 +591,7 @@ def run(h):
     old = pg("select value::text v from za_settings where key='integration'")
     def sync(side, n):
         t = side.tag; o = []
-        A = who(side, "admin")
+        A = who(side, "superadmin")
         ZTAG["v"] = t; ZTAG.pop("err", None); ZLOG.clear()
         pg("delete from za_settings where key='integration'", write=True)
         o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))
@@ -593,6 +608,20 @@ def run(h):
         for a in new: a["default_password"] = "<random-24>" if re.fullmatch(r"[A-Za-z0-9_-]{24}", a["default_password"] or "") else a["default_password"]
         o.append([r.status, json.loads(TAGRE[t].sub("@", json.dumps(j)))])
         o.append(go(h, side, n, "POST", "/api/v1/users/sync-from-zabbix", **A))  # idempotent: nothing new, no passwords
+        # an account an earlier version left on the shipped default gets its own password; one that
+        # already chose a password does not
+        from argon2 import PasswordHasher
+        dflt = PasswordHasher().hash("seyalrun"); legacy, chosen = (sorted(pws) + ["", ""])[:2]
+        keep = pg("select username, password_hash from za_users where username = any($1)", [legacy, chosen])
+        pg("update za_users set password_hash=$2, must_change_password=(username=$3) where username = any($1)", [legacy, chosen], dflt, legacy, write=True)
+        r = side.req("POST", "/api/v1/users/sync-from-zabbix", **A); again = (r.json() or {}).get("new_accounts") or []
+        h.check(f"sync-from-zabbix ({side.name}): only the unclaimed shipped default is replaced",
+                [a["username"] for a in again] == [legacy] and re.fullmatch(r"[A-Za-z0-9_-]{24}", again[0]["default_password"] or "") is not None, str(r.text)[:300])
+        h.check(f"sync-from-zabbix ({side.name}): a chosen password is untouched", pg("select password_hash h from za_users where username=$1", chosen)[0]["h"] == dflt, "")
+        for x in keep:
+            pg("update za_users set password_hash=$2, must_change_password=true where username=$1", x["username"], x["password_hash"], write=True)
+        aud = pg("select details::text d from za_audit_logs where action='user.zabbix_sync' and user_id=$1 order by created_at desc limit 1", side.ids["sup"])
+        h.check(f"sync-from-zabbix ({side.name}): audited by name, without the password", bool(aud) and legacy in aud[0]["d"] and again[0]["default_password"] not in aud[0]["d"], str(aud)[:200])
         o.append(n.o(list(ZLOG)))
         o.append(pg("select username,display_name,must_change_password,is_active,account_type from za_users where username like $1 order by username", f"pt-zu%-{t}"))
         o.append(pg("select g.name, (select count(*) from za_user_group_members m where m.group_id=g.id) c from za_user_groups g where g.name like $1 order by 1", f"pt-zg%-{t}"))

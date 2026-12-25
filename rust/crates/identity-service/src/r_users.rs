@@ -101,7 +101,7 @@ async fn set_group_roles(s: S, r: Req) -> HResult {
     let real = real_actor(&s, &a).await?;
     let sid = superadmin_role_id(&mut tx).await?;
     guard_superadmin_bind(&role_ids, &sid, real.role())?;
-    guard_group(&s, &gid, &real).await?; // what the group carries today
+    guard_group(&s, &gid, &real, DENY_GROUP).await?; // what the group carries today
     guard_grant(&s, &role_ids, &real).await?; // what it would carry
     sqlx::query("DELETE FROM za_group_roles WHERE group_id = $1").bind(&gid).execute(&mut *tx).await?;
     for rid in dedup(&role_ids) {
@@ -145,6 +145,10 @@ async fn set_group_policies(s: S, r: Req) -> HResult {
     let cur_ipr = cur.as_ref().and_then(|p| p.get("ip_restriction_enabled")).is_some_and(pyval::truthy);
     if cur_ipr != ipr {
         guard_users(&s, &group_member_ids(&s, &gid).await?, &real, DENY_GROUP_IP).await?;
+    }
+    let was = |k: &str| cur.as_ref().and_then(|p| p.get(k)).is_some_and(pyval::truthy);
+    if was("setup_wizard") != wiz || was("notifications_enabled") != notif || was("single_session_enabled") != single {
+        guard_group_settings(&s, &gid, &real).await?;
     }
     let pol = json!({
         "mfa_enforced": mfa, "setup_wizard": wiz, "notifications_enabled": notif,
@@ -271,8 +275,20 @@ async fn put_group_notify_config(s: S, r: Req) -> HResult {
     if !group_exists(&mut c, &gid).await? {
         return fapi::http(404, "group not found");
     }
-    let (cur_e, cur_s) = get_or_create_notify(&mut c, &gid).await?;
     let new_e = jstrs(&emails);
+    // Checked before anything is created or written.
+    let stored = sqlx::query("SELECT emails, min_severity FROM za_group_notify_config WHERE group_id = $1")
+        .bind(&gid)
+        .fetch_optional(&mut *c)
+        .await?;
+    let (was_e, was_s): (Option<Value>, String) = match stored {
+        Some(row) => (row.try_get("emails")?, row.try_get("min_severity")?),
+        None => (None, "medium".into()),
+    };
+    if was_e.filter(pyval::truthy).unwrap_or_else(|| json!([])) != new_e || was_s != sev {
+        guard_group_settings(&s, &gid, &real_actor(&s, &a).await?).await?;
+    }
+    let (cur_e, cur_s) = get_or_create_notify(&mut c, &gid).await?;
     if cur_e != new_e || cur_s != sev {
         sqlx::query("UPDATE za_group_notify_config SET emails = $2::text::json, min_severity = $3, updated_at = now() WHERE group_id = $1")
             .bind(&gid)
@@ -623,8 +639,9 @@ async fn update_user(s: S, r: Req) -> HResult {
     }
     guard_last_superadmin(&mut tx).await?;
     tx.commit().await?;
-    // Deactivated: its open sessions and any elevation window stop working too.
-    if is_active == Some(false) {
+    // Deactivated, or a password somebody just reset: its open sessions, any elevation window
+    // and its live SSH sessions stop too (a reset is how an intruder is put out).
+    if is_active == Some(false) || pw_truthy {
         let entry = audit::Entry {
             user_id: a.id.as_deref(),
             username: &a.name,
@@ -685,7 +702,8 @@ async fn revoke_all(s: &S, uid: &str) -> Vec<&'static str> {
 /// `_end_user_access`: everything an account still holds stops now (`revoke_all`), and the
 /// action's audit entry is written WHATEVER the outcome. The one place this is done, called on
 /// every way an account stops: deactivation (`update_user`), `delete_user` and
-/// `deprovision_user`, each AFTER it has committed is_active=false.
+/// `deprovision_user`, each AFTER it has committed is_active=false; and on a password reset
+/// (`update_user`), after the new hash is committed.
 ///
 /// A revocation that did not go through is never reported as done: the entry says
 /// result="failure" and names what failed (details.revocation_failed), then the request fails
@@ -929,9 +947,13 @@ async fn update_group(s: S, r: Req) -> HResult {
     f.done()?;
     let (name, desc) = (name.unwrap(), desc.unwrap());
     let gid = r.param(0).to_string();
-    let ex: Option<String> = sqlx::query_scalar("SELECT id FROM za_user_groups WHERE id = $1").bind(&gid).fetch_optional(&s.db).await?;
-    if ex.is_none() {
+    let ex: Option<(String, String)> =
+        sqlx::query_as("SELECT name, description FROM za_user_groups WHERE id = $1").bind(&gid).fetch_optional(&s.db).await?;
+    let Some(stored) = ex else {
         return fapi::http(404, "group not found");
+    };
+    if stored != (name.clone(), desc.clone()) {
+        guard_group_settings(&s, &gid, &real_actor(&s, &actor(&r)).await?).await?;
     }
     let dup: Option<String> = sqlx::query_scalar("SELECT id FROM za_user_groups WHERE name = $1 AND id != $2")
         .bind(&name)
@@ -1032,6 +1054,10 @@ async fn one_id(c: &mut sqlx::PgConnection, sql: &str, bind: &str) -> Res<Option
 async fn sync_users_from_zabbix(s: S, r: Req) -> HResult {
     authdeps::require_service_token(&s, &r)?;
     authdeps::require_admin(&r)?;
+    // The answer carries sign-in passwords, and a synced group may already grant any role, so
+    // only a real superadmin runs this: the vouched role header is not enough.
+    let a = actor(&r);
+    guard_real_superadmin(&real_actor(&s, &a).await?)?;
     let integ = store::setting_value(&s, "integration").await?;
     let strip = |k: &str| integ.get(k).and_then(Value::as_str).map(|x| pyval::py_strip(x).to_string()).unwrap_or_default();
     let (zurl, ztok) = (strip("zabbix_api_url"), strip("zabbix_api_token"));
@@ -1093,7 +1119,22 @@ async fn sync_users_from_zabbix(s: S, r: Req) -> HResult {
         }
         let (zuid, zname) = (zstr(zu, "userid")?, zstr(zu, "username")?);
         let uid = match one_id(&mut tx, "SELECT id FROM za_users WHERE zabbix_userid = $1", zuid).await? {
-            Some(id) => id,
+            Some(id) => {
+                // An account an earlier version created with the public shipped default, still
+                // waiting for its first password change, gets a random one too. The seeded admin
+                // keeps its documented first-run password.
+                let (uname, must, hash): (String, bool, String) =
+                    sqlx::query_as("SELECT username, must_change_password, password_hash FROM za_users WHERE id = $1")
+                        .bind(&id).fetch_one(&mut *tx).await?;
+                if must && uname != s.cfg.seed_admin_username && security::verify_password(crate::seed::DEFAULT_SEED_PASSWORD, &hash).await {
+                    let initial = initial_password();
+                    let hash = security::hash_password(&initial).await;
+                    sqlx::query("UPDATE za_users SET password_hash = $2, updated_at = now() WHERE id = $1")
+                        .bind(&id).bind(&hash).execute(&mut *tx).await?;
+                    new_accounts.push(json!({"username": uname, "default_password": initial}));
+                }
+                id
+            }
             None => match one_id(&mut tx, "SELECT id FROM za_users WHERE username = $1", zname).await? {
                 Some(id) => {
                     sqlx::query("UPDATE za_users SET zabbix_userid = $2, updated_at = now() WHERE id = $1 AND zabbix_userid IS DISTINCT FROM $2")
@@ -1135,6 +1176,9 @@ async fn sync_users_from_zabbix(s: S, r: Req) -> HResult {
         synced_users += 1;
     }
     tx.commit().await?;
+    let issued: Vec<&Value> = new_accounts.iter().map(|x: &Value| &x["username"]).collect();
+    log(&s, &a, "user.zabbix_sync", "user", "", Some(json!({"synced_users": synced_users, "synced_groups": synced_groups,
+        "passwords_issued_for": issued}))).await?;
     util::ok(
         200,
         &json!({"synced_users": synced_users, "synced_groups": synced_groups, "skipped": skipped, "new_accounts": new_accounts}),
@@ -1186,7 +1230,7 @@ async fn set_group_members(s: S, r: Req) -> HResult {
     }
     // The same for every rank (H-1): the group's roles, and each account whose membership would
     // change (joining or leaving changes that account's roles and the group policies it is under).
-    guard_group(&s, &gid, &real).await?;
+    guard_group(&s, &gid, &real, DENY_GROUP).await?;
     let current = group_member_ids(&s, &gid).await?;
     let moved: Vec<String> = ids
         .iter()
@@ -1282,6 +1326,11 @@ mod tests {
         }
         assert_eq!(DENY_GROUP, "you may not change the roles or members of a group that carries a role at or above your own");
         assert_eq!(DENY_MEMBER, "you may not change the group membership of an account whose role is at or above your own");
+        assert_eq!(DENY_GROUP_SETTINGS, "you may not change a group that carries a role, or has a member whose role is, at or above your own");
+        for f in ["set_group_policies", "put_group_notify_config", "update_group"] {
+            in_order(body(f), &["guard_group_settings(&s, &gid", "UPDATE za_"]);
+        }
+        in_order(body("sync_users_from_zabbix"), &["guard_real_superadmin(", "zbx_call("]);
         assert_eq!(DENY_GROUP_IP, "you may not change the IP restriction of a group with a member whose role is at or above your own");
     }
 
@@ -1313,7 +1362,7 @@ mod tests {
         assert_eq!(src.matches("end_user_access(&s, &uid, &entry).await?").count(), 3);
         assert_eq!(src.matches("revoke_all(s, uid)").count(), 1);
         assert_eq!(src.matches("sessions::revoke_user(").count(), 1);
-        in_order(body("update_user"), &["tx.commit().await?", "if is_active == Some(false)", "end_user_access(", "\"user.update\""]);
+        in_order(body("update_user"), &["tx.commit().await?", "if is_active == Some(false) || pw_truthy", "end_user_access(", "\"user.update\""]);
         in_order(body("deprovision_user"), &["SET is_active = false", "tx.commit().await?", "end_user_access(", "result: Some(\"success\")"]);
         // delete: disabled and committed first, access ended, and only then the row removed
         in_order(body("delete_user"), &["SET is_active = false", "guard_last_superadmin(&mut tx)", "tx.commit().await?",

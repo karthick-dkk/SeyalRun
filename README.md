@@ -252,6 +252,7 @@ by both paths.
 
    ```sh
    cp .env.example .env
+   chmod 600 .env
    ```
 
    Fill in every blank value — see comments in `.env.example`. Generate

@@ -379,7 +379,7 @@ def test_deactivation_ends_sessions_and_elevation(load_module):
     # AFTER is_active=false is committed
     users = (APP / "api/users.py").read_text()
     upd, dep, dele = (_func(users, f) for f in ("update_user", "deprovision_user", "delete_user"))
-    assert "if payload.is_active is False:\n        await _end_user_access(session, user.id, **audit)" in upd
+    assert "if payload.is_active is False or payload.password:\n        await _end_user_access(session, user.id, **audit)" in upd
     assert upd.index("await session.commit()") < upd.index("await _end_user_access(")
     for body in (dep, dele):
         assert body.index("user.is_active = False") < body.index("await session.commit()") < body.index("await _end_user_access(")
@@ -400,7 +400,7 @@ def test_initial_password_is_random_and_policy_compliant(load_module):
 
 def test_zabbix_sync_never_uses_the_shipped_default():
     body = _func(USERS_PY, "sync_users_from_zabbix")
-    assert "DEFAULT_SEED_PASSWORD" not in body
+    assert "hash_password(DEFAULT_SEED_PASSWORD)" not in body
     assert "initial_password = generate_initial_password()" in body
     assert "password_hash=hash_password(initial_password)" in body
     assert '"default_password": initial_password' in body

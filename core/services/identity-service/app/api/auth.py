@@ -24,7 +24,7 @@ from ..plugins.idp.local import LocalIdentityProvider
 from ..plugins.idp.jumpserver import JumpServerProvider
 from ..plugins.idp.zabbix_sso import ZabbixSSOProvider
 from ..redis_client import redis_client
-from ..sessions import SessionRefused, create_session, elevate
+from ..sessions import SessionRefused, create_session, elevate, revoke_user
 from .._pwpolicy import validate_new_password
 from ..schemas import (
     ChangePasswordRequest,
@@ -447,6 +447,10 @@ async def change_password(
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
     await session.commit()
+
+    # Whoever else is signed in as this user is signed out; this browser gets the session
+    # minted below. Before the mint: that one carries the new generation.
+    await revoke_user(redis_client, user.id)
 
     settings = get_settings()
     roles, primary = await _resolve_roles(session, user.id, user.role_id)

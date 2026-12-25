@@ -812,34 +812,30 @@ pub async fn gateway(ctx: &Ctx, path: &str, body: Bytes) -> Result<Response, Fai
     result
 }
 
+const MFA_ENROLL_PATHS: [&str; 3] = ["auth/mfa/setup", "auth/mfa/setup-email", "auth/mfa/enable"];
+
 /// Session-state gates shared by the HTTP catch-all and the WebSocket upgrade, so the
-/// two cannot drift: password change, MFA verification and MFA enrolment pending.
+/// two cannot drift: password change, MFA verification and MFA enrolment pending. Only the
+/// FIRST outstanding step is enforced (password, then MFA, the sign-in screen's order):
+/// side by side, a session that needs two steps had each refuse the other's endpoint. The
+/// password change re-mints the session with its MFA step still set. Python: session_gate.py.
 pub fn state_gates(id: &Identity, path: &str) -> Result<(), Fail> {
-    if id.pwc && path != "auth/change-password" && path != "auth/nav" {
-        return Err(Fail::http(
-            403,
-            "password change required: POST /api/v1/auth/change-password",
-        ));
-    }
-    if id.mfa_pending && !["auth/mfa/verify-login", "auth/mfa/resend", "auth/nav"].contains(&path) {
-        return Err(Fail::http(
-            403,
+    let (open, message): (&[&str], &str) = if id.pwc {
+        (&["auth/change-password"], "password change required: POST /api/v1/auth/change-password")
+    } else if id.mfa_pending {
+        (
+            &["auth/mfa/verify-login", "auth/mfa/resend"],
             "MFA verification required: POST /api/v1/auth/mfa/verify-login",
-        ));
+        )
+    } else if id.mfa_setup_required {
+        (&MFA_ENROLL_PATHS, "your group requires MFA: POST /api/v1/auth/mfa/setup")
+    } else {
+        return Ok(());
+    };
+    if path == "auth/nav" || open.contains(&path) {
+        return Ok(());
     }
-    let enroll = [
-        "auth/mfa/setup",
-        "auth/mfa/setup-email",
-        "auth/mfa/enable",
-        "auth/nav",
-    ];
-    if id.mfa_setup_required && !enroll.contains(&path) {
-        return Err(Fail::http(
-            403,
-            "your group requires MFA: POST /api/v1/auth/mfa/setup",
-        ));
-    }
-    Ok(())
+    Err(Fail::http(403, message))
 }
 
 /// Paths the gateway never forwards, whoever asks. `internal/` is service-to-service only.
@@ -894,7 +890,7 @@ async fn gateway_inner(
         state_gates(&id, path)?;
         // Group-enforced MFA overrides the role-level "mfa" flag for enrolment.
         let mfa_bypass = id.mfa_setup_required
-            && ["auth/mfa/setup", "auth/mfa/setup-email", "auth/mfa/enable"].contains(&path);
+            && MFA_ENROLL_PATHS.contains(&path);
         let roles = id.effective_roles();
         if !mfa_bypass && !rbac_err(rbac::is_authorized(app, &roles, method, path))? {
             return Err(Fail::http(
@@ -1064,6 +1060,15 @@ mod gate_tests {
         i.mfa_setup_required = true;
         assert!(state_gates(&i, "job-runs").is_err());
         assert!(state_gates(&i, "auth/mfa/setup").is_ok());
+        // two steps outstanding: exactly one way forward, the password first
+        for (pending, setup) in [(true, false), (false, true)] {
+            (i.pwc, i.mfa_pending, i.mfa_setup_required) = (true, pending, setup);
+            assert!(state_gates(&i, "auth/change-password").is_ok());
+            assert!(state_gates(&i, "auth/nav").is_ok());
+            for p in ["auth/mfa/verify-login", "auth/mfa/enable", "hosts", ""] {
+                assert!(state_gates(&i, p).is_err(), "{p}");
+            }
+        }
     }
 
     #[test]
