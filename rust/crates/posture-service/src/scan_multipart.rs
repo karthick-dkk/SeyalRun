@@ -355,9 +355,10 @@ fn missing(name: &str) -> VErr {
     VErr::new("missing", vec![json!("body"), json!(name)], "Field required", Value::Null)
 }
 
-/// `UploadFile = File(...)`: (filename, bytes).
-pub fn file_field(f: &Form, name: &str, errs: &mut Vec<VErr>) -> Option<(String, Vec<u8>)> {
-    match f.get(name) {
+/// `UploadFile = File(...)`: (filename, bytes). Takes the bytes out of the form: uploads can be
+/// hundreds of MiB, so they are not copied again.
+pub fn file_field(f: &mut Form, name: &str, errs: &mut Vec<VErr>) -> Option<(String, Vec<u8>)> {
+    match f.items.iter_mut().rev().find(|(k, _)| k == name).map(|(_, v)| v) {
         None => {
             errs.push(missing(name));
             None
@@ -369,7 +370,7 @@ pub fn file_field(f: &Form, name: &str, errs: &mut Vec<VErr>) -> Option<(String,
             );
             None
         }
-        Some(FormVal::File { filename, data }) => Some((filename.clone(), data.clone())),
+        Some(FormVal::File { filename, data }) => Some((std::mem::take(filename), std::mem::take(data))),
     }
 }
 

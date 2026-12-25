@@ -67,6 +67,18 @@ use std::{
 };
 
 const MAX_BODY: usize = 32 * 1024 * 1024;
+/// Room for the multipart envelope, so the upload's own limit answers first.
+const FORM_OVERHEAD: usize = 1024 * 1024;
+
+/// The two upload routes take files up to their configured size; everything else MAX_BODY.
+fn body_limit(m: &str, t: &str, feed_max: i64, scan_max: i64) -> usize {
+    let max = match (m, t) {
+        ("POST", "/api/v1/posture/feeds/import") => feed_max,
+        ("POST", "/api/v1/posture/scans/import") => scan_max,
+        _ => return MAX_BODY,
+    };
+    usize::try_from(max).unwrap_or(0).saturating_add(FORM_OVERHEAD)
+}
 
 pub struct Ctx {
     pub s: S,
@@ -227,7 +239,7 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
     let audited_path = path.starts_with("/api/v1/") && !path.starts_with("/api/v1/internal");
     let resp = match routed {
         Routed::Hit(m, t, cap) => {
-            let raw = match axum::body::to_bytes(body, MAX_BODY).await {
+            let raw = match axum::body::to_bytes(body, body_limit(m, t, s.cfg.posture_feed_max_bytes, s.cfg.posture_scan_max_bytes)).await {
                 Ok(b) => b,
                 Err(_) => return Fail::Http(413, "Request body too large".into()).into_response(),
             };
@@ -658,4 +670,21 @@ async fn run() {
 
 pub fn pystr_repr(s: &str) -> String {
     sr_hosttags::py_repr(s)
+}
+
+#[cfg(test)]
+mod body_limit_tests {
+    use super::{body_limit, route, Routed, FORM_OVERHEAD, MAX_BODY};
+
+    #[test]
+    fn upload_routes_take_their_configured_size() {
+        let mib = 1024 * 1024;
+        let limit = |path: &str| match route("POST", path) {
+            Routed::Hit(m, t, _) => body_limit(m, t, 256 * mib, 64 * mib),
+            _ => panic!("{path} is not routed"),
+        };
+        assert_eq!(limit("/api/v1/posture/feeds/import"), 256 * mib as usize + FORM_OVERHEAD);
+        assert_eq!(limit("/api/v1/posture/scans/import"), 64 * mib as usize + FORM_OVERHEAD);
+        assert_eq!(body_limit("POST", "/api/v1/posture/feeds/{id}/activate", 256 * mib, 64 * mib), MAX_BODY);
+    }
 }

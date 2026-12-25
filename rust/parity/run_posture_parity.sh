@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 TARGET_VOL=${TARGET_VOL:-sr-posture-cache}
 RS_BIN=${RS_BIN:-/cache/target/debug/posture-service}
 PHASES=${PHASES:-}
-IMG=stack-posture-service
+IMG=${IMG:-stack-posture-service}   # must hold the current Python source; override to use an overlay
 T=$(mktemp -d)
 until mkdir /tmp/sr-parity.lock 2>/dev/null; do sleep 5; done
 cleanup() { docker rm -f $(docker ps -aq --filter "name=sr-pos-p-") >/dev/null 2>&1 || true; rm -rf "$T"; rmdir /tmp/sr-parity.lock 2>/dev/null || true; }

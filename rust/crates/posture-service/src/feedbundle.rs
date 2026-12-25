@@ -47,7 +47,8 @@ pub const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_WHOLE_JSON_BYTES: u64 = 64 * 1024 * 1024;
 /// One advisory (zip member / JSONL line).
 pub const MAX_OSV_RECORD_BYTES: u64 = 32 * 1024 * 1024;
-pub const MAX_ROWS_PER_ADVISORY: usize = 5000;
+/// Real kernel advisories reach ~20,000 rows (CVEs x packages).
+pub const MAX_ROWS_PER_ADVISORY: usize = 100_000;
 const CHUNK: usize = 1024 * 1024;
 
 /// One parsed row (`snapshot_id` is added by the integrator).
@@ -4475,4 +4476,29 @@ pub fn free_bytes(path: &Path) -> i64 {
 #[cfg(not(target_os = "linux"))]
 pub fn free_bytes(_path: &Path) -> i64 {
     -1
+}
+
+#[cfg(test)]
+mod osv_row_cap_tests {
+    use super::{osv_rows, MAX_ROWS_PER_ADVISORY};
+    use serde_json::{json, Value};
+
+    fn advisory(cves: usize, packages: usize) -> Value {
+        let aliases: Vec<String> = (0..cves).map(|i| format!("CVE-2026-{:05}", i + 10000)).collect();
+        let affected: Vec<Value> = (0..packages)
+            .map(|i| json!({"package": {"ecosystem": "Ubuntu:24.04:LTS", "name": format!("linux-{i}")},
+                            "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "6.8.0-100"}]}]}))
+            .collect();
+        json!({"id": "USN-1-1", "aliases": aliases, "affected": affected})
+    }
+
+    #[test]
+    fn a_real_size_kernel_advisory_is_accepted() {
+        assert_eq!(osv_rows(&advisory(300, 70)).ok().unwrap().len(), 21_000);
+    }
+
+    #[test]
+    fn the_cap_still_holds() {
+        assert!(osv_rows(&advisory(1000, MAX_ROWS_PER_ADVISORY / 1000 + 1)).is_err());
+    }
 }

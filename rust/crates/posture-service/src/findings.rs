@@ -496,10 +496,10 @@ async fn native_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
 }
 
 async fn import_scan(c: &Ctx, raw: &[u8]) -> Res<Response> {
-    let form = multipart::read_form(&c.headers, raw)?;
+    let mut form = multipart::read_form(&c.headers, raw)?;
     let caller = deps::admin(c)?;
     let mut errs = vec![];
-    let file = multipart::file_field(&form, "file", &mut errs);
+    let file = multipart::file_field(&mut form, "file", &mut errs);
     let scanner = multipart::text_field(&form, "scanner", true, &mut errs);
     let host_id = multipart::text_field(&form, "host_id", false, &mut errs);
     if !errs.is_empty() {

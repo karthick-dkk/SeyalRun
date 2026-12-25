@@ -242,6 +242,23 @@ def test_osv_open_and_multiple_ranges(fb):
     assert [(r["introduced"], r["fixed"]) for r in rows] == [("1.0", "1.5"), ("2.0", None)]
 
 
+def _wide_advisory(cves: int, packages: int) -> dict:
+    return {"id": "USN-1-1", "aliases": [f"CVE-2026-{10000 + i}" for i in range(cves)], "affected": [
+        {"package": {"ecosystem": "Ubuntu:24.04:LTS", "name": f"linux-{i}"},
+         "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "6.8.0-100"}]}]}
+        for i in range(packages)]}
+
+
+def test_osv_real_size_kernel_advisory_is_accepted(fb):
+    # USN-9022-1 expands to 20,124 rows; one such advisory used to fail the whole import.
+    assert len(fb.osv_rows(_wide_advisory(300, 70))) == 21_000
+
+
+def test_osv_row_cap_still_holds(fb):
+    with pytest.raises(fb.BundleError, match="expands to more than"):
+        fb.osv_rows(_wide_advisory(1000, fb.MAX_ROWS_PER_ADVISORY // 1000 + 1))
+
+
 def test_cli_sample_command(tool, fb, tmp_path):
     """The dev workflow documented in the tool: `sample` makes a key + bundle
     whose printed POSTURE_FEED_TRUSTED_KEYS line verifies it."""

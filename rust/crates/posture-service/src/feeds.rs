@@ -3,9 +3,9 @@
 //!
 //! Contract (keep): handle, startup.
 //!
-//! KNOWN-DIFF: the Rust router reads at most 32 MiB of request body (main.rs), Python streams the
-//! upload up to POSTURE_FEED_MAX_BYTES (256 MiB by default); a larger bundle is a 413 with
-//! "Request body too large" here.
+//! KNOWN-DIFF: Python streams the upload to disk, the Rust router holds it in memory. Both take
+//! bundles up to POSTURE_FEED_MAX_BYTES (256 MiB by default); a body more than 1 MiB over that is
+//! a 413 with "Request body too large" here instead of the POSTURE_FEED_MAX_BYTES message.
 
 use crate::db::{row_map, Dbx};
 use crate::deps;
@@ -74,10 +74,10 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 }
 
 async fn import_feed(c: &Ctx, raw: &[u8]) -> Res<Response> {
-    let form = multipart::read_form(&c.headers, raw)?;
+    let mut form = multipart::read_form(&c.headers, raw)?;
     let caller = deps::fleet_admin(c)?;
     let mut errs = vec![];
-    let file = multipart::file_field(&form, "file", &mut errs);
+    let file = multipart::file_field(&mut form, "file", &mut errs);
     let Some((filename, data)) = file.filter(|_| errs.is_empty()) else {
         return Err(Fail::Validation(errs));
     };
@@ -90,6 +90,7 @@ async fn import_feed(c: &Ctx, raw: &[u8]) -> Res<Response> {
     let mut handed_off = false;
     let r = async {
         let (sha, size) = scanning::save_upload(&data, &upload_path, s.cfg.posture_feed_max_bytes, &format!("bundle exceeds POSTURE_FEED_MAX_BYTES ({} bytes)", s.cfg.posture_feed_max_bytes))?;
+        drop(data);
         ad.insert("bundle_sha256".into(), json!(sha));
         ad.insert("size".into(), json!(size));
         c.set_details(Value::Object(ad.clone()));

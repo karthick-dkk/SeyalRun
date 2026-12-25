@@ -120,6 +120,10 @@ def phase_scan_feeds():
     case("feeds import: unsigned extra member is 400", "POST", imp, headers=ADMIN,
          **_up("b.tgz", _bundle("2025.07", extra_members={"osv/extra.jsonl": b"{}\n"})))
     case("feeds import: audit down is 503", "POST", imp, headers=ADMIN, ctl={"audit_fail": True}, **_up("b.tgz", _bundle("2025.02")))
+    # over the 32 MiB that ordinary routes take: both upload routes must read it and answer on its content
+    big = b"\0" * (33 * 1024 * 1024)
+    case("feeds import: 33 MiB is read, not refused for size", "POST", imp, headers=ADMIN, expect=400, **_up("b.tgz", big))
+    case("scans import: 33 MiB is read, not refused for size", "POST", P + "/scans/import", headers=ADMIN, expect=400, **_up("b.csv", big, scanner="nope"))
     compare_db("feeds after refusals", FEED_TABLES[:1])
     bg_case("feeds import: ok", "POST", imp, headers=ADMIN, **_up("bundle-2025.01.tar.gz", good))
     compare_db("feeds after import", FEED_TABLES)
