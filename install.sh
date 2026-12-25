@@ -8,11 +8,15 @@
 # sane default and can be overridden by exporting a variable before running,
 # e.g.:
 #
-#   SEYALRUN_HOST=seyalrun.example.com \
-#   SEYALRUN_VERSION=4.0.0 \
-#   SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \   # if 8080/8443 are taken
-#   FRAME_ANCESTORS=https://zabbix.example.com \
-#     curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
+#     SEYALRUN_HOST=seyalrun.example.com \
+#     SEYALRUN_VERSION=4.0.0 \
+#     SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \
+#     FRAME_ANCESTORS=https://zabbix.example.com \
+#     bash
+#
+# The variables go before `bash`, not before `curl`: bash is what reads them.
+# Set the two ports only if 8080/8443 are taken.
 #
 # Air-gapped host (no Docker Hub / GitHub): stage the compose files and an image
 # archive, then:

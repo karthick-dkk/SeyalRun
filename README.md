@@ -112,18 +112,18 @@ and password the installer prints.
 follows the newest stable release:
 
 ```sh
-SEYALRUN_VERSION=4.0.0 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.0.0 bash
 ```
 
 **Try the 4.2 release candidate (Rust services).** It's a pre-release, so use
 it on a test or pilot machine:
 
 ```sh
-SEYALRUN_VERSION=4.2.0-rc.1 \
-  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.1/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.2/install.sh |
+  SEYALRUN_VERSION=4.2.0-rc.2 bash
 ```
 
-Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.1**.
+Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.2**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
@@ -152,8 +152,8 @@ Back up first (`ops/backup-db.sh`, or a dump of the Dockerized Postgres), then
 re-run the installer in the same directory with the new version:
 
 ```sh
-SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.0.0 \
-  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
+  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.0.0 bash
 ```
 
 An existing `.env` means upgrade. The installer:
@@ -217,11 +217,12 @@ the four required databases (`seyalrun_identity`, `seyalrun_inventory`,
 instance instead of starting a database container:
 
 ```sh
-SEYALRUN_DB_HOST=192.168.64.8 \
-SEYALRUN_DB_USER=seyalrun \
-SEYALRUN_DB_PASSWORD='<your-db-password>' \
-SEYALRUN_DB_ENGINE=postgres \
-  curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
+  SEYALRUN_DB_HOST=192.168.64.8 \
+  SEYALRUN_DB_USER=seyalrun \
+  SEYALRUN_DB_PASSWORD='<your-db-password>' \
+  SEYALRUN_DB_ENGINE=postgres \
+  bash
 ```
 
 `SEYALRUN_DB_USER` must be able to create databases on that instance.
