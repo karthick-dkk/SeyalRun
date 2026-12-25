@@ -80,6 +80,16 @@ fn body_limit(m: &str, t: &str, feed_max: i64, scan_max: i64) -> usize {
     usize::try_from(max).unwrap_or(0).saturating_add(FORM_OVERHEAD)
 }
 
+/// Why this caller may not use an upload route. The body is held in memory, so the larger limit is
+/// only for callers the handler will accept; anyone else is held to MAX_BODY.
+fn upload_refusal(c: &Ctx, m: &str, t: &str) -> Option<Fail> {
+    match (m, t) {
+        ("POST", "/api/v1/posture/feeds/import") => deps::fleet_admin(c).err(),
+        ("POST", "/api/v1/posture/scans/import") => deps::admin(c).err(),
+        _ => None,
+    }
+}
+
 pub struct Ctx {
     pub s: S,
     pub headers: HeaderMap,
@@ -239,18 +249,24 @@ async fn dispatch(State(s): State<S>, req: Request) -> Response {
     let audited_path = path.starts_with("/api/v1/") && !path.starts_with("/api/v1/internal");
     let resp = match routed {
         Routed::Hit(m, t, cap) => {
-            let raw = match axum::body::to_bytes(body, body_limit(m, t, s.cfg.posture_feed_max_bytes, s.cfg.posture_scan_max_bytes)).await {
-                Ok(b) => b,
-                Err(_) => return Fail::Http(413, "Request body too large".into()).into_response(),
+            let refusal = upload_refusal(&ctx, m, t);
+            let limit = match refusal {
+                Some(_) => MAX_BODY,
+                None => body_limit(m, t, s.cfg.posture_feed_max_bytes, s.cfg.posture_scan_max_bytes),
             };
-            // A body nested deeper than our parser goes (pyval MAX_DEPTH) but within what CPython's
-            // json accepts parses fine in Python; its validation error then echoes the input and
-            // jsonable_encoder hits RecursionError: an unhandled 500, after the dependencies ran.
-            let deep = deep_json_body(&parts.headers, &raw);
-            let res = if deep { handle(&ctx, m, t, cap, b"[]").await } else { handle(&ctx, m, t, cap, &raw).await };
-            let res = match res {
-                Err(Fail::Validation(_)) if deep => Err(Fail::Unhandled),
-                r => r,
+            let res = match axum::body::to_bytes(body, limit).await {
+                Ok(raw) => {
+                    // A body nested deeper than our parser goes (pyval MAX_DEPTH) but within what CPython's
+                    // json accepts parses fine in Python; its validation error then echoes the input and
+                    // jsonable_encoder hits RecursionError: an unhandled 500, after the dependencies ran.
+                    let deep = deep_json_body(&parts.headers, &raw);
+                    let res = if deep { handle(&ctx, m, t, cap, b"[]").await } else { handle(&ctx, m, t, cap, &raw).await };
+                    match res {
+                        Err(Fail::Validation(_)) if deep => Err(Fail::Unhandled),
+                        r => r,
+                    }
+                }
+                Err(_) => Err(refusal.unwrap_or_else(|| Fail::Http(413, "Request body too large".into()))),
             };
             match res {
                 Ok(r) => r,

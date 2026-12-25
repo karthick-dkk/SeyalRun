@@ -119,11 +119,11 @@ curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.
 it on a test or pilot machine:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.2/install.sh |
-  SEYALRUN_VERSION=4.2.0-rc.2 bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.3/install.sh |
+  SEYALRUN_VERSION=4.2.0-rc.3 bash
 ```
 
-Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.2**.
+Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.3**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
