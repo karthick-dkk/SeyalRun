@@ -48,7 +48,7 @@ inside Zabbix as a frontend module.
 - Modules to switch whole areas off, and a Zabbix frontend module that embeds
   SeyalRun in the Zabbix UI
 - Agentless self-monitoring with ready-made Zabbix 7.0 and 8.0 templates
-- **New in 4.2 (release candidate):** every backend service rewritten in Rust and
+- **New in 4.2:** every backend service rewritten in Rust and
   shipped as a small distroless image. Behaviour is checked against the
   previous implementation by parity suites
 
@@ -92,14 +92,21 @@ inside Zabbix as a frontend module.
 
 ### Docker (recommended)
 
-You need Linux (amd64 or arm64) with Docker and the Compose plugin. The installer pulls prebuilt images from Docker Hub
+You need Linux (amd64 or arm64). If Docker or the Compose plugin is missing, the
+installer adds it from your distribution's packages. Run it as root, or as a
+user with sudo who can use Docker (in the `docker` group). If the installer has
+just installed Docker for a non-root user, it stops and asks you to join that
+group: run `sudo usermod -aG docker $USER`, log out and back in, and run the
+same command again.
+
+The installer pulls prebuilt images from Docker Hub
 (`docker.io/karthickdk02/seyalrun-*`), so no build is needed:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | bash
 ```
 
-It installs into `./seyalrun`, generates a `.env` with random secrets and a
+It installs into `/opt/seyalrun` (set `SEYALRUN_DIR` to change that), generates a `.env` with random secrets and a
 self-signed TLS certificate, and starts Postgres. It then runs every migration,
 creates the first administrator and starts the stack. The first run takes a
 few minutes for image pulls. It's safe to re-run: an existing `.env`,
@@ -112,18 +119,10 @@ and password the installer prints.
 follows the newest stable release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.0.0 bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.2.0 bash
 ```
 
-**Try the 4.2 release candidate (Rust services).** It's a pre-release, so use
-it on a test or pilot machine:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.2.0-rc.3/install.sh |
-  SEYALRUN_VERSION=4.2.0-rc.3 bash
-```
-
-Current stable release: **v4.0.0**. Release candidate: **v4.2.0-rc.3**.
+Current stable release: **v4.2.0**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
@@ -138,8 +137,8 @@ The packages install every service as a systemd unit behind the
 distribution's nginx. You provide PostgreSQL (or MySQL) and Redis.
 
 ```sh
-sudo apt install ./seyalrun_4.0.0_amd64.deb      # Debian / Ubuntu
-sudo dnf install ./seyalrun-4.0.0-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
+sudo apt install ./seyalrun_4.2.0_amd64.deb      # Debian / Ubuntu
+sudo dnf install ./seyalrun-4.2.0-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
 sudo seyalrunctl setup
 ```
 
@@ -153,7 +152,7 @@ re-run the installer in the same directory with the new version:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
-  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.0.0 bash
+  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.2.0 bash
 ```
 
 An existing `.env` means upgrade. The installer:

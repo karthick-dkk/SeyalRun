@@ -14,8 +14,8 @@ need() {  # need FILE FIXED-STRING
 need .env.example "SEYALRUN_VERSION=${v}"
 # Pre-releases (2.1.0-rc1) are not advertised in the README or installer.
 if [[ "$v" != *-* ]]; then
-  need README.md   "Current release: **v${v}**"
-  need README.md   "SEYALRUN_VERSION=${v} curl"
+  need README.md   "Current stable release: **v${v}**"
+  need README.md   "SEYALRUN_VERSION=${v} bash"
   need install.sh  "SEYALRUN_VERSION=${v}"
 fi
 exit "$fail"
