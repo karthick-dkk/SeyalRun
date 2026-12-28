@@ -33,6 +33,7 @@ for _mod in ("fastapi", "sqlalchemy", "asyncpg", "alembic", "httpx", "jwt", "pyo
 CORE = Path(__file__).resolve().parent.parent
 SVCS = CORE / "services"
 SECRET = "vault-test-secret-" + "x" * 32
+FIELD_SECRET = "vault-field-secret-" + "y" * 32
 DBS = {"identity": "vault_identity_test", "inventory": "vault_inventory_test"}
 PKGS = {"identity": "vault_idsvc", "inventory": "vault_invsvc"}
 DIRS = {"identity": "identity-service", "inventory": "inventory-service"}
@@ -47,6 +48,7 @@ def _env() -> dict[str, str]:
         "IDENTITY_DB_NAME": DBS["identity"], "INVENTORY_DB_NAME": DBS["inventory"],
         "SERVICE_JWT_SECRET": SECRET, "JWT_SECRET": SECRET, "API_TOKEN_PEPPER": SECRET,
         "ZA_VAULT_PASSWORD": SECRET, "ZA_VAULT_SALT": "0123456789abcdef0123456789abcdef",
+        "VAULT_FIELD_SECRET": FIELD_SECRET,
         "IDENTITY_SERVICE_URL": "http://identity", "INVENTORY_SERVICE_URL": "http://inventory",
         "KMS_PROVIDER": "env", "LOG_PATH": os.devnull,
     }
@@ -317,6 +319,18 @@ def test_sealed_vault_end_to_end(world):
                              headers=hdr("inventory-service", issuer="terminal-service"),
                              json={"ciphertext": e_ct, "wrapped_dek": e_dek})
             assert r.status_code == 403
+            # 4.1: any service holds SERVICE_JWT_SECRET and can mint iss=identity-service.
+            # Without a field token signed with VAULT_FIELD_SECRET that is refused...
+            forged = hdr("inventory-service", issuer="identity-service")
+            r = await c.post("http://inventory/api/v1/internal/vault/open-field", headers=forged,
+                             json={"ciphertext": e_ct, "wrapped_dek": e_dek})
+            assert r.status_code == 403, r.text
+            # ...and so is a field token signed with the shared service secret.
+            r = await c.post("http://inventory/api/v1/internal/vault/open-field",
+                             headers={**forged, "X-Vault-Field-Token": mint(
+                                 "identity-service", "inventory-service/vault-field", SECRET)},
+                             json={"ciphertext": e_ct, "wrapped_dek": e_dek})
+            assert r.status_code == 403, r.text
 
             assert (await local.post("/internal/vault/init", json={"shares": 3, "threshold": 5})).status_code == 400
             r = await local.post("/internal/vault/init", json={"shares": 5, "threshold": 3})
@@ -368,7 +382,8 @@ def test_sealed_vault_end_to_end(world):
             await prove_totp(c, "u2", seeds["u2"])
             # The field API works in its own key domain: it opens identity's seed
             # and does not open a host credential, even for identity-service itself.
-            fh = hdr("inventory-service", issuer="identity-service")
+            fh = {**hdr("inventory-service", issuer="identity-service"),
+                  "X-Vault-Field-Token": mint("identity-service", "inventory-service/vault-field", FIELD_SECRET)}
             k_ct, k_dek = vault.encrypt_envelope("root-password")
             r = await c.post("http://inventory/api/v1/internal/vault/open-field", headers=fh,
                              json={"ciphertext": k_ct, "wrapped_dek": k_dek})

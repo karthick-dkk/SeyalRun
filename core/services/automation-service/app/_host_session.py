@@ -19,6 +19,7 @@ from libs.servicetoken import mint
 from . import _masking
 from ._ssh_exec import _known_hosts
 from .config import get_settings
+from app.credcaller import caller_headers
 
 LOST_ERRORS = (OSError, asyncssh.Error, asyncio.TimeoutError)
 
@@ -44,7 +45,7 @@ class HostSession:
             host = r.json()
             cred_id = (request.params.get("_host_credentials") or {}).get(host_id) or request.credential_id
             if not cred_id:
-                r = await c.get("/api/v1/credentials", params={"host_id": host_id})
+                r = await c.get("/api/v1/credentials", params={"host_id": host_id}, headers=caller_headers())
                 creds = r.json() if r.status_code == 200 else []
                 cred_id = creds[0]["id"] if creds else None
             if not cred_id:
@@ -61,8 +62,10 @@ class HostSession:
                    cred.get("secret") or {}, sudo_pw)
 
     @staticmethod
-    async def _secret_of(c: httpx.AsyncClient, cred_id: str) -> dict:
-        r = await c.get(f"/api/v1/internal/credentials/{cred_id}/secret")
+    async def _secret_of(c: httpx.AsyncClient, cred_id: str, subject: str | None = None) -> dict:
+        """`subject`: the user this fetch is made for, signed into the caller token
+        so inventory records it as verified in the credential audit."""
+        r = await c.get(f"/api/v1/internal/credentials/{cred_id}/secret", headers=caller_headers(subject))
         if r.status_code != 200:
             raise HostSessionError("credential lookup failed")
         cred = r.json()

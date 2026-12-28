@@ -21,7 +21,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # ── .env ──────────────────────────────────────────────────────────────────
 if [[ ! -f .env ]]; then
   echo "[*] Generating .env from .env.example with random secrets..."
-  cp .env.example .env
+  (umask 077; cp .env.example .env)
   rand_hex() { openssl rand -hex 32; }
 
   sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(rand_hex)|" .env
@@ -34,11 +34,18 @@ if [[ ! -f .env ]]; then
 else
   echo "[*] Reusing existing .env"
 fi
+# Holds every secret: owner only, for a reused file too.
+chmod 600 .env
 # Redis auth (F-4): fresh or reused .env alike — compose won't start Redis without it.
 bash ops/ensure-redis-password.sh .env
+bash ops/ensure-vault-field-secret.sh .env
+bash ops/ensure-signing-keys.sh .env   # 4.1: per-service keys for the credential secret route
 
 # ── TLS cert (self-signed, staging only) ────────────────────────────────────
 mkdir -p tls
+# The key below must be readable inside the container; the directory keeps other accounts
+# on this host out.
+chmod 700 tls
 if [[ ! -f tls/cert.pem || ! -f tls/key.pem ]]; then
   echo "[*] Generating self-signed TLS cert for edge-proxy..."
   openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
@@ -116,6 +123,11 @@ echo "[*] docker compose build (one service at a time, this can take several min
 # Only services with a `build:` section (the DB overlay's services are
 # image-only and `docker compose build <svc>` errors on those).
 BUILD_SERVICES=$(awk '/^  [a-zA-Z0-9_-]+:/{svc=$1} /^    build:/{print svc}' docker-compose.yml | tr -d ':')
+# The DB overlay's postgres is a thin SeyalRun image too; build it when the
+# overlay is in use (mysql there stays image-only).
+if [[ " ${COMPOSE_FILES[*]} " == *" docker-compose.db.yml "* ]]; then
+  BUILD_SERVICES="$BUILD_SERVICES $(awk '/^  [a-zA-Z0-9_-]+:/{svc=$1} /^    build:/{print svc}' docker-compose.db.yml | tr -d ':')"
+fi
 
 # BuildKit hands RUN steps a copy of the host's /etc/resolv.conf. When the only
 # resolver there is systemd-resolved's loopback stub (127.0.0.53), the copy
@@ -233,10 +245,12 @@ if [[ "$USE_DB_OVERLAY" == "1" ]]; then
 fi
 
 # ── Alembic migrations (retry — Postgres may still be starting) ─────────────
+# From the migrate image (built above with the rest): the Rust service images
+# are distroless and carry no Python.
 run_migrations() {
   local service="$1"
   for i in $(seq 1 10); do
-    if docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps "$service" python -m alembic upgrade head; then
+    if docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps -T migrate "$service" </dev/null; then
       return 0
     fi
     echo "    ($service migration attempt $i failed — retrying in 3s)"
@@ -271,8 +285,8 @@ run_migrations posture-service
 
 # ── Seed superadmin (idempotent) ─────────────────────────────────────────────
 echo "[*] Seeding superadmin user (if not present)..."
-docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps identity-service \
-  python -m app.seed > seed-output.txt 2>&1 || true
+docker compose "${COMPOSE_FILES[@]}" "${COMPOSE_PROFILE[@]}" run --rm --no-deps \
+  --entrypoint /identity-service identity-service --seed > seed-output.txt 2>&1 || true
 chmod 600 seed-output.txt
 
 # ── Restart so all services see the final .env / are scheduled fresh ────────

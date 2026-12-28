@@ -1,0 +1,360 @@
+{
+ "superadmin": {
+  "all": true,
+  "flags": [
+   "reveal"
+  ],
+  "perms": {}
+ },
+ "admin": {
+  "flags": [
+   "reveal",
+   "mfa"
+  ],
+  "perms": {
+   "hosts": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "host-groups": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "credentials": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "credential-templates": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "zones": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "projects": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "job-templates": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "schedules": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "job-runs": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "secret-management-jobs": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "trigger-bindings": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "triggers": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "ssh": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "sftp": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "recordings": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "metrics": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "api-tokens": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "notifications": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "posture": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "changes": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "authorizations": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "access-reviews": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "audit": [
+    "GET"
+   ],
+   "users": [
+    "GET",
+    "PUT"
+   ],
+   "roles": [
+    "GET"
+   ]
+  }
+ },
+ "support": {
+  "flags": [],
+  "perms": {
+   "hosts": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "host-groups": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "credentials": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "credential-templates": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "projects": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "job-templates": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "schedules": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "job-runs": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "secret-management-jobs": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "trigger-bindings": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "triggers": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "authorizations": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "ssh": [
+    "GET",
+    "POST",
+    "DELETE"
+   ],
+   "sftp": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "recordings": [
+    "GET"
+   ],
+   "metrics": [
+    "GET"
+   ],
+   "posture": [
+    "GET"
+   ],
+   "changes": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "api-tokens": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "notifications": [
+    "GET"
+   ],
+   "users": [
+    "GET",
+    "PUT"
+   ],
+   "roles": [
+    "GET"
+   ]
+  }
+ },
+ "user": {
+  "flags": [],
+  "perms": {
+   "hosts": [
+    "GET"
+   ],
+   "ssh": [
+    "GET",
+    "POST",
+    "DELETE"
+   ],
+   "sftp": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "job-runs": [
+    "GET"
+   ],
+   "job-templates": [
+    "GET"
+   ],
+   "api-tokens": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "notifications": [
+    "GET"
+   ],
+   "playbook-run": [
+    "POST"
+   ],
+   "changes": [
+    "GET"
+   ],
+   "recordings": [
+    "GET"
+   ]
+  }
+ }
+}

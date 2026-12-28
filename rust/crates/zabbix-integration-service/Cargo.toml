@@ -1,0 +1,30 @@
+[package]
+name = "zabbix-integration-service"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/zabbix-integration-service (Zabbix webhooks, trigger bindings, Zabbix API calls)"
+
+[dependencies]
+sr-servicetoken = { path = "../sr-servicetoken" }
+sr-pyjson = { path = "../sr-pyjson" }
+sr-secrets = { path = "../sr-secrets" }
+sr-modules = { path = "../sr-modules" }
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+subtle = "2"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+percent-encoding = "2"
+form_urlencoded = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_session
-from ..deps import require_admin, require_service_token
+from ..deps import current_user_id, require_admin, require_service_token
 from ..models import ZACredentialHostLink, ZAGateway, ZAHost, ZAZone
 from ..schemas import GatewayCreate, GatewayOut, ZoneCreate, ZoneOut
 
@@ -36,7 +36,7 @@ async def _validate_parent_zone(session: AsyncSession, zone_id: str | None, pare
         current_id = (row.first() or (None,))[0]
 
 
-@router.get("/zones", response_model=list[ZoneOut])
+@router.get("/zones", response_model=list[ZoneOut], dependencies=[Depends(current_user_id)])
 async def list_zones(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAZone))
     return result.scalars().all()
@@ -184,7 +184,7 @@ async def get_gateway_internal(gateway_id: str, session: AsyncSession = Depends(
     return gw
 
 
-@router.get("/zones/{zone_id}/gateways", response_model=list[GatewayOut])
+@router.get("/zones/{zone_id}/gateways", response_model=list[GatewayOut], dependencies=[Depends(current_user_id)])
 async def list_gateways(zone_id: str, session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZAGateway).where(ZAGateway.zone_id == zone_id))
     return result.scalars().all()

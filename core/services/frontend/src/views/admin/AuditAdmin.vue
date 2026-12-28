@@ -86,7 +86,10 @@ const FILTERS = [
   { key: 'sftp.',         label: 'File transfer' },
   { key: 'credential.',   label: 'Credentials' },
   { key: 'session.',      label: 'Sessions' },
-  { key: 'auth.',         label: 'Authentication' },
+  // Sign-in events have no common prefix (login, login_failed, mfa.verify_login, auth.elevate,
+  // user.login_unlock ...), so this one sends several: `action` takes a comma-separated list.
+  // 'login' also matches the login_acl.* rule edits, which are configuration, not sign-ins.
+  { key: 'login,mfa.,auth.,password_change,user.login_unlock,user.mfa_reset', label: 'Authentication', drop: 'login_acl.' },
   { key: 'mcp.',          label: 'MCP' },
 ]
 // The MCP page links here with ?action=mcp. — start on that filter.
@@ -109,7 +112,8 @@ async function loadMore() {
     if (actionFilter.value) params.action = actionFilter.value
     if (resultFilter.value) params.result = resultFilter.value
     const { data } = await api.get('/audit/logs', { params })
-    logs.value.push(...data)
+    const drop = FILTERS.find(f => f.key === actionFilter.value)?.drop
+    logs.value.push(...(drop ? data.filter((l: any) => !String(l.action).startsWith(drop)) : data))
     offset.value += data.length
     hasMore.value = data.length === PAGE_SIZE
   } finally {

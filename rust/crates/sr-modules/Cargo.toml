@@ -1,0 +1,8 @@
+[package]
+name = "sr-modules"
+edition.workspace = true
+version.workspace = true
+description = "Port of the pure logic of core/libs/modules: which modules exist, which API paths belong to them, switch state"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

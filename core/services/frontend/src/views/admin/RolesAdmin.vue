@@ -18,7 +18,7 @@
             <td class="u-c-text2_fs-11">{{ summary(r.permissions) }}</td>
             <td>
               <div class="form-actions">
-                <button class="btn-pill btn-pill-outline" @click="openView(r)">{{ (r.is_builtin || !auth.isSuperAdmin) ? '<svg class="icon-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg> View' : '✎ Edit' }}</button>
+                <button class="btn-pill btn-pill-outline" @click="openView(r)"><template v-if="r.is_builtin || !auth.isSuperAdmin"><svg class="icon-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg> View</template><template v-else>✎ Edit</template></button>
                 <button v-if="!r.is_builtin && auth.isSuperAdmin" class="btn-pill btn-pill-outline btn-danger-outline" @click="removeRole(r)" aria-label="Delete" title="Delete"><svg class="icon-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9.5 7V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4A1.3 1.3 0 0 1 14.5 4.8V7"/></svg></button>
               </div>
             </td>
@@ -84,6 +84,7 @@ import { onMounted, reactive, ref } from 'vue'
 import api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useConfirm } from '@/composables/useConfirm'
+import { rolePerms, roleSummary } from './rolePerms'
 
 const auth = useAuthStore()
 const { confirm } = useConfirm()
@@ -121,12 +122,7 @@ const form = reactive<any>({ name: '', description: '', all: false, all_hosts: f
 
 function blankAreas() { const o: Record<string, string> = {}; AREAS.forEach(a => o[a.key] = 'none'); return o }
 
-function summary(p: any): string {
-  if (!p) return '—'
-  if (p.all) return 'Full access'
-  const w = (p.write || []).length, r = (p.read || []).includes('*') ? 'all' : (p.read || []).length
-  return `write: ${w} · read: ${r}${p.reveal ? ' · reveal' : ''}${p.all_hosts ? ' · all-hosts' : ''}`
-}
+const summary = roleSummary
 
 async function load() {
   loading.value = true
@@ -155,11 +151,12 @@ function openCreate() {
 function openView(r: any) {
   const ro = r.is_builtin || !auth.isSuperAdmin
   Object.assign(modal, { open: true, title: (ro ? 'Role' : 'Edit Role') + ' — ' + r.name, editing: true, readonly: ro, id: r.id })
+  const p = rolePerms(r.permissions) || {}   // built-in roles carry {flags, perms}
   Object.assign(form, {
     name: r.name, description: r.description || '',
-    all: !!r.permissions?.all, all_hosts: !!r.permissions?.all_hosts, reveal: !!r.permissions?.reveal,
-    mfa: !!r.permissions?.mfa,
-    areas: permsToAreas(r.permissions || {}),
+    all: !!p.all, all_hosts: !!p.all_hosts, reveal: !!p.reveal,
+    mfa: !!p.mfa,
+    areas: permsToAreas(p),
   })
   error.value = ''
 }

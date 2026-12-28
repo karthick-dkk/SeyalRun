@@ -1,0 +1,52 @@
+{"case": "rc-utf8-partial", "ok": [255, "ok\n", ""]}
+{"case": "rc-utf8-stderr", "ok": [255, "fine\n", ""]}
+{"case": "rc-utf8-split", "ok": [0, "\u00e9 done\n", ""]}
+{"case": "rc-killed", "ok": [255, "before\n", ""]}
+{"case": "rc-signal", "ok": [-1, "", ""]}
+{"case": "rc-exit-300", "ok": [44, "", ""]}
+{"case": "rc-no-input-cat", "ok": [0, "x\n", ""]}
+{"case": "rc-stdin-large", "ok": [0, "300000\n", ""]}
+{"case": "rc-crlf", "ok": [0, "a\r\nb\r\n\r\n", ""]}
+{"case": "hs-lines", "ok": 0, "lines": ["one", "two", "threeerr"]}
+{"case": "hs-argv", "ok": 0, "lines": ["[a b]", "[]", "[it's]", "[$HOME]", "[\u00e9]", ""]}
+{"case": "hs-exit", "ok": 9, "lines": ["x", ""]}
+{"case": "hs-killed", "type": "ConnectionLost", "str": "Connection lost", "lines": []}
+{"case": "hs-signal", "ok": -1, "lines": [""]}
+{"case": "hs-invalid", "ok": 0, "lines": ["bad \ufffd\ufffd end", "cut \u20ac ok"]}
+{"case": "hs-blank", "ok": 0, "lines": ["", "", "", ""]}
+{"case": "hs-longline", "ok": 0, "lines": ["len=200000"]}
+{"case": "ok", "ok": [0, "hi\n", ""]}
+{"case": "refused", "type": "ConnectionRefusedError", "str": "[Errno 111] Connect call failed ('<sshd-ip>', 1)", "is_lost": true, "is_conn_or_timeout": true}
+{"case": "dns", "type": "gaierror", "str": "[Errno -2] Name or service not known", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "empty-host", "type": "gaierror", "str": "[Errno -2] Name or service not known", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "bad-password", "type": "PermissionDenied", "str": "Permission denied for user tester on host sr-automation-b1-sshd", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "no-password", "type": "PermissionDenied", "str": "Permission denied for user tester on host sr-automation-b1-sshd", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "null-password", "type": "PermissionDenied", "str": "Permission denied for user tester on host sr-automation-b1-sshd", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "bad-key", "type": "KeyImportError", "str": "Invalid private key", "is_lost": false, "is_conn_or_timeout": false}
+{"case": "unauthorized-key", "type": "PermissionDenied", "str": "Permission denied for user tester on host sr-automation-b1-sshd", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "exit-7", "ok": [7, "", ""]}
+{"case": "stdout-stderr", "ok": [0, "out\nno-eol", "err\n"]}
+{"case": "stdin", "ok": [0, "h\u00e9llo\nworld\n0\n", ""]}
+{"case": "killed-session", "ok": [255, "", ""]}
+{"case": "signal", "ok": [-1, "", ""]}
+{"case": "invalid-utf8", "ok": [255, "", ""]}
+{"case": "hs-ok", "ok": 0}
+{"case": "hs-refused", "type": "ConnectionRefusedError", "str": "[Errno 111] Connect call failed ('<sshd-ip>', 1)", "is_lost": true, "is_conn_or_timeout": true}
+{"case": "hs-dns", "type": "gaierror", "str": "[Errno -2] Name or service not known", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "hs-bad-password", "type": "PermissionDenied", "str": "Permission denied for user tester on host sr-automation-b1-sshd", "is_lost": true, "is_conn_or_timeout": false}
+{"case": "hs-bad-key", "type": "KeyImportError", "str": "Invalid private key", "is_lost": false, "is_conn_or_timeout": false}
+{"case": "hs-timeout", "type": "TimeoutError", "str": "", "is_lost": true, "is_conn_or_timeout": true}
+{"case": "hk-mismatch", "type": "HostKeyNotVerifiable", "str": "Host key is not trusted for host sr-automation-b1-sshd"}
+{"case": "hk-missing-file", "type": "FileNotFoundError", "str": "[Errno 2] No such file or directory: '<dir>/known_hosts'"}
+{"case": "hk-empty-file", "type": "HostKeyNotVerifiable", "str": "Host key is not trusted for host sr-automation-b1-sshd"}
+{"case": "hk-match-exact", "ok": [0, "hi\n", ""]}
+{"case": "hk-match-noport", "ok": [0, "hi\n", ""]}
+{"case": "hk-match-hashed", "ok": [0, "hi\n", ""]}
+{"case": "hk-match-wildcard", "ok": [0, "hi\n", ""]}
+{"case": "hk-match-negated", "ok": [0, "hi\n", ""]}
+{"case": "hk-revoked", "type": "HostKeyNotVerifiable", "str": "Host key is revoked for host sr-automation-b1-sshd"}
+{"case": "hk-bad-marker", "type": "ValueError", "str": "Invalid known hosts marker: foo"}
+{"case": "hk-bad-line", "type": "ValueError", "str": "Invalid known hosts entry: justoneword"}
+{"case": "hk-comments-only", "type": "HostKeyNotVerifiable", "str": "Host key is not trusted for host sr-automation-b1-sshd"}
+{"case": "hk-other-port", "type": "HostKeyNotVerifiable", "str": "Host key is not trusted for host sr-automation-b1-sshd"}
+{"case": "hk-garbage-key", "type": "HostKeyNotVerifiable", "str": "Host key is not trusted for host sr-automation-b1-sshd"}

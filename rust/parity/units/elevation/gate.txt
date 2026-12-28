@@ -1,0 +1,23 @@
+comparison: exact
+error messages not compared: 1 recorded error checked by class only (`record --messages` compares the text too)
+note: the tests baseline is missing although this crate passed gate before: tests or assertions removed since then are not noticed
+pass  fmt         formatted
+pass  clippy      no warnings
+pass  cargo test  passed
+pass  unsafe      no unsafe code
+pass  lockfile    Cargo.lock matches Cargo.toml
+pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`
+pass  size        4 lines of Rust for 15 lines of Python (0.3x)
+pass  literals    no recorded values written into the port
+pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording; path dependency `sr-elevation` (/rustsrc/crates/sr-elevation) is read like the port
+pass  spawns      the port starts no other program
+pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes
+pass  error cases the original fails on purpose nowhere
+pass  panics      no unwrap, expect or panic where the original returns an error
+pass  build       built rust/elevation-rs/python/elevation_rs
+pass  recording   22 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 22 and dropped 0
+pass  coverage    the recorded cases ran 6 of the original's 6 lines (100%)
+pass  api         exports elevation_active
+pass  behavior    22/22 recorded cases match
+pass  held-out    49 fresh and 50 perturbed inputs match the original (seed 985653068, 0.2s)
+Gate passed.

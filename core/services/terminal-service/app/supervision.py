@@ -72,3 +72,15 @@ def release_if_controller(session_id: str, user_id: str) -> bool:
         ctl.controller_name = ""
         return True
     return False
+
+
+def release_all_of(user_id: str) -> list[tuple[SessionControl, str]]:
+    """Drop every control this user holds, on whoever's session. Called when the
+    account is deactivated: the controls and the name each was held under."""
+    out = []
+    for ctl in list(_controls.values()):
+        if ctl.controller_id == user_id:
+            out.append((ctl, ctl.controller_name))
+            ctl.controller_id = None
+            ctl.controller_name = ""
+    return out

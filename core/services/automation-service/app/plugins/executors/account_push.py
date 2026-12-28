@@ -24,7 +24,7 @@ class AccountPushExecutor(ActionExecutor):
 
         settings = get_settings()
 
-        from app._account_ops import chpasswd_script, sh_quote, validate_username, get_secret, get_host, host_admin_cred_id, is_privileged, sudo_exec
+        from app._account_ops import authorized_keys_script, chpasswd_script, sh_quote, validate_username, get_secret, get_host, host_admin_cred_id, is_privileged, sudo_exec
 
         subject_cred_id = request.params.get("subject_credential_id") or request.params.get("subject_cred_id")
         if not subject_cred_id:
@@ -96,17 +96,11 @@ class AccountPushExecutor(ActionExecutor):
                     continue
 
                 _u = sh_quote(validate_username(target_user))
-                _home = sh_quote(f"/home/{target_user}")
-                _ssh_dir = sh_quote(f"/home/{target_user}/.ssh")
-                _keys = sh_quote(f"/home/{target_user}/.ssh/authorized_keys")
-                _pub = sh_quote(pub)
-                _owner = sh_quote(f"{target_user}:{target_user}")
+                # The key is appended by the account itself, never by root inside
+                # a directory the account controls (see authorized_keys_script).
                 script = (
                     f"id {_u} &>/dev/null || useradd -m {_u}\n"
-                    f"mkdir -p {_ssh_dir}\n"
-                    f"chmod 700 {_ssh_dir}\n"
-                    f"grep -qF {_pub} {_keys} 2>/dev/null || printf '%s\\n' {_pub} >> {_keys}\n"
-                    f"chown -R {_owner} {_ssh_dir}\n"
+                    + authorized_keys_script(target_user, pub, replace=False)
                 )
                 _cmd, _stdin = sudo_exec(admin_cred, script)
                 exit_code, stdout, stderr = await _ssh_run(

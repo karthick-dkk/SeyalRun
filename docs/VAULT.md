@@ -152,3 +152,100 @@ restoring the backup from step 1.
 - The unseal, seal and re-wrap controls answer only a caller on the container's
   own loopback interface that also presents a token kept in a private file
   inside the container. `seyalrunctl` does this for you.
+- The seal and open requests carry a second token, signed with
+  `VAULT_FIELD_SECRET`. Only `identity-service` and `inventory-service` receive
+  that key (4.1). Every service holds `SERVICE_JWT_SECRET`, so a service token
+  alone could claim to be `identity-service`. If the key is missing, the
+  requests are refused. `install.sh`, `ops/ensure-vault-field-secret.sh` and
+  `seyalrunctl setup|upgrade` generate it.
+
+## Which service gets which secret
+
+Since 4.1, each secret goes only to the services that use it. The map is in
+`core/libs/secrets/scope.py`.
+
+- In Docker, the compose files set every other secret to empty for each
+  service. Run `ops/gen-secret-scope.py` after you change the map.
+- On bare metal, the systemd units unset them.
+- `core/tests/test_secret_scope.py` fails when a new secret is not in the map.
+
+On bare metal, services that run as the same `seyalrun` user can still read
+each other's `/proc/<pid>/environ`. There, unsetting the variables keeps
+secrets out of the wrong environments, but it does not stop a determined
+process.
+
+## Who may fetch a credential
+
+`GET /internal/credentials/{id}/secret` hands a host login to whoever calls it.
+Every service holds `SERVICE_JWT_SECRET`, so that service token only proves "some
+SeyalRun service". Since 4.1 the route also wants an `X-Caller-Token` signed with
+the caller's own Ed25519 key (`core/libs/servicetoken/signed.py`):
+
+| Caller | May | Key it holds |
+|---|---|---|
+| automation-service | read and write (`GET`, `PUT`) | `AUTOMATION_SIGNING_KEY` |
+| terminal-service | read (`GET`) | `TERMINAL_SIGNING_KEY` |
+| anyone else | nothing | none |
+
+inventory-service holds only the public halves, `AUTOMATION_SIGNING_PUB` and
+`TERMINAL_SIGNING_PUB`. If those are missing the route answers 503 rather than
+falling back to the shared secret. A missing or forged caller token gets 403.
+
+`install.sh`, `seyalrunctl setup` / `upgrade` and `ops/ensure-signing-keys.sh`
+create the keys. They derive each public half from its private key every time, so
+the two cannot drift apart. To replace a key, delete its `*_SIGNING_KEY` line and
+run one of them again, then restart the stack.
+
+### Who may start a job
+
+automation-service's `/internal` endpoints start jobs that run with stored
+credentials, so they use the same scheme with audience
+`automation-service/internal`:
+
+| Endpoint | Callers |
+|---|---|
+| `POST /internal/job-runs` | inventory (rotation), zabbix-integration (triggers, webhooks) |
+| `GET /internal/job-runs/{id}` | posture, zabbix-integration |
+| `POST /internal/notifications` | identity, inventory, posture |
+| `/internal/posture/*` | posture |
+
+Each of those services holds its own `<NAME>_SIGNING_KEY` (`IDENTITY`,
+`INVENTORY`, `ZABBIX`, `POSTURE`), and automation holds the `*_SIGNING_PUB`
+halves. The list of signers is `SIGNERS` in `core/libs/servicetoken/signed.py`.
+
+### Who may act as a user
+
+Services authorize people from `X-User-*` headers (id, role, scopes,
+elevation). api-gateway now also sends `X-Gateway-Identity`: those values in a
+60-second token signed with `GATEWAY_SIGNING_KEY`, which only the gateway holds.
+Every service runs the `GatewayIdentity` middleware
+(`core/libs/servicetoken/gateway.py`), outermost, for HTTP and WebSocket:
+
+- inbound `X-User-*`, `X-Elevated-Until` and `X-Kiosk-Host-Id` are always removed;
+- they are put back only from a verified gateway token for that service;
+- a gateway token that does not verify gets 403; no `GATEWAY_SIGNING_PUB` gets 503.
+
+So a service holding `SERVICE_JWT_SECRET` can no longer call another one with
+`X-User-Role: superadmin`: the header is dropped and admin routes refuse it.
+Routes that need no user at all are unchanged and still accept the shared
+service token alone.
+
+This does not limit which credential automation or terminal can read: each
+still reaches every credential, because jobs and sessions need them. The same
+`/proc` caveat as above applies on bare metal.
+
+## Rotating the `.env` key
+
+`ops/rotate-vault-key.sh` moves every secret under `ZA_VAULT_PASSWORD` /
+`ZA_VAULT_SALT` to a new value of both. That covers:
+
+- credentials, their history and templates
+- MFA seeds
+- mail secrets
+- log-backend keys
+
+It uses the same list of columns as `seyalrunctl vault rewrap`. Secrets under
+the sealed vault or Vault Transit do not use this key and are left alone.
+
+An interrupted run can simply be repeated: values that are already under the
+new key are skipped.

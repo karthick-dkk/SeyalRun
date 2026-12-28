@@ -26,8 +26,15 @@ from app._approval import (
     without_internal,
 )
 from app._attribution import ACCOUNTABLE_PARAM, accountable_ids
+from app._run_authz import RunRefused, authorize_people, chain_legs, step_templates, trigger_people
 from app._concurrency import LIVE_STATUSES
-from app._params import ParamNotAllowedError, filter_caller_params, template_code_params
+from app._params import (
+    ParamNotAllowedError,
+    caller_reserved_vars,
+    filter_caller_params,
+    reserved_refusal,
+    template_code_params,
+)
 from app import audit
 from app._host_ops import (
     APPROVED_BY_PARAM,
@@ -51,11 +58,20 @@ from app._posture import (
 )
 from app._production_gate import any_production_hosts
 from app.database import get_session
-from app.deps import require_service_token
+from app.deps import internal_caller, require_service_token
 from app.models import ZAJobRun, ZAJobTemplate
 from app.runner import LIVE_RUNS
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
+
+# Who may call which endpoint, proven by the caller's own Ed25519 key
+# (deps.internal_caller). The HS256 token above is held by every service, and
+# these endpoints start jobs that run with stored credentials.
+_INV, _ZBX, _POS, _IDN = "inventory-service", "zabbix-integration-service", "posture-service", "identity-service"
+_RUN_STARTERS = [Depends(internal_caller(_INV, _ZBX))]      # rotation, Zabbix triggers and webhooks
+_RUN_READERS = [Depends(internal_caller(_POS, _ZBX))]
+_NOTIFIERS = [Depends(internal_caller(_IDN, _INV, _POS))]
+_POSTURE = [Depends(internal_caller(_POS))]
 
 
 class InternalRunCreate(BaseModel):
@@ -68,7 +84,7 @@ class InternalRunCreate(BaseModel):
     accountable_user_ids: list[str] = []
 
 
-@router.post("/internal/job-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/job-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_RUN_STARTERS)
 async def create_run_internal(
     payload: InternalRunCreate,
     request: Request,
@@ -77,6 +93,9 @@ async def create_run_internal(
     tmpl = await session.get(ZAJobTemplate, payload.job_template_id)
     if tmpl is None:
         raise HTTPException(status_code=404, detail="job template not found")
+    # Disabling a template stops it for every trigger, not only for the Run button.
+    if not tmpl.enabled:
+        raise HTTPException(status_code=400, detail="template is disabled")
     if tmpl.action_type in NO_RERUN_ACTIONS:
         raise HTTPException(status_code=400, detail="this template is run by Posture → Patching only")
 
@@ -89,16 +108,48 @@ async def create_run_internal(
     except ParamNotAllowedError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     params = {**without_internal(tmpl.default_params), **caller_params, **template_code_params(tmpl)}
+    # No superadmin stands behind a trigger's payload: it sets no ansible_* variable.
+    chosen = caller_reserved_vars(params, tmpl.default_params)
+    if chosen:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reserved_refusal(chosen))
+    # The run reaches hosts with the template's credential on somebody's word
+    # (_run_authz): the person triggered_by names (a manual trigger, a rotation an admin
+    # asked for) must hold a grant on every host and credential it uses, exactly as if
+    # they had pressed Run; a machine trigger (Zabbix event, webhook) is held to the
+    # people on record for its binding. Asked before a run row exists. A machine trigger
+    # with nobody on record is let through: only a superadmin creates or edits a trigger
+    # binding (zabbix-integration-service), the rotation sweep ("system:") runs the
+    # rotation policy an admin set on the credential's own hosts, and this endpoint
+    # accepts only those two services' signed calls.
+    answerable = trigger_people(payload.triggered_by, payload.accountable_user_ids)
+    if answerable:
+        legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+        try:
+            await authorize_people(answerable, target_host_ids, "default", None, None,
+                                   pinned_credential_id=tmpl.credential_id, params=params, legs=legs,
+                                   action_type=tmpl.action_type)
+        except RunRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     params[ACCOUNTABLE_PARAM] = accountable_ids(*payload.accountable_user_ids)
+    # The hosts the gate below is decided on are the hosts the run is for: recorded with
+    # the run, so an approval starts it on exactly these (approve_run never falls back to
+    # the template's own list, which may differ from what the caller asked for).
+    params["_target_host_ids"] = target_host_ids
+    params["_credential_id"] = tmpl.credential_id
+    params["_run_id"] = run_id
 
     # PCI DSS Phase D — production is gated regardless of trigger mechanism; a
     # Zabbix-triggered run targeting a production host is not exempt just
     # because a human didn't click "Run". See app/_production_gate.py.
-    force_approval = await any_production_hosts(target_host_ids)
+    production = await any_production_hosts(target_host_ids)
+    # The template's own requires_approval holds for a trigger exactly as it does for
+    # a person pressing Run: a webhook is not a way around it.
+    force_approval = bool(tmpl.requires_approval or production)
     # A trigger admins configured (and, for a manual
     # trigger, an admin fired) needs no second admin. Anyone else's still does.
     waived = await people_waiver(deciders(payload.triggered_by, payload.accountable_user_ids),
-                                 [PRODUCTION] if force_approval else [])
+                                 [*([TEMPLATE] if tmpl.requires_approval else []),
+                                  *([PRODUCTION] if production else [])])
     if waived:
         params[WAIVER_PARAM] = waived
         force_approval = False
@@ -143,7 +194,7 @@ class InternalNotificationCreate(BaseModel):
     source_id: str | None = Field(default=None, max_length=36)
 
 
-@router.post("/internal/notifications", status_code=status.HTTP_201_CREATED)
+@router.post("/internal/notifications", status_code=status.HTTP_201_CREATED, dependencies=_NOTIFIERS)
 async def create_notification_internal(payload: InternalNotificationCreate):
     """PCI DSS Phase B: lets other services raise a real in-app + emailed alert
     without touching mail credentials or notification plumbing themselves — e.g.
@@ -226,7 +277,7 @@ def _waive(params: dict, skipped: list[str] | None) -> None:
         params[WAIVER_PARAM] = waiver(skipped)
 
 
-@router.post("/internal/posture/facts-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/posture/facts-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_POSTURE)
 async def create_posture_facts_runs(
     payload: PostureFactsRunCreate,
     request: Request,
@@ -309,7 +360,7 @@ async def create_posture_facts_runs(
     return {"runs": out}
 
 
-@router.get("/internal/job-runs/{run_id}")
+@router.get("/internal/job-runs/{run_id}", dependencies=_RUN_READERS)
 async def get_run_internal(run_id: str, session: AsyncSession = Depends(get_session)):
     run = await session.get(ZAJobRun, run_id)
     if run is None:
@@ -342,7 +393,7 @@ def _supersede(run: ZAJobRun, why: str) -> None:
     run.output_lines = [*(run.output_lines or []), f"[cancelled] {why}"]
 
 
-@router.post("/internal/posture/host-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/posture/host-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_POSTURE)
 async def create_host_op_run(payload: HostOpRunCreate, request: Request, session: AsyncSession = Depends(get_session)):
     """One validated package or reboot operation on one host for posture-service."""
     executor = getattr(request.app.state, "executors", {}).get(payload.action)
@@ -482,7 +533,7 @@ def hook_extra_vars(raw: dict | None) -> dict:
     return dict(raw)
 
 
-@router.get("/internal/posture/hook-templates/{template_id}")
+@router.get("/internal/posture/hook-templates/{template_id}", dependencies=_POSTURE)
 async def get_hook_template(template_id: str, session: AsyncSession = Depends(get_session)):
     tmpl = await session.get(ZAJobTemplate, template_id)
     if tmpl is None or tmpl.action_type not in _HOOK_ACTIONS:
@@ -492,7 +543,7 @@ async def get_hook_template(template_id: str, session: AsyncSession = Depends(ge
             "updated_at": tmpl.updated_at.isoformat() if tmpl.updated_at else ""}
 
 
-@router.post("/internal/posture/hook-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/internal/posture/hook-runs", status_code=status.HTTP_202_ACCEPTED, dependencies=_POSTURE)
 async def create_hook_run(payload: HookRunCreate, request: Request, session: AsyncSession = Depends(get_session)):
     """A rollout's drain/undrain hook: an existing template, on one host, as approved."""
     tmpl = await session.get(ZAJobTemplate, payload.job_template_id)

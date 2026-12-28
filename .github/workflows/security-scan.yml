@@ -69,6 +69,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           scanners: vuln,misconfig,secret
+          trivyignores: .trivyignore.yaml
       - name: CycloneDX SBOM
         if: always()
         uses: aquasecurity/trivy-action@v0.36.0

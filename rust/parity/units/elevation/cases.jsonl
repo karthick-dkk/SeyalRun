@@ -1,0 +1,22 @@
+{"fn": "elevation_active", "args": [""], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["0"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["1"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["00"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["0001"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["99999999999"], "ok": true, "post": true}
+{"fn": "elevation_active", "args": ["4102444800"], "ok": true, "post": true}
+{"fn": "elevation_active", "args": ["999999999999999999"], "ok": true, "post": true}
+{"fn": "elevation_active", "args": ["9999999999999999999"], "ok": true, "post": true}
+{"fn": "elevation_active", "args": ["99999999999999999999999999"], "ok": true, "post": true}
+{"fn": "elevation_active", "args": ["12a"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["-1"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["+5"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": [" 5"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["5 "], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["1.5"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["٣"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["²"], "error": "ValueError: invalid literal for int() with base 10: '²'", "post": true}
+{"fn": "elevation_active", "args": ["١٢٣٤٥٦٧٨٩٠٠"], "ok": true, "post": true}
+{"fn": "elevation_active", "args": ["1e9"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["0x10"], "ok": false, "post": true}
+{"fn": "elevation_active", "args": ["1_0"], "ok": false, "post": true}

@@ -12,7 +12,7 @@ from libs.pluginbase import discover_plugins, CredentialKind
 from .. import audit
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_admin, require_service_token, service_token_claims
+from ..deps import current_user_id, credential_caller, credential_list_reader, require_admin, require_service_token
 from ..models import (
     ZACredential,
     ZACredentialHistory,
@@ -98,7 +98,7 @@ async def _credential_out(session: AsyncSession, cred: ZACredential) -> Credenti
 
 # ── Credential Templates (Account Templates) ────────────────────────────────
 
-@router.get("/credential-templates", response_model=list[CredentialTemplateOut])
+@router.get("/credential-templates", response_model=list[CredentialTemplateOut], dependencies=[Depends(current_user_id)])
 async def list_credential_templates(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZACredentialTemplate))
     return result.scalars().all()
@@ -294,7 +294,7 @@ async def delete_credential_template(
 
 # ── Credentials ───────────────────────────────────────────────────────────────
 
-@router.get("/credentials", response_model=list[CredentialOut])
+@router.get("/credentials", response_model=list[CredentialOut], dependencies=[Depends(credential_list_reader)])
 async def list_credentials(host_id: str | None = None, session: AsyncSession = Depends(get_session)):
     if host_id:
         stmt = (
@@ -473,6 +473,23 @@ async def list_weak_credentials(session: AsyncSession = Depends(get_session)):
     return [await _credential_out(session, c) for c in result.scalars().all()]
 
 
+@router.get("/internal/credentials/weak-count",
+            dependencies=[Depends(credential_caller("automation-service"))])
+async def count_weak_credentials(session: AsyncSession = Depends(get_session)):
+    """automation-service's nightly weak-credential scan. It used to call the admin
+    route above with a self-asserted X-User-Role: admin; user headers are now
+    honoured only when api-gateway signs them, so it gets a count here instead,
+    behind its own signing key."""
+    threshold = get_settings().weak_credential_threshold
+    result = await session.execute(
+        select(ZACredential.id).where(
+            ZACredential.strength_score.isnot(None),
+            ZACredential.strength_score < threshold,
+        )
+    )
+    return {"weak": len(result.scalars().all())}
+
+
 async def _credential_authorized_for_reveal(session: AsyncSession, credential_id: str, actor_id: str, settings) -> bool:
     """PCI DSS Phase A: reveal previously had no PAM gate at all beyond require_admin —
     any admin could reveal any credential's plaintext with zero za_authorization grant,
@@ -623,7 +640,7 @@ async def credential_reveal_authorized(
 async def get_credential_secret(
     credential_id: str,
     session: AsyncSession = Depends(get_session),
-    claims: dict = Depends(service_token_claims),
+    claims: dict = Depends(credential_caller("automation-service", "terminal-service")),
     x_user_id: str | None = Header(default=None),
     x_session_id: str | None = Header(default=None),
 ):
@@ -634,6 +651,10 @@ async def get_credential_secret(
     in the platform. It is audited as `credential.secret_issued`: without it the
     only recorded credential access is the human `/reveal` UI path, and the
     question "who used credential X, and when" has no answer for machine access.
+
+    The caller must also present an X-Caller-Token signed with its own Ed25519
+    key (deps.credential_caller): the shared HS256 service token alone would let
+    any compromised service read every credential. `claims` are that token's.
 
     Actor attribution comes from the token's signed `sub` claim. The X-User-Id
     header is only a migration fallback for callers not yet minting with a
@@ -699,6 +720,7 @@ async def update_credential_secret(
     payload: _SecretUpdatePayload,
     session: AsyncSession = Depends(get_session),
     actor_id: str = Header("", alias="X-User-Id"),
+    _caller: dict = Depends(credential_caller("automation-service")),
 ):
     """Re-encrypt and overwrite a credential secret — called exclusively by rotate_secret executor after all hosts updated."""
     result = await session.execute(select(ZACredential).where(ZACredential.id == credential_id))

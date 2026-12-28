@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from ..config import get_settings
 from ..database import get_session
 from ..deps import require_service_token
 from ..models import ZARecording
+from ..retention import purge_expired
 from .. import storage
 
 logger = logging.getLogger(__name__)
@@ -59,10 +60,25 @@ async def verify_recording(session_id: str, db: AsyncSession = Depends(get_sessi
     }
 
 
+class SessionMeta(BaseModel):
+    id: str
+    user_id: str
+    username: str | None = None
+    host_id: str
+    host_name: str | None = None
+    status: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+
+
 class RecordingWrite(BaseModel):
     session_id: str
     frames: list[dict]
     duration_seconds: float
+    # 4.1 terminal-service; older writers omit it. Not validated here: a bad block
+    # must not cost the recording (terminal-service does not read the answer), so
+    # it is checked below and ignored when it does not fit.
+    session: dict | None = None
 
 
 @router.post("/recordings", status_code=status.HTTP_201_CREATED)
@@ -76,7 +92,19 @@ async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(ge
     size_bytes = len(canonical)
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    meta = None
+    if payload.session is not None:
+        try:
+            m = SessionMeta.model_validate(payload.session)
+            if m.id == payload.session_id:
+                meta = m.model_dump()
+        except ValidationError:
+            logger.warning("recording %s: session block ignored (malformed)", payload.session_id)
+    owner = {"owner_user_id": meta["user_id"], "host_id": meta["host_id"], "session_meta": meta} if meta else {}
+
     if existing:
+        for k, v in owner.items():
+            setattr(existing, k, v)
         existing.frames = frames_json
         existing.duration_seconds = payload.duration_seconds
         existing.size_bytes = size_bytes
@@ -92,6 +120,7 @@ async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(ge
             duration_seconds=payload.duration_seconds,
             size_bytes=size_bytes,
             frames_sha256=digest,
+            **owner,
         )
         db.add(rec)
         await db.commit()
@@ -100,20 +129,8 @@ async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(ge
 
 @router.post("/housekeeping/purge")
 async def housekeeping_purge(db: AsyncSession = Depends(get_session)):
-    """Purge frame data from recordings older than RECORDING_RETENTION_DAYS (keeps the audit row)."""
-    settings = get_settings()
-    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.recording_retention_days)
-    result = await db.execute(select(ZARecording).where(ZARecording.created_at < cutoff))
-    purged = 0
-    for rec in result.scalars().all():
-        if rec.format == "purged":
-            continue
-        rec.frames = []
-        rec.format = "purged"
-        rec.size_bytes = 0
-        purged += 1
-    await db.commit()
-    return {"purged": purged}
+    """Purge recordings older than RECORDING_RETENTION_DAYS (keeps the audit row; deletes tiered S3 objects)."""
+    return {"purged": await purge_expired(db, get_settings())}
 
 
 @router.post("/housekeeping/tier")

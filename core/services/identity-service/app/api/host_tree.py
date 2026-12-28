@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from libs.hosttags import TagError, canonical_selector
 from libs.servicetoken import mint
+from libs.servicetoken.reader import read_header
 
 from ..audit import log_action
 from ..config import get_settings
@@ -75,7 +76,8 @@ async def _host_group_exists(group_id: str) -> bool:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(
                 f"{settings.inventory_service_url}/api/v1/host-groups/{group_id}",
-                headers={"X-Service-Token": token},
+                headers={"X-Service-Token": token,
+                         **read_header("identity-service", "inventory-service", settings.identity_signing_key)},
             )
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="inventory unavailable") from exc

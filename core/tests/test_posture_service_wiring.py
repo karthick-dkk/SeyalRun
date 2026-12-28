@@ -128,7 +128,9 @@ def test_compose_declares_posture_service_the_same_way(compose):
     assert svc["read_only"] is True and svc["env_file"] == ".env"
     assert svc["environment"]["TMPDIR"].startswith("/var/lib/seyalrun/posture")
     assert any(v.startswith("seyalrun_posture_data:/var/lib/seyalrun/posture") for v in svc["volumes"])
-    assert "8108/health" in " ".join(svc["healthcheck"]["test"])
+    # Rust is the default image: its health check is the binary itself (--healthcheck); the Python one probes :8108.
+    hc = " ".join(svc["healthcheck"]["test"])
+    assert "--healthcheck" in hc or "8108/health" in hc
     assert set(svc["depends_on"]) == {"identity-service", "inventory-service", "automation-service"}
 
 

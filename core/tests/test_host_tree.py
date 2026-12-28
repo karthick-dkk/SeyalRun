@@ -7,8 +7,10 @@ the properties that hold without a database.
     endpoint every authorization caller goes through expands them;
   * view membership is opt-in visibility: only visibility consumers ask for it,
     no login-type consumer can receive it, and resolve never reads it;
-  * a user's access request is always pending, always decided by someone else,
-    and its window starts at approval.
+  * a user's access request is pending and decided by someone else, and its
+    window starts at approval — except for a superadmin, whose own request is
+    approved on creation, with no mail to approvers and an audit row saying so
+    (admin, support and custom roles wait like any user).
 
 The behaviour end to end (real PostgreSQL, real endpoints) is in
 test_host_tree_db.py; this file is the part that runs in every suite.
@@ -234,13 +236,116 @@ def test_approve_paths_apply_both_request_rules():
     assert "USER_REQUEST" in _fn(ID_AUTHZ, "update_authorization"), "requests are decided, not edited"
 
 
-def test_requests_are_always_pending_whatever_the_policy():
-    """Separate from the admin approval policy: no admin-waiver lookup."""
+# Who needs an approval. Replaces the earlier "always pending, whoever asks" rule:
+# a SUPERADMIN's own request is approved on creation; everyone else — admin,
+# support, users, any custom role, whatever permission it holds — is as before.
+
+ID_RESOLVE = SVC / "identity-service/app/rbacresolve.py"
+RS_REQ = ROOT.parent / "rust/crates/identity-service/src/r_authz.rs"
+
+
+def _auto_approve_role() -> str:
+    """AUTO_APPROVE_ROLE from app/accessrequest.py, read without importing it
+    (it needs FastAPI, which the minimal suite does not install)."""
+    for node in ast.parse((SVC / "identity-service/app/accessrequest.py").read_text()).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "AUTO_APPROVE_ROLE":
+            return ast.literal_eval(node.value)
+    raise AssertionError("AUTO_APPROVE_ROLE not found")
+
+
+def test_a_superadmin_is_approved_on_creation():
+    """(1) active, enabled, approved by the requester at creation — the fields
+    approve_authorization writes — and no approver is mailed."""
     body = _fn(ID_REQ, "create_request")
-    assert 'status="pending_approval", enabled=False' in body
+    assert 'status="active" if auto_approved else "pending_approval", enabled=auto_approved' in body
+    assert "approved_by=user_id if auto_approved else None, approved_at=now if auto_approved else None" in body
     assert "requested_by=user_id" in body
-    for policy in ("_default_ttl_days", "is_admin_role", "NOT_REQUIRED", "_apply_and_require_reapproval"):
-        assert policy not in body
+    # still the one host, the one account, a login only, for the asked duration
+    for scope in ("host_ids=[payload.host_id]", "credential_ids=[payload.credential_id]", "host_group_ids=[]",
+                  "user_ids=[user_id]", "user_group_ids=[]", "actions=list(REQUEST_ACTIONS)",
+                  "date_start=now, date_expired=now + timedelta(minutes=minutes)"):
+        assert scope in body, scope
+    # the mail to approvers is sent for a pending request only
+    mail = body.index("_send_approval_request_emails(session, authz)")
+    guard = body.rindex("if not auto_approved:", 0, mail)
+    assert body[guard:mail].count("\n") <= 4, "the send must sit directly under the guard"
+    assert body.count("_send_approval_request_emails(session, authz)") == 1
+    approve = _fn(ID_AUTHZ, "approve_authorization")
+    for field in ('authz.status = "active"', "authz.enabled = True", "authz.approved_by = actor_id", "authz.approved_at = now"):
+        assert field in approve, "create_request mirrors these"
+
+
+def test_only_the_superadmin_role_skips_the_approval():
+    """(2) the role is the ONLY way round the queue: one database lookup of the
+    effective roles; no header, no permission, no admin-waiver policy. So admin,
+    support and a custom role that holds admin.authorizations all still wait."""
+    assert _auto_approve_role() == "superadmin"
+    body = _fn(ID_REQ, "create_request")
+    assert body.count("auto_approved = ") == 1
+    assert "auto_approved = AUTO_APPROVE_ROLE in await effective_roles(session, user_id)" in body
+    for other in ("_default_ttl_days", "is_admin_role", "NOT_REQUIRED", "_apply_and_require_reapproval",
+                  "bypasses_authz", "actor_role", "role_allows", "holds_permission", "permissions",
+                  "_SEE_ALL_HOSTS", '"admin"', '"support"'):
+        assert other not in body, other
+    src = (SVC / "identity-service/app/accessrequest.py").read_text() + ID_RESOLVE.read_text()
+    assert "holds_permission" not in src and "AUTO_APPROVE_PERMISSION" not in src
+    # the resolver it asks is the one every auth path uses (direct + group roles)
+    assert "return merge_roles(direct, group_roles)" in _fn(ID_RESOLVE, "effective_roles")
+    # a pending request is still decided by someone else (unchanged)
+    for fn in ("approve_authorization", "reject_authorization"):
+        assert "guard_decision(authz, actor_id)" in _fn(ID_AUTHZ, fn)
+
+
+def test_holding_the_authorization_permission_is_not_enough(load_module):
+    """admin, support and custom roles can open Access rules (the gateway's
+    admin.authorizations) — that is exactly the set that must NOT be exempt, so
+    the exemption cannot be expressed as that permission."""
+    gw = load_module("services/api-gateway/app/rbac.py", "gw_rbac_for_requests")
+    role = _auto_approve_role()
+    holders = [r for r in ("superadmin", "admin", "support", "user") if gw.nav_permissions([r])["admin.authorizations"]]
+    assert holders == ["superadmin", "admin", "support"]
+    assert [r for r in holders if r == role] == ["superadmin"], "admin and support hold the permission and still wait"
+
+
+def test_a_disabled_or_unknown_user_is_refused_before_anything_is_decided():
+    """(3) being a superadmin does not help an account that is off or gone."""
+    body = _fn(ID_REQ, "create_request")
+    refuse = body.index("if user is None or not user.is_active:")
+    assert "status_code=status.HTTP_401_UNAUTHORIZED" in body[refuse:refuse + 200]
+    decide = body.index("auto_approved = ")
+    assert refuse < decide < body.index("ZAAuthorization(")
+    for check in ("can_see_host(", "has_login(", "that account does not belong to this host"):
+        assert body.index(check) < decide, "the request's own checks are not skipped"
+
+
+def test_the_auto_approval_is_audited():
+    """(4) one access_request.create row; when no second person approved, it says
+    so and on what basis."""
+    body = _fn(ID_REQ, "create_request")
+    assert body.count('action="access_request.create"') == 1
+    assert 'details.update({"auto_approved": True, "basis": AUTO_APPROVE_ROLE, "approved_by": user_id})' in body
+    marker = body.index("details.update(")
+    assert "if auto_approved:" in body[body.rindex("\n", 0, body.rindex("if auto_approved:", 0, marker)):marker]
+    assert marker < body.index("await log_action(") and "details=details" in body
+
+
+def test_the_rust_service_applies_the_same_rule():
+    rs = RS_REQ.read_text()
+    assert 'const AUTO_APPROVE_ROLE: &str = "superadmin";' in rs
+    assert "effective_roles.iter().any(|r| r == AUTO_APPROVE_ROLE)" in rs
+    create = rs[rs.index("async fn ar_create("):rs.index("async fn ar_cancel(")]
+    assert "let auto_approved = auto_approves(&crate::rbac::effective_roles(&s, &uid).await?);" in create
+    assert create.count("auto_approved = ") == 1
+    assert create.index('"user identity required"') < create.index("auto_approved = ") < create.index("insert_authz(")
+    assert create.count("send_approval_request_emails(") == 1
+    assert "if !auto_approved {" in create[create.index("audit_as("):create.index("send_approval_request_emails(")]
+    assert '("active", true, Some(uid.to_string()), Some(now))' in rs and '("pending_approval", false, None, None)' in rs
+    details = rs[rs.index("fn request_audit_details("):rs.index("async fn ar_create(")]
+    for key in ('"auto_approved"', '"basis"', '"approved_by"', "json!(AUTO_APPROVE_ROLE)"):
+        assert key in details, key
+    for other in ("x-user-role", "x-user-real-role", "holds_permission", "role_allows", "bypasses_authz"):
+        assert other not in create.lower(), other
+    assert "holds_permission" not in rs and "admin.authorizations" not in rs
 
 
 def test_request_endpoints_never_trust_a_role_header():

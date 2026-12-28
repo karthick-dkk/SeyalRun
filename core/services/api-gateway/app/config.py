@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     log_path: str = "/var/log/seyalrun/api-gateway.jsonl"
 
     service_jwt_secret: str = ""
+    # Ed25519 key that signs the user identity sent to every service
+    # (libs/servicetoken/gateway.py). Only api-gateway holds it.
+    gateway_signing_key: str = ""
 
     # Server-side session lookup (see security.py::lookup_session) — sliding
     # idle timeout re-armed on every request, capped at the absolute ceiling
@@ -56,6 +59,9 @@ class Settings(BaseSettings):
     # so the per-user/IP budget must comfortably cover rapid navigation and refreshes.
     rate_limit_requests: int = 600
     rate_limit_window_seconds: int = 60
+    # Peers whose X-Real-IP names the client the rate limit is keyed on (addresses, CIDRs
+    # or host names; see clientip.py, review L-3). Empty: always the peer address.
+    rate_limit_trusted_proxies: str = "edge-proxy,127.0.0.1,::1"
 
     # Metrics
     metrics_cache_ttl_seconds: int = 30

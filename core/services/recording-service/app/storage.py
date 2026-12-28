@@ -89,6 +89,15 @@ def _presign(settings: Any, key: str, expires: int) -> str:
     )
 
 
+def _delete(settings: Any, key: str) -> None:
+    # S3 answers 204 for a missing key too, so a retry is harmless.
+    _client(settings).delete_object(Bucket=settings.s3_bucket, Key=key)
+
+
+async def delete_from_s3(storage_key: str, settings: Any) -> None:
+    await asyncio.get_event_loop().run_in_executor(None, _delete, settings, storage_key)
+
+
 async def write_to_s3(rec_id: str, frames: list, settings: Any) -> str:
     key = f"recordings/{rec_id}.json.gz"
     await asyncio.get_event_loop().run_in_executor(None, _put, settings, key, frames)

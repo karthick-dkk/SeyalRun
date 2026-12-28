@@ -18,12 +18,19 @@ resolver 127.0.0.11 valid=30s;
 # (8080/8443) it redirected to a port nothing listens on, so plain-HTTP visitors
 # got a connection failure instead of the app. Emit the real published port,
 # and only omit it for 443, where it is implied.
+# A WebSocket upgrade carries the session token in its query string (a browser cannot
+# set a header on an upgrade), so /ws/ is logged by path only: the token never reaches
+# the access log (4.2 security review L-1).
+log_format seyalrun_noquery '$remote_addr - - [$time_local] "$request_method $uri $server_protocol" '
+                            '$status $body_bytes_sent "$http_user_agent"';
+
 map "${PUBLIC_HTTPS_PORT}" $public_https_port_suffix {
     "443"   "";
     default ":${PUBLIC_HTTPS_PORT}";
 }
 
 server {
+    server_tokens off;
     listen 8080;
     server_name _;
 
@@ -43,13 +50,26 @@ server {
 }
 
 server {
+    server_tokens off;
     listen 8443 ssl;
     server_name _;
 
     ssl_certificate     /etc/nginx/ssl/cert.pem;
     ssl_certificate_key /etc/nginx/ssl/key.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
-    ssl_ciphers         HIGH:!aNULL:!MD5;
+    # TLS 1.2: forward-secret AEAD suites only (no CBC, no static-RSA key
+    # exchange). TLS 1.3 suites are all AEAD and need no list.
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers on;
+    # Session tickets would let a stolen ticket key decrypt past sessions.
+    ssl_session_tickets off;
+    # Key exchange: X25519MLKEM768 first, a hybrid of X25519 and ML-KEM-768
+    # (FIPS 203), so a session recorded today stays secret against a future
+    # quantum computer as long as either half holds. Clients that do not offer it
+    # (older browsers, curl on LibreSSL) get classical X25519 or P-256. Needs
+    # OpenSSL >= 3.5 (see Dockerfile); bare-metal packaging/nginx.conf.template
+    # leaves this to the distro's OpenSSL.
+    ssl_ecdh_curve      X25519MLKEM768:X25519:prime256v1:secp384r1;
     # Upstream TLS (docker-compose.internal-tls.yml). Inert while INTERNAL_PROTO
     # is http. proxy_ssl_name is set per-location to the upstream's service name,
     # which is what its certificate is issued for.
@@ -88,6 +108,7 @@ server {
         proxy_pass         ${INTERNAL_PROTO}://$upstream_mcp;
         proxy_http_version 1.1;
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Host  $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
@@ -103,6 +124,7 @@ server {
         proxy_pass         ${INTERNAL_PROTO}://$upstream_mcp_meta;
         proxy_http_version 1.1;
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Host  $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
@@ -123,6 +145,7 @@ server {
     }
 
     location /ws/ {
+        access_log /var/log/nginx/access.log seyalrun_noquery;
         set $upstream_api api-gateway:8000;
         proxy_ssl_name     api-gateway;
         proxy_pass         ${INTERNAL_PROTO}://$upstream_api;
@@ -130,6 +153,8 @@ server {
         proxy_set_header   Upgrade           $http_upgrade;
         proxy_set_header   Connection        "upgrade";
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
@@ -149,6 +174,9 @@ server {
     add_header X-Content-Type-Options    "nosniff"                              always;
     add_header Referrer-Policy           "strict-origin-when-cross-origin"      always;
     add_header Cross-Origin-Opener-Policy "same-origin"                         always;
+    add_header Cross-Origin-Resource-Policy "same-origin"                       always;
+    add_header Cross-Origin-Embedder-Policy "require-corp"                      always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
     # Full CSP. frame-ancestors is always 'self' (quoted keyword) plus any EXTRA origins
     # in ${FRAME_ANCESTORS} (default empty). To allow the Zabbix-embedded dashboard to
     # iframe this app, set FRAME_ANCESTORS to the Zabbix origin, e.g.

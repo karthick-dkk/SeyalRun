@@ -37,6 +37,7 @@ def _public(cfg) -> dict:
         "smtp_username": cfg.smtp_username,
         "smtp_password": _mask(cfg.smtp_password),
         "smtp_use_tls": cfg.smtp_use_tls,
+        "smtp_tls_verify": cfg.smtp_tls_verify,
         "graph_tenant_id": cfg.graph_tenant_id,
         "graph_client_id": cfg.graph_client_id,
         "graph_client_secret": _mask(cfg.graph_client_secret),
@@ -55,6 +56,7 @@ class MailSettingsIn(BaseModel):
     smtp_username: str = ""
     smtp_password: str | None = None  # None/unchanged → keep existing; "" clears
     smtp_use_tls: bool = True
+    smtp_tls_verify: bool = True  # False = accept any certificate (private CA); see mailer.py
     graph_tenant_id: str = ""
     graph_client_id: str = ""
     graph_client_secret: str | None = None
@@ -82,6 +84,7 @@ async def put_settings(payload: MailSettingsIn, session: AsyncSession = Depends(
     cfg.smtp_port = payload.smtp_port
     cfg.smtp_username = payload.smtp_username
     cfg.smtp_use_tls = payload.smtp_use_tls
+    cfg.smtp_tls_verify = payload.smtp_tls_verify
     cfg.graph_tenant_id = payload.graph_tenant_id
     cfg.graph_client_id = payload.graph_client_id
     cfg.graph_sender_upn = payload.graph_sender_upn

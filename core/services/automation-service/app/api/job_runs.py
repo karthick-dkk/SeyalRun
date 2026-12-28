@@ -8,19 +8,20 @@ from datetime import datetime, timezone
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
 from app._approval import PRODUCTION, TEMPLATE, WAIVER_PARAM, caller_waiver
+from app._run_authz import RunRefused, authorize_run, chain_legs, run_targets, step_templates, visible_runs
 from app._attribution import ACCOUNTABLE_PARAM, accountable_ids, actor_user_id, is_requester
 from app._host_ops import APPROVED_BY_PARAM, HOOK_TEMPLATE_PARAM, NO_RERUN_ACTIONS
 from app._posture import HOST_OP_TEMPLATES, mutating_host_ops
 from app._production_gate import any_production_hosts
 from app._template_version import TEMPLATE_VERSION_PARAM, template_version
-from app._params import template_code_params
+from app._params import caller_reserved_vars, reserved_refusal, template_code_params
 from app.database import get_session, SessionLocal
-from app.deps import require_service_token, get_user_id, get_user_name, get_user_role, get_user_real_role
+from app.deps import require_service_token, require_user, get_user_id, get_user_name, get_user_role, get_user_real_role
 from app.models import ZAJobRun, ZAJobTemplate
 from app.config import get_settings
 from app.runner import get_redis
@@ -40,11 +41,13 @@ def _can_approve(role: str, approver_role: str | None) -> bool:
 router = APIRouter(dependencies=[Depends(require_service_token)])
 
 
-@router.get("/job-runs")
+@router.get("/job-runs", dependencies=[Depends(require_user)])
 async def list_runs(
     job_template_id: str | None = None,
     status: str | None = None,
     parent_run_id: str | None = None,
+    user_id: str = Depends(get_user_id),
+    real_role: str = Depends(get_user_real_role),
     session: AsyncSession = Depends(get_session),
 ):
     q = select(ZAJobRun)
@@ -64,22 +67,39 @@ async def list_runs(
     if tmpl_ids:
         tr = await session.execute(select(ZAJobTemplate).where(ZAJobTemplate.id.in_(tmpl_ids)))
         tmpls = {t.id: t for t in tr.scalars().all()}
-    return [_out(r, tmpls.get(r.job_template_id)) for r in runs]
+    # A run record carries its output: a non-admin (real role) gets the runs they
+    # started and those on hosts they hold a grant for, nothing else (_run_authz, M-2).
+    seen = await _visible(real_role, user_id, [(r, tmpls.get(r.job_template_id)) for r in runs])
+    return [_out(r, tmpls.get(r.job_template_id)) for r, ok in zip(runs, seen) if ok]
 
 
-@router.get("/job-runs/{run_id}")
-async def get_run(run_id: str, session: AsyncSession = Depends(get_session)):
+async def _visible(real_role: str | None, user_id: str, runs: list) -> list[bool]:
+    """visible_runs for (run, its template or None) pairs; 503 when it cannot be checked."""
+    try:
+        return await visible_runs(real_role, user_id, [
+            (r.triggered_by, run_targets(r.params, list(t.target_host_ids or []) if t else [])) for r, t in runs])
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
+@router.get("/job-runs/{run_id}", dependencies=[Depends(require_user)])
+async def get_run(run_id: str, user_id: str = Depends(get_user_id), real_role: str = Depends(get_user_real_role),
+                  session: AsyncSession = Depends(get_session)):
     run = await session.get(ZAJobRun, run_id)
     if run is None:
         raise HTTPException(status_code=404)
     tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run.job_template_id else None
+    # Somebody else's run on hosts the caller holds no grant for does not exist for them.
+    if not (await _visible(real_role, user_id, [(run, tmpl)]))[0]:
+        raise HTTPException(status_code=404)
     return _out(run, tmpl)
 
 
 _FINISHED = ("success", "failed", "error", "timeout", "cancelled")
+NO_TARGETS_DETAIL = "this run has no recorded target hosts; reject it and request it again"
 
 
-@router.delete("/job-runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/job-runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_user)])
 async def cancel_run(
     run_id: str,
     role: str = Depends(get_user_role),
@@ -97,7 +117,7 @@ async def cancel_run(
     await redis.publish(f"job:{run_id}:log", json.dumps({"type": "done", "status": "cancelled", "exit_code": None}))
 
 
-@router.post("/job-runs/{run_id}/rerun", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/job-runs/{run_id}/rerun", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(require_user)])
 async def rerun(
     run_id: str,
     request: Request,
@@ -129,6 +149,27 @@ async def rerun(
     if tmpl.action_type == "chain":     # like the script: from the template, not replayed
         params["_chain_steps"] = tmpl.chain_steps
     targets = params.get("_target_host_ids") or list(tmpl.target_host_ids or [])
+    # Recorded with the new run (a run from before targets were recorded has none): what
+    # is gated below is what an approval will start.
+    params["_target_host_ids"] = targets
+    real_role = (getattr(request, "headers", None) or {}).get("X-User-Real-Role")
+    # Replayed ansible_* values that are not the template's own were somebody's choice for
+    # the original run: replaying them is a superadmin's to do, as setting them is.
+    chosen = caller_reserved_vars(params, tmpl.default_params)
+    if chosen and real_role != "superadmin":
+        raise HTTPException(status_code=400, detail=reserved_refusal(chosen))
+    # A re-run replays targets and credentials somebody else may have chosen: the person
+    # pressing Re-run needs their own grant on each (_run_authz), as for a first run. The
+    # credential is the one the new run will use: the recorded one, else the template's.
+    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+    try:
+        await authorize_run(real_role, user_id, targets,
+                            params.get("_credential_mode"), params.get("_credential_id"),
+                            params.get("_host_credentials"),
+                            pinned_credential_id=params.get("_credential_id", tmpl.credential_id),
+                            params=params, legs=legs, action_type=tmpl.action_type)
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     # A re-run is a new run: an approval covered the run it was given for, and a run can
     # have ended (cancelled) without ever being approved.
     production = await any_production_hosts(targets)
@@ -221,6 +262,12 @@ async def approve_run(
     if requested != await session.run_sync(lambda s: template_version(s.connection(), tmpl.id)):
         raise HTTPException(status_code=409, detail="the template changed after this run was requested; reject it and request it again")
 
+    # The approval gate was decided on the hosts recorded with the run. One without a
+    # record cannot be started on the template's current hosts instead: they need not be
+    # the ones that were gated.
+    if not isinstance((run.params or {}).get("_target_host_ids"), list):
+        raise HTTPException(status_code=409, detail=NO_TARGETS_DETAIL)
+
     if tmpl.action_type in HOST_OP_TEMPLATES:
         # It was free when the run was requested; a rollout may be working on it now.
         hosts = (run.params or {}).get("_target_host_ids") or []
@@ -242,10 +289,17 @@ async def approve_run(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="approval could not be recorded in the audit log; the run was not started")
 
-    run.status = "pending"
     # Approved by a person, so never also "not required"; whatever claims so is dropped.
-    run.params = {**{k: v for k, v in (run.params or {}).items() if k != WAIVER_PARAM}, APPROVED_BY_PARAM: user_id}
+    approved_params = {**{k: v for k, v in (run.params or {}).items() if k != WAIVER_PARAM}, APPROVED_BY_PARAM: user_id}
+    triggered_by = run.triggered_by
+    # One statement decides it: of two approvals (or an approval and a rejection)
+    # arriving together, only the one that still finds the run waiting goes on.
+    done = await session.execute(
+        update(ZAJobRun).where(ZAJobRun.id == run_id, ZAJobRun.status == "pending_approval")
+        .values(status="pending", params=approved_params).execution_options(synchronize_session=False))
     await session.commit()
+    if done.rowcount == 0:
+        raise HTTPException(status_code=400, detail="run is not pending approval")
 
     executors = getattr(request.app.state, "executors", {})
     executor = executors.get(tmpl.action_type)
@@ -255,14 +309,14 @@ async def approve_run(
     from libs.pluginbase import RunRequest
     from app import runner as _runner
 
-    params = dict(run.params or {})
-    target_host_ids = params.get("_target_host_ids") or list(tmpl.target_host_ids or [])
+    params = dict(approved_params)
+    target_host_ids = list(params["_target_host_ids"])      # the gated hosts, never the template's
     req = RunRequest(
         action_type=tmpl.action_type,
         target_host_ids=target_host_ids,
         credential_id=params.get("_credential_id", tmpl.credential_id),
         params={**params, **template_code_params(tmpl)},
-        triggered_by=run.triggered_by,
+        triggered_by=triggered_by,
     )
     _runner.LIVE_RUNS.add(run_id)       # before the first poll can see it
     asyncio.create_task(_runner.execute(
@@ -301,18 +355,23 @@ async def reject_run(
     params = dict(run.params or {})
     if payload.reason:
         params["_rejection_reason"] = payload.reason
-    run.params = params
-    run.status = "rejected"
-    run.ended_at = datetime.now(timezone.utc)
+    template_id, triggered_by = run.job_template_id, run.triggered_by
+    # Same single statement as approve: a run approved meanwhile is not flipped to rejected.
+    done = await session.execute(
+        update(ZAJobRun).where(ZAJobRun.id == run_id, ZAJobRun.status == "pending_approval")
+        .values(status="rejected", ended_at=datetime.now(timezone.utc), params=params)
+        .execution_options(synchronize_session=False))
     await session.commit()
+    if done.rowcount == 0:
+        raise HTTPException(status_code=400, detail="run is not pending approval")
     # Rejecting needs no second person (it starts nothing; a requester may withdraw
     # their own run), but it is still a decision on a gated change, so it is recorded.
     await audit.log_action(
         user_id=user_id, username=username, action="job.reject",
         resource_type="job_run", resource_id=run_id,
-        details={"template": tmpl.name if tmpl else None, "template_id": run.job_template_id,
-                 "requested_by": actor_user_id(run.triggered_by),
-                 "triggered_by": run.triggered_by, "reason": payload.reason},
+        details={"template": tmpl.name if tmpl else None, "template_id": template_id,
+                 "requested_by": actor_user_id(triggered_by),
+                 "triggered_by": triggered_by, "reason": payload.reason},
         result="success",
     )
     return {"run_id": run_id, "status": "rejected"}
@@ -329,6 +388,19 @@ async def ws_job_log(websocket: WebSocket, run_id: str):
     # 1. Replay everything captured so far.
     async with SessionLocal() as session:
         run = await session.get(ZAJobRun, run_id)
+        tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run is not None and run.job_template_id else None
+    # The log is the run's output: the same people as GET /job-runs/{id} (M-2). On a
+    # WebSocket the gateway forwards the caller's real role as X-User-Role. A run the
+    # caller may not see, or whose visibility cannot be checked, ends like an unknown one.
+    if run is not None:
+        try:
+            seen = await visible_runs(websocket.headers.get("x-user-real-role") or websocket.headers.get("x-user-role"),
+                                      websocket.headers.get("x-user-id", ""),
+                                      [(run.triggered_by, run_targets(run.params, list(tmpl.target_host_ids or []) if tmpl else []))])
+        except RunRefused:
+            seen = [False]
+        if not seen[0]:
+            run = None
     if run is None:
         await websocket.send_text(json.dumps({"type": "done", "status": "error", "exit_code": None}))
         await websocket.close()

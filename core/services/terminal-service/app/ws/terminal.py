@@ -24,8 +24,9 @@ from typing import Any
 import asyncssh
 import httpx
 from fastapi import WebSocket, WebSocketDisconnect
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from libs.servicetoken import ServiceTokenError, mint, verify
 
@@ -34,6 +35,7 @@ from .. import sftp_registry, supervision
 from . import _expiry, _zmodem
 from ..config import get_settings
 from ..database import SessionLocal
+from ..api.internal import session_info
 from ..models import ZASSHSession, ZASessionCommand
 from ._lineguard import clear_remote_line as _clear_remote_line
 
@@ -119,22 +121,38 @@ async def _inventory_get(path: str, settings, subject: str | None = None) -> Any
     signed token so inventory-service can attribute the credential fetch without
     trusting an unsigned header."""
     token = mint("terminal-service", "inventory-service", settings.service_jwt_secret, subject=subject)
+    headers = {"X-Service-Token": token}
+    if path.startswith("/internal/credentials/") and path.endswith("/secret") and settings.terminal_signing_key:
+        # inventory also wants proof that THIS service is calling, signed with
+        # terminal-service's own key (libs/servicetoken/signed.py). No key: no
+        # header, and inventory refuses the fetch with 403.
+        from libs.servicetoken.signed import CREDENTIAL_AUDIENCE, HEADER, mint_signed
+        headers[HEADER] = mint_signed("terminal-service", CREDENTIAL_AUDIENCE,
+                                      settings.terminal_signing_key, subject=subject)
+    if path.startswith("/hosts/") and settings.terminal_signing_key:
+        # inventory serves hosts only to a signed-in user or a service proving itself.
+        from libs.servicetoken.reader import read_header
+        headers.update(read_header("terminal-service", "inventory-service", settings.terminal_signing_key, subject))
     async with httpx.AsyncClient(timeout=5.0) as client:
         resp = await client.get(
             f"{settings.inventory_service_url}/api/v1{path}",
-            headers={"X-Service-Token": token},
+            headers=headers,
         )
     resp.raise_for_status()
     return resp.json()
 
 
-async def _post_recording(session_id: str, frames: list[dict], duration: float, settings) -> None:
+async def _post_recording(session_id: str, frames: list[dict], duration: float, settings,
+                          session: dict | None = None) -> None:
+    """`session` (owner, host, times) is stored on the recording row so reads can
+    authorize without asking terminal-service again."""
     token = mint("terminal-service", "recording-service", settings.service_jwt_secret)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(
                 f"{settings.recording_service_url}/api/v1/internal/recordings",
-                json={"session_id": session_id, "frames": frames, "duration_seconds": round(duration, 2)},
+                json={"session_id": session_id, "frames": frames, "duration_seconds": round(duration, 2),
+                      "session": session},
                 headers={"X-Service-Token": token},
             )
     except httpx.HTTPError as exc:
@@ -185,8 +203,93 @@ async def _audit_zmodem(session_id: str, user_id: str, username: str, host_id: s
         pass
 
 
+_SAFE_ID_RE = re.compile(r"[A-Za-z0-9._:@~-]{1,256}")
+
+
+async def _user_is_active(user_id: str, settings) -> bool:
+    """Is this account active RIGHT NOW, asked of identity-service (which owns it).
+    Only an explicit yes counts: an unknown user, a disabled one, an id that is not an
+    id, an answer in any other shape and an identity-service that does not answer are
+    all "no". Asked just before the shell starts: a deactivation that landed while the
+    SSH connection was being made found no live session to terminate."""
+    if not _SAFE_ID_RE.fullmatch(user_id) or user_id in (".", ".."):
+        return False
+    try:
+        r = await _identity_get(f"/internal/users/{user_id}/roles", settings)
+    except Exception:
+        return False
+    return isinstance(r, dict) and r.get("is_active") is True and r.get("known") is True
+
+
+# session id -> how many handlers hold its terminate event. A second connection to the
+# same session shares the first one's event rather than replacing it (a replaced event
+# is one the kill no longer reaches), and the event leaves the registry with its last
+# holder.
+_event_holders: dict[str, int] = {}
+
+# session id -> the user whose session it is, for as long as a handler of that session
+# is alive. terminate-by-user goes by THIS, not by the row's status: a row can say
+# "closed" (or anything else) while a socket of that session is still open, and a kill
+# that selected by status would walk past it.
+_event_owners: dict[str, str] = {}
+
+
+def _claim_terminate_event(terminate_events: dict[str, asyncio.Event], session_id: str) -> asyncio.Event:
+    event = terminate_events.get(session_id)
+    if event is None:
+        event = terminate_events[session_id] = asyncio.Event()
+    _event_holders[session_id] = _event_holders.get(session_id, 0) + 1
+    return event
+
+
+def _release_terminate_event(terminate_events: dict[str, asyncio.Event], session_id: str, event: asyncio.Event) -> bool:
+    """Give the hold back. True when this was the LAST holder: only that handler may
+    write the session's end ("closed", ended_at) to the row — while another socket of
+    the session is open, the session has not ended."""
+    left = _event_holders.get(session_id, 0) - 1
+    if left > 0:
+        _event_holders[session_id] = left
+        return False
+    _event_holders.pop(session_id, None)
+    _event_owners.pop(session_id, None)
+    if terminate_events.get(session_id) is event:
+        terminate_events.pop(session_id, None)
+    return True
+
+
+def live_sessions_of(user_id: str) -> list[str]:
+    """Ids of the sessions of this user that have a handler alive right now."""
+    return [sid for sid, owner in _event_owners.items() if owner == user_id]
+
+
 async def handle_terminal(websocket: WebSocket, session_id: str, terminate_events: dict[str, asyncio.Event]) -> None:
-    """Main entry point — called from main.py's /ws/ssh/{session_id} route."""
+    """Main entry point — called from main.py's /ws/ssh/{session_id} route.
+
+    The terminate event is registered HERE, before the session row is even read: a
+    terminate (DELETE, terminate-by-user on deactivation) that lands at any point of the
+    connect — fetching the credential, dialling the gateways, authenticating — finds an
+    event to set. Registered only once the shell was about to start, such a kill found
+    nothing, and the handler then wrote status back to "active" over it."""
+    terminate_event = _claim_terminate_event(terminate_events, session_id)
+    left = False
+
+    def leave() -> bool:
+        """Give the hold back, once. True for the last holder of the session (the one
+        that writes its end to the row); the handler calls it at the point it would
+        write, so "am I the last" and "I am gone" are one step."""
+        nonlocal left
+        if left:
+            return False
+        left = True
+        return _release_terminate_event(terminate_events, session_id, terminate_event)
+
+    try:
+        await _handle_terminal(websocket, session_id, terminate_event, leave)
+    finally:
+        leave()
+
+
+async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_event: asyncio.Event, leave) -> None:
     settings = get_settings()
 
     # Verify service token from WS upgrade headers (api-gateway sets these)
@@ -216,6 +319,8 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
             await websocket.send_text(json.dumps({"type": "error", "message": f"session is {sess.status}"}))
             await websocket.close(code=4400)
             return
+        # The session is this user's: its terminate event now answers to their name.
+        _event_owners[session_id] = user_id
 
         # Fetch host + credential details
         try:
@@ -380,10 +485,13 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
                 "port": _port,
             }))
             await websocket.close(code=4502)
-            sess.status = "error"
-            sess.ended_at = datetime.now(timezone.utc)
-            sess.error_message = detail
-            await db.commit()
+            # Only when no other socket of this session is open: a second socket that
+            # failed to connect must not end the row under the first one.
+            if leave():
+                sess.status = "error"
+                sess.ended_at = datetime.now(timezone.utc)
+                sess.error_message = detail
+                await db.commit()
             if tunnel_conn:
                 tunnel_conn.close()
             return
@@ -430,13 +538,6 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
             owner_id=user_id, owner_name=username,
         ))
 
-        sess.status = "active"
-        await db.commit()
-
-        # Register terminate event
-        terminate_event = asyncio.Event()
-        terminate_events[session_id] = terminate_event
-
         frames: list[dict] = []
         t0 = time.monotonic()
         cmd_buf = ""
@@ -463,6 +564,46 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
         terminate_task = None
 
         try:
+            # pending -> active, but only from a state a session may start in. The row is
+            # written with a conditional UPDATE, never from the copy read at the top: a
+            # terminate that landed during the connect has made it "terminated", and that
+            # must stand. No row matched, or the terminate event already set: no shell.
+            activated = await db.execute(
+                update(ZASSHSession)
+                .where(ZASSHSession.id == session_id, ZASSHSession.status.in_(("pending", "active")))
+                .values(status="active")
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+            if activated.rowcount == 1:
+                set_committed_value(sess, "status", "active")
+            else:
+                await db.refresh(sess)
+            if activated.rowcount != 1 or terminate_event.is_set():
+                state = "terminated" if terminate_event.is_set() else sess.status
+                try:
+                    await websocket.send_text(json.dumps({"type": "error", "message": f"session is {state}"}))
+                    await websocket.close(code=4400)
+                except Exception:
+                    pass
+                return  # finally block still runs for cleanup
+            # ... and only for an account that is active now (see _user_is_active).
+            if not await _user_is_active(user_id, settings):
+                terminate_event.set()
+                try:
+                    await websocket.send_text(json.dumps({"type": "error", "message": "account is disabled"}))
+                    await websocket.close(code=4403)
+                except Exception:
+                    pass
+                return  # finally block still runs for cleanup
+            if terminate_event.is_set():       # a terminate that landed while identity was asked
+                try:
+                    await websocket.send_text(json.dumps({"type": "error", "message": "session is terminated"}))
+                    await websocket.close(code=4400)
+                except Exception:
+                    pass
+                return
+
             logger.info("create_process starting", extra={"session": session_id[:8],
                         "host": host["ip"], "cols": initial_cols, "rows": initial_rows})
             try:
@@ -805,19 +946,25 @@ async def handle_terminal(websocket: WebSocket, session_id: str, terminate_event
             except Exception:
                 pass
 
-            terminate_events.pop(session_id, None)
-
             duration = time.monotonic() - t0
+            # The row is ended by the LAST socket of the session only. A second socket
+            # shares the terminate event; when one of the two left and wrote "closed",
+            # the row said closed while the other was still a live shell.
+            last = leave()
+            if not last:
+                # nothing this handler holds about the row is written
+                db.expunge(sess)
             # Preserve "error" status set by earlier handlers (e.g. shell timeout).
             if sess.status not in ("error", "terminated", "expired"):
                 sess.status = "closed" if not terminate_event.is_set() else "terminated"
             if not sess.ended_at:
                 sess.ended_at = datetime.now(timezone.utc)
-            await db.commit()
+            if last:
+                await db.commit()
 
             # Post recording to recording-service (best-effort)
             if frames:
-                asyncio.create_task(_post_recording(session_id, frames, duration, settings))
+                asyncio.create_task(_post_recording(session_id, frames, duration, settings, session_info(sess)))
 
             # Guarded: this is inside `finally`, so anything escaping here would
             # mask whatever actually ended the session. log_action already swallows

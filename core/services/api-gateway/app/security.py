@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from libs.servicetoken import mint
 
+from . import clientip
 from . import http as _http
 from . import platform_settings
 from .config import get_settings
@@ -27,6 +28,15 @@ USER_SESSION_PREFIX = "user_session:"
 # instance) — PCI DSS Phase A admin/superadmin JIT elevation, set via
 # POST /auth/elevate/verify.
 ELEVATED_PREFIX = "elevated:"
+# Mirrors identity-service/app/sessions.py's REVOKED_BEFORE_PREFIX exactly (same Redis
+# instance): the unix second at which identity-service revoked everything a user held
+# (deactivate / deprovision / delete). A session created at or before it is refused.
+REVOKED_BEFORE_PREFIX = "revoked_before:"
+# Mirrors identity-service/app/sessions.py's REVOKED_GEN_PREFIX exactly (same Redis
+# instance): a per-user counter revoke_user INCRements. A session carries the value it was
+# minted under ("gen"); one whose gen is not the current value is refused. Exact where the
+# second-resolution marker is not (a login in the very second of a revocation).
+REVOKED_GEN_PREFIX = "revoked_gen:"
 
 # httpOnly cross-tab bootstrap cookie — set ONLY on a direct (non-iframe)
 # /auth/login or /auth/change-password response, holding the SAME opaque
@@ -85,6 +95,12 @@ async def _live_roles(user_id: str, fallback: list[str]) -> list[str]:
         )
         if resp.status_code == 200:
             body = resp.json()
+            # Defence in depth behind the session store's own revocation: identity says,
+            # authoritatively, that this account is disabled (is_active false) or does not
+            # exist (known false). Its session is refused whatever Redis still holds.
+            # Never cached, so the answer is asked again on the next request.
+            if body.get("is_active") is False or body.get("known") is False:
+                raise AuthError("invalid or expired session")
             # known=True means identity spoke authoritatively — trust its roles even
             # when EMPTY (user's only role was a just-removed group → deny). Only fall
             # back to the stale JWT roles when identity couldn't answer (known=False /
@@ -163,9 +179,40 @@ async def lookup_session(token: str) -> dict:
         await redis_client.delete(key)
         raise AuthError("session expired")
 
+    # Revoked account: identity-service's revoke_user bumps revoked_gen:<uid> and stamps
+    # revoked_before:<uid> before it deletes the user's sessions, so a session it missed (or
+    # one an in-flight request re-created) is void even though its key is present.
+    #  - a session that carries "gen" lives only while that is the current generation (no
+    #    counter yet = 0). A gen or a counter that is not a whole number refuses.
+    #  - one minted before "gen" existed is void if created at or before the marker's second.
+    user_id = blob.get("user_id")
+    if isinstance(user_id, str):
+        if "gen" in blob:
+            gen = blob["gen"]
+            current = await redis_client.get(f"{REVOKED_GEN_PREFIX}{user_id}")
+            try:
+                current = 0 if current is None else int(current)
+            except (TypeError, ValueError):
+                current = None
+            revoked = current is None or type(gen) is not int or gen != current
+        else:
+            marker = await redis_client.get(f"{REVOKED_BEFORE_PREFIX}{user_id}")
+            revoked = False
+            if marker is not None:
+                try:
+                    revoked = created_at <= int(marker)
+                except (TypeError, ValueError):
+                    revoked = True
+        if revoked:
+            await redis_client.delete(key)
+            raise AuthError("invalid or expired session")
+
     new_expires_at = min(now + platform_settings.session_idle_minutes() * 60, absolute_deadline)
     blob["last_seen_at"] = now
-    await redis_client.set(key, json.dumps(blob), ex=max(new_expires_at - now, 1))
+    # XX: slide the expiry only if the key is still there. Without it, a session deleted
+    # between the GET above and this write (logout, revoke_user) would be written back.
+    if not await redis_client.set(key, json.dumps(blob), ex=max(new_expires_at - now, 1), xx=True):
+        raise AuthError("invalid or expired session")
 
     return {
         "user_id": blob["user_id"],
@@ -196,7 +243,8 @@ async def verify_pat(token: str) -> dict:
     try:
         resp = await _http.client.post(
             f"{settings.identity_service_url}/api/v1/internal/tokens/verify",
-            json={"token": token},
+            # the caller's address: a token is held to its owner's login IP restrictions
+            json={"token": token, "client_ip": clientip.current.get()},
             headers={"X-Service-Token": service_token},
             timeout=5.0,
         )

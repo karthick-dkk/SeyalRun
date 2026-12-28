@@ -42,11 +42,18 @@ import yaml
 from libs.pluginbase import ActionExecutor, RunRequest, RunResult
 
 from app import _masking
+from app._child_env import child_env
 
 # Kept in sync with ansible_playbook.py's own SSH posture: without a known_hosts
 # file there is nothing to check a key against, and prompting would hang a job
 # nobody is watching. Set SSH_KNOWN_HOSTS_PATH to enforce verification instead.
 _SSH_OPTIONS_BASE = ["StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null"]
+
+
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
 
 
 def proxy_jump_spec(chain: list[dict]) -> str:
@@ -246,7 +253,7 @@ async def _resolve_targets(request: RunRequest, publish_line: Callable) -> list:
             if not cid:
                 return None
             r = await client.get(f"/api/v1/internal/credentials/{cid}/secret",
-                                 headers={"X-Service-Token": tok})
+                                 headers={"X-Service-Token": tok, **_caller_headers()})
             return r.json() if r.status_code == 200 else None
 
         shared_sudo_cred = await _cred(sudo_credential_id) if sudo_credential_id else None
@@ -260,7 +267,7 @@ async def _resolve_targets(request: RunRequest, publish_line: Callable) -> list:
             cid = host_cred_map.get(hid) or request.credential_id
             if not cid:
                 rr = await client.get("/api/v1/credentials", params={"host_id": hid},
-                                      headers={"X-Service-Token": tok})
+                                      headers={"X-Service-Token": tok, **_caller_headers()})
                 if rr.status_code == 200 and rr.json():
                     cid = rr.json()[0]["id"]
             cred = await _cred(cid)
@@ -358,7 +365,7 @@ async def _run_salt_ssh(targets: list, publish_line: Callable, *,
             await publish_line(f"$ salt-ssh -L {','.join(sorted(roster.keys()))} "
                                f"{'-r ' + shlex.quote(raw_command) if raw_command else 'state.apply ' + state_name}")
 
-            env = dict(os.environ, SSH_AUTH_SOCK=agent_sock)
+            env = child_env({"SSH_AUTH_SOCK": agent_sock})
             proc = await asyncio.create_subprocess_exec(
                 *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env, cwd=tmpdir,
             )

@@ -5,8 +5,9 @@ import asyncio
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.deps import require_service_token
+from app.deps import require_service_token, require_user
 from app.plugins.executors.ansible_playbook import run_ansible_playbook
+from app.credcaller import caller_headers
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
 
@@ -33,7 +34,7 @@ class TestConnectionResult(BaseModel):
     exit_code: int | None = None
 
 
-@router.post("/test-connection", response_model=TestConnectionResult)
+@router.post("/test-connection", response_model=TestConnectionResult, dependencies=[Depends(require_user)])
 async def test_connection(payload: TestConnectionRequest):
     """Synchronous Ansible-ping connectivity check — deliberately NOT routed
     through the job-run pipeline (no za_job_runs row, no Redis/WebSocket
@@ -56,14 +57,14 @@ async def test_connection(payload: TestConnectionRequest):
         cred_id = payload.credential_id
         if not cred_id:
             rr = await client.get("/api/v1/credentials", params={"host_id": payload.host_id},
-                                  headers={"X-Service-Token": tok})
+                                  headers={"X-Service-Token": tok, **caller_headers()})
             if rr.status_code == 200 and rr.json():
                 cred_id = rr.json()[0]["id"]   # is_default-ordered — see credentials.py fix
         if not cred_id:
             return TestConnectionResult(ok=False, output="no credential available to connect")
 
         cr = await client.get(f"/api/v1/internal/credentials/{cred_id}/secret",
-                              headers={"X-Service-Token": tok})
+                              headers={"X-Service-Token": tok, **caller_headers()})
         if cr.status_code != 200:
             return TestConnectionResult(ok=False, output="credential secret lookup failed")
         cred = cr.json()

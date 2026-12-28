@@ -1,0 +1,8 @@
+[package]
+name = "sr-adminapproval"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/adminapproval"
+
+[dependencies]
+serde_json = "1"

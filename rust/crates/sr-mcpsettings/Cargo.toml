@@ -1,0 +1,8 @@
+[package]
+name = "sr-mcpsettings"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/mcpsettings: MCP settings shape, defaults and the run-automation allowlist"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -12,6 +12,7 @@ so extending that same admin/superadmin precedent here adds no new exposure.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -25,8 +26,23 @@ from ..audit import log_action
 from ..config import get_settings
 from ..database import SessionLocal
 from ..models import ZASSHSession
+from .terminal import _user_is_active
 
 logger = logging.getLogger(__name__)
+
+# spectator's user id -> one "leave now" event per spectate socket that user has open
+# (watching or driving, on whoever's session). terminate-by-user sets them all: an
+# account that is deactivated stops watching and stops typing, not just its own shells.
+# In-process, like main.py's _spectators.
+_watchers: dict[str, list[asyncio.Event]] = {}
+
+
+def kick_user(user_id: str) -> int:
+    """Close every spectate socket this user has open. Returns how many."""
+    kicks = _watchers.get(user_id) or []
+    for kick in kicks:
+        kick.set()
+    return len(kicks)
 
 
 async def handle_spectate(
@@ -68,7 +84,41 @@ async def handle_spectate(
     await websocket.accept()
     subs = spectators.setdefault(session_id, [])
     subs.append(websocket)
+    kick = asyncio.Event()
+    _watchers.setdefault(user_id, []).append(kick)
     logger.info("spectator joined", extra={"session_id": session_id, "spectator_user_id": user_id})
+
+    def _unregister() -> None:
+        try:
+            subs.remove(websocket)
+        except ValueError:
+            pass
+        # Drop the dict entry once its subscriber list is empty — otherwise every
+        # session_id ever spectated leaves a permanent empty-list entry for the
+        # life of the process, growing unboundedly on a busy PAM system.
+        if not subs:
+            spectators.pop(session_id, None)
+        mine = _watchers.get(user_id)
+        if mine is not None:
+            if kick in mine:
+                mine.remove(kick)
+            if not mine:
+                _watchers.pop(user_id, None)
+
+    async def _refuse_disabled() -> None:
+        try:
+            await websocket.send_text(json.dumps({"type": "error", "message": "account is disabled"}))
+            await websocket.close(code=4403)
+        except Exception:
+            pass
+
+    # Only an account that is active NOW may watch. Asked once the socket is in the
+    # registry, so a deactivation lands either on this answer or on the registry:
+    # there is no moment in between. Anything but an explicit yes is a no.
+    if not await _user_is_active(user_id, settings) or kick.is_set():
+        await _refuse_disabled()
+        _unregister()
+        return
 
     # Joining is the event supervision exists to record. It wrote no audit row at
     # all before: a feature whose purpose is answering "who watched this session"
@@ -84,10 +134,7 @@ async def handle_spectate(
         )
     except Exception:
         await websocket.close(code=4500)
-        try:
-            subs.remove(websocket)
-        except ValueError:
-            pass
+        _unregister()
         return
 
     async def _send(payload: dict) -> None:
@@ -96,9 +143,25 @@ async def handle_spectate(
         except Exception:
             pass
 
+    async def _still_active() -> bool:
+        """Asked again before every frame that ACTS on the session; a no ends the socket."""
+        active = await _user_is_active(user_id, settings)
+        if kick.is_set() or not active:      # the kick is read AFTER the answer: it may have landed meanwhile
+            await _refuse_disabled()
+            return False
+        return True
+
+    kick_task = asyncio.create_task(kick.wait())
+    recv_task: asyncio.Task | None = None
     try:
         while True:
-            msg = await websocket.receive_text()
+            # the next frame, or the account being deactivated — whichever comes first
+            recv_task = asyncio.create_task(websocket.receive_text())
+            await asyncio.wait({recv_task, kick_task}, return_when=asyncio.FIRST_COMPLETED)
+            if kick.is_set():
+                await _refuse_disabled()
+                break
+            msg = recv_task.result()
             try:
                 frame = json.loads(msg)
             except (TypeError, ValueError):
@@ -122,6 +185,8 @@ async def handle_spectate(
                 if ctl.taken and ctl.controller_id != user_id:
                     await _send({"type": "denied", "message": f"{ctl.controller_name} already has control"})
                     continue
+                if not await _still_active():
+                    break
                 ctl.controller_id, ctl.controller_name = user_id, username
                 await log_action(
                     user_id=user_id, username=username, action="session.takeover",
@@ -155,9 +220,13 @@ async def handle_spectate(
                     continue
                 data = frame.get("data", "")
                 if data:
+                    if not await _still_active():
+                        break
                     await ctl.write(data)
 
             elif kind == "terminate":
+                if not await _still_active():
+                    break
                 ev = terminate_events.get(session_id)
                 await log_action(
                     user_id=user_id, username=username, action="session.terminate",
@@ -174,6 +243,11 @@ async def handle_spectate(
     except WebSocketDisconnect:
         pass
     finally:
+        kick_task.cancel()
+        if recv_task is not None:
+            recv_task.cancel()
+            if recv_task.done() and not recv_task.cancelled():
+                recv_task.exception()      # retrieved: a disconnect seen after the kick is not an error
         # A dropped supervisor socket must not leave the session seized forever.
         if supervision.release_if_controller(session_id, user_id):
             ctl = supervision.get(session_id)
@@ -181,13 +255,5 @@ async def handle_spectate(
                 await ctl.notify(
                     f"\r\n\x1b[33m[SeyalRun]\x1b[0m {username} disconnected; control released.\r\n"
                 )
-        try:
-            subs.remove(websocket)
-        except ValueError:
-            pass
-        # Drop the dict entry once its subscriber list is empty — otherwise every
-        # session_id ever spectated leaves a permanent empty-list entry for the
-        # life of the process, growing unboundedly on a busy PAM system.
-        if not subs:
-            spectators.pop(session_id, None)
+        _unregister()
         logger.info("spectator left", extra={"session_id": session_id, "spectator_user_id": user_id})

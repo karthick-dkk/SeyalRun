@@ -102,7 +102,7 @@ def test_approve_blocks_self_approval_and_audits_fail_closed_before_dispatch():
     fn = _func(src, "approve_run")
     i_block = fn.index("is_requester(run.triggered_by, user_id")
     i_audit = fn.index('action="job.approve"')
-    i_status = fn.index('run.status = "pending"')
+    i_status = fn.index('.values(status="pending"')
     i_dispatch = fn.index("_runner.execute(")
     assert i_block < i_audit < i_status < i_dispatch, "order must be: SoD check, audit, state change, dispatch"
     assert "critical=True" in fn[i_audit:i_status], "approval audit must be fail-closed"

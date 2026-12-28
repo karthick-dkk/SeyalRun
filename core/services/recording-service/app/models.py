@@ -4,7 +4,6 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import Column, DateTime, Float, Integer, String, Text
-from sqlalchemy.dialects.mysql import JSON as MySQLJSON
 from sqlalchemy.types import JSON
 
 from libs.dbcore import Base
@@ -28,4 +27,11 @@ class ZARecording(Base):
     # recordings written before this column existed stay readable — they simply
     # cannot be integrity-checked, which /verify reports rather than hides.
     frames_sha256: str = Column(String(64), nullable=True)
+    # Who ran the session and on which host, written at ingest (4.1). Reads
+    # authorize from these instead of asking terminal-service once per row.
+    # Nullable: rows written before 4.1, or by a writer that does not send them,
+    # fall back to the terminal-service lookup (fail closed) and are filled then.
+    owner_user_id = Column(String(36), nullable=True, index=True)
+    host_id = Column(String(36), nullable=True, index=True)
+    session_meta = Column(JSON, nullable=True)  # terminal-service session info, as served in session_info
     created_at: datetime = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

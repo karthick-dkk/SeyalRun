@@ -1,0 +1,63 @@
+# Opt-in: run the PYTHON services (the pre-4.2 default) instead of the Rust ones.
+#   docker compose -f docker-compose.yml -f docker-compose.python.yml up -d --build
+services:
+  recording-service:
+    build:
+      context: ./core
+      dockerfile: services/recording-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8104/health')"]
+  zabbix-integration-service:
+    build:
+      context: ./core
+      dockerfile: services/zabbix-integration-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8106/health')"]
+  metrics-service:
+    build:
+      context: ./core
+      dockerfile: services/metrics-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8107/health')"]
+  mcp-server:
+    build:
+      context: ./core
+      dockerfile: services/mcp-server/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8110/health')"]
+  api-gateway:
+    build:
+      context: ./core
+      dockerfile: services/api-gateway/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+  identity-service:
+    build:
+      context: ./core
+      dockerfile: services/identity-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8101/health')"]
+  automation-service:
+    build:
+      context: ./core
+      dockerfile: services/automation-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8105/health')"]
+  inventory-service:
+    build:
+      context: ./core
+      dockerfile: services/inventory-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8102/health')"]
+  terminal-service:
+    build:
+      context: ./core
+      dockerfile: services/terminal-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8103/health')"]
+  posture-service:
+    build:
+      context: ./core
+      dockerfile: services/posture-service/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8108/health')"]

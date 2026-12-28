@@ -19,3 +19,11 @@ def get_user_id(x_user_id: str = Header(..., alias="X-User-Id")) -> str:
 
 def get_user_role(x_user_role: str = Header(default="user", alias="X-User-Role")) -> str:
     return x_user_role
+
+
+def require_user(x_user_id: str = Header(default="", alias="X-User-Id")) -> str:
+    """A person must be behind this call; X-User-Id survives only when api-gateway
+    signed it (libs/servicetoken/gateway.py)."""
+    if not x_user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="a signed-in user is required")
+    return x_user_id

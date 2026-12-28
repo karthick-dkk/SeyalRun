@@ -1,0 +1,18 @@
+[package]
+name = "metrics-service"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/metrics-service: the read-only dashboard aggregator across the four SeyalRun databases"
+
+[dependencies]
+sr-servicetoken = { path = "../sr-servicetoken" }
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "macros"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+chrono = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

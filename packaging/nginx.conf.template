@@ -7,12 +7,19 @@
 # services are on 127.0.0.1, and the web UI is served straight from disk instead
 # of through a second nginx. tests/test_baremetal_packaging.py holds the two in step.
 
+# A WebSocket upgrade carries the session token in its query string (a browser cannot
+# set a header on an upgrade), so /ws/ is logged by path only: the token never reaches
+# the access log (4.2 security review L-1).
+log_format seyalrun_noquery '$remote_addr - - [$time_local] "$request_method $uri $server_protocol" '
+                            '$status $body_bytes_sent "$http_user_agent"';
+
 map "@@EDGE_HTTPS_PORT@@" $seyalrun_https_port_suffix {
     "443"   "";
     default ":@@EDGE_HTTPS_PORT@@";
 }
 
 server {
+    server_tokens off;
     listen @@EDGE_HTTP_PORT@@;
     server_name @@SERVER_NAME@@;
 
@@ -27,13 +34,17 @@ server {
 }
 
 server {
+    server_tokens off;
     listen @@EDGE_HTTPS_PORT@@ ssl;
     server_name @@SERVER_NAME@@;
 
     ssl_certificate     @@TLS_CERT_PATH@@;
     ssl_certificate_key @@TLS_KEY_PATH@@;
     ssl_protocols       TLSv1.2 TLSv1.3;
-    ssl_ciphers         HIGH:!aNULL:!MD5;
+    # TLS 1.2: forward-secret AEAD suites only (no CBC, no static-RSA key exchange).
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers on;
+    ssl_session_tickets off;
     ssl_session_cache   shared:SEYALRUN_SSL:10m;
 
     gzip              on;
@@ -58,6 +69,7 @@ server {
         proxy_pass         http://127.0.0.1:8110;
         proxy_http_version 1.1;
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Host  $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
@@ -68,6 +80,7 @@ server {
         proxy_pass         http://127.0.0.1:8110;
         proxy_http_version 1.1;
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Host  $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
@@ -86,11 +99,14 @@ server {
     }
 
     location /ws/ {
+        access_log /var/log/nginx/access.log seyalrun_noquery;
         proxy_pass         http://127.0.0.1:8000;
         proxy_http_version 1.1;
         proxy_set_header   Upgrade           $http_upgrade;
         proxy_set_header   Connection        "upgrade";
         proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto https;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
@@ -117,5 +133,8 @@ server {
     add_header X-Content-Type-Options    "nosniff"                              always;
     add_header Referrer-Policy           "strict-origin-when-cross-origin"      always;
     add_header Cross-Origin-Opener-Policy "same-origin"                         always;
+    add_header Cross-Origin-Resource-Policy "same-origin"                       always;
+    add_header Cross-Origin-Embedder-Policy "require-corp"                      always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' @@FRAME_ANCESTORS@@" always;
 }

@@ -103,26 +103,19 @@ def test_template_uses_the_same_envelope_helpers_as_credentials():
 def test_kek_rotation_covers_the_template_table():
     """R-6's exact shape: a table of wrapped secrets the rotation skips becomes
     permanently undecryptable at the next rotation."""
-    src = ROTATE.read_text()
-    m = re.search(r"TABLES\s*=\s*\(([^)]*)\)", src)
-    assert m, "rotate_vault_key.py must declare the tables it rotates"
-    assert "za_credential_templates" in m.group(1)
+    from libs.vaultkeys.rewrap import LOCATIONS
+
+    assert "LOCATIONS" in ROTATE.read_text(), "rotate_vault_key.py must rotate every rewrap.LOCATIONS entry"
+    assert "za_credential_templates" in {loc.table for loc in LOCATIONS}
 
 
 def test_rotation_tolerates_a_template_with_no_secret():
-    """Template secrets are nullable — a defaults-only template has NULL in both
-    columns. Bucketing those as 'legacy' hands decrypt_secret(None) to the
-    pre-flight and aborts the whole rotation over rows holding nothing."""
-    src = ROTATE.read_text()
-    assert '"empty"' in src, "rotation must bucket rows that carry no secret at all"
-    legacy = re.search(r'"legacy":\s*\[([^\]]*)\]', src).group(1)
-    assert "secret_ciphertext" in legacy, (
-        "the legacy bucket must require a secret to be present, not merely a missing wrapped_dek"
-    )
-    # The post-verify loop reads every row back and must skip the empty ones too.
-    verify = src[src.index("Post-verification") - 900 :]
-    assert "elif row.secret_ciphertext" in verify, "post-verification must skip secret-less rows"
+    """Template secrets are nullable. The rotation skips rows with no secret
+    (shape "empty"); exercised for real in test_vault_key_rotation_all.py."""
+    from libs.vaultkeys.rewrap import shape
 
+    assert shape(None, None) == "empty"
+    assert "empty" in ROTATE.read_text()
 
 def test_migration_adds_both_columns_nullable():
     files = sorted(MIGRATIONS.glob("*_credential_template_secret.py"))

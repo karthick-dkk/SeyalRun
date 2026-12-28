@@ -26,7 +26,16 @@ from .vault import _key_provider  # noqa: E402
 
 _key_provider()
 
-app = FastAPI(title="SeyalRun Inventory Service", version="2.0.0")
+from contextlib import asynccontextmanager  # noqa: E402
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await _startup()
+    yield
+
+
+app = FastAPI(title="SeyalRun Inventory Service", version="2.0.0", lifespan=_lifespan)
 
 
 @app.exception_handler(VaultSealed)
@@ -61,7 +70,6 @@ _metrics = ServiceMetrics()
 app.middleware("http")(_metrics.middleware)
 
 
-@app.on_event("startup")
 async def _startup() -> None:
     import asyncio
 
@@ -135,3 +143,11 @@ async def internal_plugins():
     out += describe_plugins("kms", _key_providers(), "inventory-service")
 
     return {"service": "inventory-service", "plugins": out}
+
+
+# X-User-* headers are trusted only when api-gateway signed them
+# (libs/servicetoken/gateway.py). Added last, so it is the outermost middleware
+# and every other one sees the rebuilt headers.
+from libs.servicetoken.gateway import GatewayIdentity  # noqa: E402
+
+app.add_middleware(GatewayIdentity, service="inventory-service", public_key=lambda: get_settings().gateway_signing_pub)

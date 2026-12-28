@@ -40,6 +40,10 @@ export const ICONS = {
   list:        _svg('<path d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"/>'),
   bolt:        _svg('<path d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"/>'),
   mail:        _svg('<path d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25H4.5a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75"/>'),
+  idCard:      _svg('<path d="M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z"/>'),
+  squares:     _svg('<path d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/>'),
+  database:    _svg('<path d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125"/>'),
+  docText:     _svg('<path d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>'),
   chevronRight: _svg('<path d="M8.25 4.5l7.5 7.5-7.5 7.5"/>'),
   chevronLeft:  _svg('<path d="M15.75 19.5L8.25 12l7.5-7.5"/>'),
 }
@@ -59,27 +63,32 @@ export interface Section {
 
 export const SECTIONS: Section[] = [
   // ── Admin: who exists, what they may reach, what they connect with ────────
-  { slug: 'users',            area: 'admin.users',              label: 'Users & Groups',    icon: ICONS.users,       group: 'Access',      shell: 'admin' },
-  { slug: 'roles',            area: 'admin.roles',              label: 'Roles',             icon: ICONS.shield,      group: 'Access',      shell: 'admin' },
+  // Every section has its own icon: in embedded (Zabbix iframe) mode both shells
+  // share one nav, so a repeated glyph would be ambiguous there.
+  { slug: 'users',            area: 'admin.users',              label: 'Users & groups',    icon: ICONS.users,       group: 'Access',      shell: 'admin' },
+  { slug: 'roles',            area: 'admin.roles',              label: 'Roles',             icon: ICONS.idCard,      group: 'Access',      shell: 'admin' },
   { slug: 'authorizations',   area: 'admin.authorizations',     label: 'Authorizations',    icon: ICONS.lock,        group: 'Access',      shell: 'admin' },
   { slug: 'credentials',      area: 'admin.credentials',        label: 'Credentials',       icon: ICONS.key,         group: 'Inventory',   shell: 'admin' },
   // Nested host groups + who may SEE each node. Gated on the authorizations area
   // because viewers are managed on the identity "authorizations" segment.
-  { slug: 'host-tree',        area: 'admin.authorizations',     label: 'Host Tree',         icon: ICONS.list,        group: 'Inventory',   shell: 'admin' },
+  { slug: 'host-tree',        area: 'admin.authorizations',     label: 'Host tree',        icon: ICONS.list,        group: 'Inventory',   shell: 'admin' },
   { slug: 'zones',            area: 'admin.zones',              label: 'Zones',             icon: ICONS.globe,       group: 'Inventory',   shell: 'admin' },
-  { slug: 'trigger-bindings', area: 'admin.zabbix-integration', label: 'Trigger Bindings',  icon: ICONS.bolt,        group: 'Automation',  shell: 'admin' },
+  { slug: 'trigger-bindings', area: 'admin.zabbix-integration', label: 'Trigger bindings', icon: ICONS.bolt,        group: 'Automation',  shell: 'admin' },
 
   // ── Settings: how the platform itself is configured and observed ──────────
-  { slug: 'integration',      area: 'admin.integration',        label: 'Integration',       icon: ICONS.link,        group: 'Integration', shell: 'settings' },
-  { slug: 'platform',         area: 'admin.platform',           label: 'SeyalRun Settings', icon: ICONS.gear,        group: 'Integration', shell: 'settings' },
+  // Entry order sets group order in the Settings nav. Integrations stays first
+  // because /settings redirects to /settings/integration (router/index.ts).
+  // Zabbix, JumpServer, webhook and automation plugins (tabs inside the page).
+  { slug: 'integration',      area: 'admin.integration',        label: 'Connectors',        icon: ICONS.link,        group: 'Integrations',  shell: 'settings' },
+  { slug: 'platform',         area: 'admin.platform',           label: 'General',           icon: ICONS.gear,        group: 'Configuration', shell: 'settings' },
   // Which parts of SeyalRun this site uses at all. Super admin only.
-  { slug: 'modules',          area: 'admin.modules',            label: 'Modules',           icon: ICONS.archive,     group: 'Integration', shell: 'settings' },
-  { slug: 'health',           area: 'admin.health',             label: 'Health',            icon: ICONS.pulse,       group: 'Platform',    shell: 'settings' },
-  { slug: 'security',         area: 'admin.security',           label: 'Security',          icon: ICONS.shieldCheck, group: 'Platform',    shell: 'settings' },
-  { slug: 'housekeeping',     area: 'admin.housekeeping',       label: 'Housekeeping',      icon: ICONS.trash,       group: 'Platform',    shell: 'settings' },
-  { slug: 'log-backend',      area: 'admin.log-backend',        label: 'Log Backend',       icon: ICONS.archive,     group: 'Platform',    shell: 'settings' },
-  { slug: 'mail-settings',    area: 'admin.mail-settings',      label: 'Mail Settings',     icon: ICONS.mail,        group: 'Platform',    shell: 'settings' },
-  { slug: 'audit',            area: 'admin.audit',              label: 'Audit Logs',        icon: ICONS.list,        group: 'Platform',    shell: 'settings' },
+  { slug: 'modules',          area: 'admin.modules',            label: 'Modules',           icon: ICONS.squares,     group: 'Configuration', shell: 'settings' },
+  { slug: 'health',           area: 'admin.health',             label: 'System health',     icon: ICONS.pulse,       group: 'Platform',     shell: 'settings' },
+  { slug: 'security',         area: 'admin.security',           label: 'Security',          icon: ICONS.shieldCheck, group: 'Platform',     shell: 'settings' },
+  { slug: 'housekeeping',     area: 'admin.housekeeping',       label: 'Housekeeping',      icon: ICONS.trash,       group: 'Platform',     shell: 'settings' },
+  { slug: 'log-backend',      area: 'admin.log-backend',        label: 'Log backend',       icon: ICONS.database,    group: 'Platform',     shell: 'settings' },
+  { slug: 'mail-settings',    area: 'admin.mail-settings',      label: 'Mail',              icon: ICONS.mail,        group: 'Platform',     shell: 'settings' },
+  { slug: 'audit',            area: 'admin.audit',              label: 'Audit logs',        icon: ICONS.docText,     group: 'Platform',     shell: 'settings' },
 ]
 
 export function pathOf(s: Section): string {

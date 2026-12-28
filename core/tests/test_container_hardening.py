@@ -47,7 +47,7 @@ def test_redis_runs_as_its_own_user(compose):
 @pytest.mark.parametrize("service", ["api-gateway", "identity-service", "inventory-service", "terminal-service",
                                      "recording-service", "automation-service", "zabbix-integration-service",
                                      "metrics-service", "posture-service", "mcp-server", "edge-proxy",
-                                     "frontend"])
+                                     "frontend", "migrate"])
 def test_service_images_run_as_non_root(service):
     """The premise of dropping every capability: the process is not root."""
     dockerfile = (REPO / "core/services" / service / "Dockerfile").read_text()

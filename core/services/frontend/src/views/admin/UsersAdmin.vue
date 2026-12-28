@@ -380,13 +380,13 @@
       </template>
     </SlidePanel>
 
-    <!-- ── New accounts from sync — default password shown ONCE ──────────── -->
+    <!-- ── New accounts from sync — one-time password shown ONCE ──────────── -->
     <div v-if="newAccounts.length" class="modal-overlay" @click.self="newAccounts = []">
       <div class="modal" style="max-width:480px">
         <div class="modal-header">{{ newAccounts.length }} new account{{ newAccounts.length === 1 ? '' : 's' }} provisioned</div>
         <div class="modal-body">
           <p style="font-size:13px;color:var(--text2);margin-bottom:12px">
-            Hand these out — the password is shown only this once. Each account must change it at first login.
+            Give each person their own password. They are shown only this once, and must be changed at first login.
           </p>
           <div v-for="a in newAccounts" :key="a.username" class="new-account-row">
             <span class="new-account-user">{{ a.username }}</span>

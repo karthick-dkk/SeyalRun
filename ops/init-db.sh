@@ -73,5 +73,5 @@ echo "[✓] Databases ready: ${IDENTITY_DB_NAME}, ${INVENTORY_DB_NAME}, ${TERMIN
 echo "[i] Now run Alembic migrations for every service to create/update tables:"
 echo "    for svc in identity-service inventory-service terminal-service automation-service \\"
 echo "               recording-service zabbix-integration-service metrics-service posture-service; do"
-echo "      docker compose run --rm --no-deps \"\$svc\" python -m alembic upgrade head"
+echo "      docker compose run --rm --no-deps -T migrate \"\$svc\""
 echo "    done"

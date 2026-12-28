@@ -12,6 +12,16 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# The secret scope map lives with the services (core/libs/secrets/scope.py). It is
+# loaded by path: this script runs at package build time, before any install.
+_SCOPE = Path(__file__).resolve().parent.parent / "core/libs/secrets/scope.py"
+if not _SCOPE.exists():  # inside the package build container
+    _SCOPE = Path("/opt/seyalrun/libs/secrets/scope.py")
+_ns: dict = {}
+exec(compile(_SCOPE.read_text(), str(_SCOPE), "exec"), _ns)
+withheld_from = _ns["withheld_from"]
+SCOPED = set(_ns["SERVICES"])
+
 # Options that differ per service. Everything else is common.
 EXTRA = {
     # Holds the unsealed vault master key. Its own user (other services cannot
@@ -45,6 +55,8 @@ Type=simple
 User={user}
 Group=seyalrun
 EnvironmentFile=/etc/seyalrun/seyalrun.env
+{unset}# The settings file holds every service's secrets: systemd reads it, the service may not.
+InaccessiblePaths=-/etc/seyalrun/seyalrun.env
 {extra}ExecStart=/opt/seyalrun/bin/seyalrun-run {name} -m uvicorn app.main:app --host 127.0.0.1 --port {port}{uvicorn_extra}
 Restart=on-failure
 RestartSec=3
@@ -103,7 +115,12 @@ def render(name: str, port: int, user: str) -> str:
     extra = "".join(f"{line}\n" for line in EXTRA.get(name, []))
     # The vault account gets the log directory and nothing else to write to.
     rw = "/var/log/seyalrun" if user != "seyalrun" else "/var/log/seyalrun /var/lib/seyalrun"
-    return UNIT.format(name=name, port=port, user=user, extra=extra, rw=rw,
+    withheld = withheld_from(name) if name in SCOPED else []
+    # Secrets this service may not hold (core/libs/secrets/scope.py). Services
+    # that share the `seyalrun` user can still read each other's /proc/*/environ,
+    # so between those this is not a boundary; the settings file itself is root-only.
+    unset = f"UnsetEnvironment={' '.join(withheld)}\n" if withheld else ""
+    return UNIT.format(name=name, port=port, user=user, extra=extra, rw=rw, unset=unset,
                        uvicorn_extra=UVICORN_EXTRA.get(name, ""))
 
 

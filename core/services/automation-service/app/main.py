@@ -25,6 +25,13 @@ from .api.notifications import router as notifications_router
 
 _settings = get_settings()
 configure_logging("automation-service", _settings.log_level, _settings.log_path)
+# Before any child can exist: a playbook or run_local script runs as this service's own
+# user, and must not be able to read the secrets out of /proc/<this pid>/environ.
+from ._child_env import harden_process  # noqa: E402
+
+if not harden_process():
+    logging.getLogger(__name__).warning(
+        "could not mark the process non-dumpable: child processes can read this service's environment through /proc")
 logger = logging.getLogger(__name__)
 
 
@@ -127,6 +134,9 @@ async def _ws_job_log(websocket: WebSocket, run_id: str):
     from .deps import require_ws_service_token
     if not await require_ws_service_token(websocket):
         return
+    if not websocket.headers.get("x-user-id"):  # survives only when api-gateway signed it
+        await websocket.close(code=4401)
+        return
     await ws_job_log(websocket, run_id)
 
 
@@ -135,6 +145,9 @@ async def _ws_notifications(websocket: WebSocket):
     from .api.notifications import ws_notifications
     from .deps import require_ws_service_token
     if not await require_ws_service_token(websocket):
+        return
+    if not websocket.headers.get("x-user-id"):  # survives only when api-gateway signed it
+        await websocket.close(code=4401)
         return
     await ws_notifications(websocket)
 
@@ -166,3 +179,11 @@ async def internal_plugins():
     out += describe_plugins("executors", getattr(app.state, "executors", {}) or {}, "automation-service")
 
     return {"service": "automation-service", "plugins": out}
+
+
+# X-User-* headers are trusted only when api-gateway signed them
+# (libs/servicetoken/gateway.py). Added last, so it is the outermost middleware
+# and every other one sees the rebuilt headers.
+from libs.servicetoken.gateway import GatewayIdentity  # noqa: E402
+
+app.add_middleware(GatewayIdentity, service="automation-service", public_key=lambda: get_settings().gateway_signing_pub)

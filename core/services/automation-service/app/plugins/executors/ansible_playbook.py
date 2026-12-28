@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
+import shlex
 import signal
 import stat
 import tempfile
@@ -17,8 +19,17 @@ import yaml
 
 from libs.pluginbase import ActionExecutor, RunRequest, RunResult
 
+logger = logging.getLogger(__name__)
+_warned_no_hostkey = False
+
 _TASK_RE = re.compile(r"^TASK \[(.*)\] \*+$")
 _RESULT_RE = re.compile(r"^(changed|ok|failed|fatal|skipping): \[([^\]\s]+)")
+
+
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
 
 
 class _DiffCollector:
@@ -69,7 +80,50 @@ def _kill_process_group(pid: int, sig: int) -> None:
         pass
 
 
-def build_inventory(hosts: list, agent_sock_path: str) -> tuple[dict, dict[str, dict], list[tuple[str, str]]]:
+def host_key_ssh_args(known_hosts: str = "") -> str:
+    """ssh options for host-key verification: strict against ``known_hosts`` when a
+    file is configured (SSH_KNOWN_HOSTS_PATH), otherwise none — there is nothing to
+    check a key against, and prompting would hang a job nobody is watching."""
+    if known_hosts:
+        return f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(known_hosts)}"
+    return "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+
+
+def _known_hosts_path() -> str:
+    """The configured known_hosts file, or "" (no verification) with a one-time warning."""
+    global _warned_no_hostkey
+    from app.config import get_settings
+
+    path = (get_settings().ssh_known_hosts_path or "").strip()
+    if not path and not _warned_no_hostkey:
+        logger.warning("Ansible SSH host-key verification disabled (SSH_KNOWN_HOSTS_PATH unset) — MITM risk")
+        _warned_no_hostkey = True
+    return path
+
+
+def _child_env(over: dict | None = None) -> dict:
+    """A child's whole environment: allowlisted, never this service's secrets
+    (app/_child_env.py). Imported on use, like the helpers above."""
+    from app._child_env import child_env
+    return child_env(over)
+
+
+def _register_secrets(*creds: object) -> None:
+    """Every secret value of these credentials is masked out of the run's output: a
+    playbook can print ansible_ssh_pass / ansible_become_password with one debug task."""
+    from app import _masking
+    for cred in creds:
+        if isinstance(cred, dict):
+            _masking.register_secret_dict(cred.get("secret"))
+
+
+def _markup_keys(extra_vars: dict | None) -> list[str]:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app._params import markup_keys
+    return markup_keys(extra_vars)
+
+
+def build_inventory(hosts: list, agent_sock_path: str, known_hosts: str = "") -> tuple[dict, dict[str, dict], list[tuple[str, str]]]:
     """Build a YAML-safe Ansible inventory from (host, cred, sudo_pw) triples.
 
     Host address / username are attacker-or-vault-influenced strings. They are
@@ -114,8 +168,7 @@ def build_inventory(hosts: list, agent_sock_path: str) -> tuple[dict, dict[str, 
                 # globally — an inventory-level ansible_ssh_common_args REPLACES,
                 # not appends to, the CLI value.
                 hvars["ansible_ssh_common_args"] = (
-                    "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-                    f"-o IdentityAgent={agent_sock_path}"
+                    host_key_ssh_args(known_hosts) + f" -o IdentityAgent={agent_sock_path}"
                 )
         if sudo_pw is not None:
             hvars["ansible_become"] = True
@@ -135,6 +188,7 @@ async def _start_ssh_agent(tmpdir: str) -> tuple[asyncio.subprocess.Process | No
         "ssh-agent", "-D", "-a", sock_path,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True,
+        env=_child_env(),
     )
     for _ in range(50):  # ~5s cap; the socket typically appears in well under 100ms
         if os.path.exists(sock_path):
@@ -150,7 +204,7 @@ async def _agent_add_key(sock_path: str, private_key: str) -> bool:
     proc = await asyncio.create_subprocess_exec(
         "ssh-add", "-",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "SSH_AUTH_SOCK": sock_path},
+        env=_child_env({"SSH_AUTH_SOCK": sock_path}),
     )
     key_bytes = private_key.encode() if private_key.endswith("\n") else (private_key + "\n").encode()
     await proc.communicate(key_bytes)
@@ -186,10 +240,10 @@ async def _write_encrypted_vault_yaml(path: str, data: dict, password: str, tmpd
         proc = await asyncio.create_subprocess_exec(
             "ansible-vault", "encrypt", path, "--vault-password-file", f"/dev/fd/{read_fd}",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            env={
-                **os.environ, "HOME": tmpdir,
+            env=_child_env({
+                "HOME": tmpdir,
                 "ANSIBLE_HOME": ansible_home, "ANSIBLE_LOCAL_TEMP": os.path.join(ansible_home, "tmp"),
-            },
+            }),
             pass_fds=(read_fd,),
         )
     finally:
@@ -226,14 +280,14 @@ class AnsiblePlaybookExecutor(ActionExecutor):
             if not cid:
                 return None
             cr = await client.get(f"/api/v1/internal/credentials/{cid}/secret",
-                                  headers={"X-Service-Token": tok})
+                                  headers={"X-Service-Token": tok, **_caller_headers()})
             return cr.json() if cr.status_code == 200 else None
 
         async def _resolve_login_cred(client, tok, hid):
             cid = host_cred_map.get(hid) or request.credential_id
             if not cid:
                 rr = await client.get("/api/v1/credentials", params={"host_id": hid},
-                                      headers={"X-Service-Token": tok})
+                                      headers={"X-Service-Token": tok, **_caller_headers()})
                 if rr.status_code == 200 and rr.json():
                     cid = rr.json()[0]["id"]
             return cid, await _resolve_cred(client, tok, cid)
@@ -251,11 +305,13 @@ class AnsiblePlaybookExecutor(ActionExecutor):
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=10) as client:
             tok = mint("automation-service", "inventory-service", settings.service_jwt_secret)
             shared_sudo_cred = await _resolve_cred(client, tok, sudo_credential_id) if sudo_credential_id else None
+            _register_secrets(shared_sudo_cred)
             for hid in request.target_host_ids:
                 resp = await client.get(f"/api/v1/internal/hosts/{hid}", headers={"X-Service-Token": tok})
                 if resp.status_code != 200:
                     continue
                 login_cid, cred = await _resolve_login_cred(client, tok, hid)
+                _register_secrets(cred)
                 if not cred:
                     await publish_line(f"[host:{hid}] no credential available to connect — skipping host")
                     continue
@@ -279,6 +335,17 @@ class AnsiblePlaybookExecutor(ActionExecutor):
 
         extra_vars = {k: v for k, v in request.params.items()
                       if k not in ("script_content", "run_local") and not k.startswith("_")}
+        # Ansible's own connection variables (ansible_connection, ansible_host,
+        # ansible_*_interpreter, ansible_ssh_*_args ...) reach the play only when
+        # runner.py passed them for this launch (_params.RESERVED_OK_PARAM): the last
+        # check before anything is started, whatever path built the request.
+        from app._params import RESERVED_OK_PARAM, reserved_refusal, unapproved_reserved_vars
+
+        unapproved = unapproved_reserved_vars(extra_vars, request.params.get(RESERVED_OK_PARAM))
+        if unapproved:
+            message = reserved_refusal(unapproved)
+            await publish_line(f"[error] {message}")
+            return RunResult(ok=False, output=message, exit_code=1)
         dry_run = bool(request.params.get("_dry_run"))
         forks = request.params.get("_forks")
         return await run_ansible_playbook(hosts, playbook_content, publish_line, extra_vars, dry_run=dry_run, forks=forks)
@@ -300,8 +367,13 @@ async def run_ansible_playbook(
     output via publish_line. Extracted from AnsiblePlaybookExecutor.execute()
     (pure move, same behavior) so the standalone connectivity-test endpoint
     (app/api/test_connection.py) can reuse this exact dispatch — tempdir
-    scoping, read-only-rootfs-safe env vars, StrictHostKeyChecking=no — rather
+    scoping, read-only-rootfs-safe env vars, host-key options — rather
     than re-implementing it a second time.
+
+    Extra vars are data: Ansible templates them on the controller, so a value (or a
+    key, at any depth) holding "{{", "{%" or "{#" would be code chosen by whoever
+    supplied the parameter. Such a run is refused before anything is written or
+    started. Host keys are verified against SSH_KNOWN_HOSTS_PATH when it is set.
 
     PCI DSS Phase C: no login password, become password, or SSH private key is
     ever written to disk in plaintext during a run. Passwords go into a per-host
@@ -311,6 +383,13 @@ async def run_ansible_playbook(
     a `ps` on the host could read. SSH keys are loaded into a per-run ssh-agent
     (ssh-add -, from stdin) instead of a key_<id> file.
     """
+    markup = _markup_keys(extra_vars)
+    if markup:
+        message = "extra vars: template markup ({{, {% or {#) is not allowed in: " + ", ".join(markup)
+        await publish_line(f"[error] {message}")
+        return RunResult(ok=False, output=message, exit_code=1)
+    known_hosts = _known_hosts_path()
+
     with tempfile.TemporaryDirectory() as tmpdir:
         needs_agent = any(cred and cred.get("secret_type") == "ssh_key" for _, cred, _ in hosts)
         agent_proc = None
@@ -320,7 +399,7 @@ async def run_ansible_playbook(
             if agent_proc is None:
                 await publish_line("[warn] ssh-agent failed to start — key-based hosts may fail to connect")
 
-        inventory, vault_vars, agent_keys = build_inventory(hosts, agent_sock)
+        inventory, vault_vars, agent_keys = build_inventory(hosts, agent_sock, known_hosts)
 
         if agent_proc:
             for _host_key, priv_key in agent_keys:
@@ -340,14 +419,10 @@ async def run_ansible_playbook(
         with open(pb_path, "w") as f:
             f.write(playbook_content)
 
-        cmd = [
-            "ansible-playbook",
-            "-i", inv_path,
-            pb_path,
-            # UserKnownHostsFile=/dev/null avoids writing ~/.ssh on the read-only
-            # container FS. No BatchMode — it would disable sshpass password auth.
-            "--ssh-common-args=-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null",
-        ]
+        # Without a known_hosts file, UserKnownHostsFile=/dev/null avoids writing
+        # ~/.ssh on the read-only container FS. No BatchMode — it would disable
+        # sshpass password auth.
+        cmd = ["ansible-playbook", "-i", inv_path, pb_path, "--ssh-common-args=" + host_key_ssh_args(known_hosts)]
         read_fd: int | None = None
         if vault_vars:
             read_fd, write_fd = os.pipe()
@@ -376,17 +451,18 @@ async def run_ansible_playbook(
         # The container runs read_only with only /tmp + /playbooks writable, so point
         # ansible's home/temp dirs at /tmp (else it fails creating ~/.ansible/tmp).
         ansible_home = os.path.join(tmpdir, ".ansible")
-        proc_env = {
-            **os.environ,
+        # Allowlisted environment only: a playbook is template-author code and must not
+        # see this service's signing key, service secret or database password.
+        proc_env = _child_env({
             "HOME": tmpdir,
             "PYTHONUNBUFFERED": "1",
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_STDOUT_CALLBACK": "default",
-            "ANSIBLE_HOST_KEY_CHECKING": "False",
+            "ANSIBLE_HOST_KEY_CHECKING": "True" if known_hosts else "False",
             "ANSIBLE_HOME": ansible_home,
             "ANSIBLE_LOCAL_TEMP": os.path.join(ansible_home, "tmp"),
             "ANSIBLE_PERSISTENT_CONTROL_PATH_DIR": os.path.join(ansible_home, "pc"),
-        }
+        })
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,

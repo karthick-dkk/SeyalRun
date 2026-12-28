@@ -12,7 +12,9 @@
 
 services:
   redis:
-    image: redis:7-alpine
+    build:
+      context: ./core
+      dockerfile: services/redis/Dockerfile
     restart: unless-stopped
     # AOF persistence so rate-limit, webhook-dedup, and login-lockout counters
     # survive a restart (an attacker can't reset lockout by bouncing redis).
@@ -45,12 +47,26 @@ services:
 
   identity-service:
     build:
-      context: ./core
-      dockerfile: services/identity-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/identity-service/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     depends_on:
@@ -62,19 +78,34 @@ services:
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8101/health')"]
+      test: [CMD, /identity-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
 
   inventory-service:
     build:
-      context: ./core
-      dockerfile: services/inventory-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/inventory-service/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -83,19 +114,40 @@ services:
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8102/health')"]
+      test: [CMD, /inventory-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
 
   terminal-service:
     build:
-      context: ./core
-      dockerfile: services/terminal-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/terminal-service/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -111,19 +163,40 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8103/health')"]
+      test: [CMD, /terminal-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
 
   recording-service:
     build:
-      context: ./core
-      dockerfile: services/recording-service/Dockerfile
+      context: ./rust
+      dockerfile: Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -137,19 +210,41 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8104/health')"]
+      test: [CMD, /recording-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
 
   api-gateway:
     build:
-      context: ./core
-      dockerfile: services/api-gateway/Dockerfile
+      context: ./rust
+      dockerfile: crates/api-gateway/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      DB_PASSWORD: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     networks: [seyalrun_net]
     volumes:
       - seyalrun_logs:/var/log/seyalrun
@@ -174,7 +269,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: [CMD, /api-gateway, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -255,12 +350,35 @@ services:
 
   automation-service:
     build:
-      context: ./core
-      dockerfile: services/automation-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/automation-service/Dockerfile
+      additional_contexts:
+        automation: ./core/services/automation-service
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -277,19 +395,40 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8105/health')"]
+      test: [CMD, /usr/local/bin/automation-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
 
   zabbix-integration-service:
     build:
-      context: ./core
-      dockerfile: services/zabbix-integration-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/zabbix-integration-service/Dockerfile
+      additional_contexts:
+        monitoring: ./core/monitoring
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -303,19 +442,42 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8106/health')"]
+      test: [CMD, /zabbix-integration-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
 
   metrics-service:
     build:
-      context: ./core
-      dockerfile: services/metrics-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/metrics-service/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
+    environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      POSTURE_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [seyalrun_net]
     volumes:
@@ -329,7 +491,7 @@ services:
       inventory-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8107/health')"]
+      test: [CMD, /metrics-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -338,13 +500,34 @@ services:
   # and signed offline vulnerability-feed snapshots. Own DB: POSTURE_DB_NAME.
   posture-service:
     build:
-      context: ./core
-      dockerfile: services/posture-service/Dockerfile
+      context: ./rust
+      dockerfile: crates/posture-service/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
     environment:
+      # secrets this service may not hold (core/libs/secrets/scope.py)
+      API_TOKEN_PEPPER: ""
+      AUTOMATION_SIGNING_KEY: ""
+      GATEWAY_SIGNING_KEY: ""
+      IDENTITY_SIGNING_KEY: ""
+      INVENTORY_SIGNING_KEY: ""
+      JWT_SECRET: ""
+      REDIS_PASSWORD: ""
+      REDIS_URL: ""
+      S3_ACCESS_KEY_ID: ""
+      S3_SECRET_ACCESS_KEY: ""
+      TERMINAL_SIGNING_KEY: ""
+      VAULT_FIELD_SECRET: ""
+      VAULT_SECRET_ID: ""
+      VAULT_TOKEN: ""
+      ZABBIX_API_TOKEN: ""
+      ZABBIX_MODULE_SECRET: ""
+      ZABBIX_SIGNING_KEY: ""
+      ZABBIX_WEBHOOK_HMAC_SECRET: ""
+      ZA_VAULT_PASSWORD: ""
+      ZA_VAULT_SALT: ""
       # Upload spool on the data volume: the root fs is read-only and /tmp is RAM.
       TMPDIR: /var/lib/seyalrun/posture/uploads
       # Findings page warns when the active feed is older than this (days).
@@ -365,7 +548,7 @@ services:
       automation-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8108/health')"]
+      test: [CMD, /posture-service, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -374,8 +557,8 @@ services:
   # edge-proxy already publishes has an upstream here too, not only in prod.
   mcp-server:
     build:
-      context: ./core
-      dockerfile: services/mcp-server/Dockerfile
+      context: ./rust
+      dockerfile: crates/mcp-server/Dockerfile
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -385,14 +568,40 @@ services:
       - /tmp
     environment:
       GATEWAY_URL: "http://api-gateway:8000"
+      MCP_PUBLIC_ORIGIN: "${MCP_PUBLIC_ORIGIN:-}"
     depends_on:
       api-gateway:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8110/health')"]
+      test: [CMD, /mcp-server, --healthcheck]
       interval: 30s
       timeout: 5s
       retries: 5
+
+  # One-shot: runs one service's Alembic migrations. The Rust service images are
+  # distroless (no Python), so every schema is migrated from this image instead:
+  #   docker compose run --rm --no-deps -T migrate identity-service
+  # It gets the same .env the services get; its entrypoint then blanks, for the
+  # service being migrated, the secrets scope.py withholds from that service.
+  # Behind a profile, so `up` never starts it (`run migrate ...` still works).
+  migrate:
+    build:
+      context: ./core
+      dockerfile: services/migrate/Dockerfile
+    profiles: ["migrate"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    environment:
+      # secrets no migrated service may hold (core/libs/secrets/scope.py)
+      GATEWAY_SIGNING_KEY: ""
+      REDIS_PASSWORD: ""
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [seyalrun_net]
+    read_only: true
+    tmpfs:
+      - /tmp
 
 networks:
   seyalrun_net:

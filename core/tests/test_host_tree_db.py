@@ -460,6 +460,105 @@ def test_host_tree_view_grants_and_access_requests(world):
         assert sorted(i["status"] for i in mine) == ["cancelled", "expired", "rejected"]
         assert (await call("GET", "identity", "/auth/access-requests", uid="carol", role="user", code=200))["items"] == []
 
+        # ── only a superadmin needs no approval ────────────────────────────
+        # Decided from the effective roles in the database, not from a header and
+        # not from a permission: admin, support and a custom role that grants
+        # "authorizations" (the gateway's admin.authorizations) all still wait.
+        from sqlalchemy import select, update
+        from libs.rbaccore import BUILTIN_ROLE_PERMS
+
+        im = I("models")
+
+        async def row(rid):
+            async with I("database").SessionLocal() as s:
+                return (await s.execute(select(im.ZAAuthorization).where(im.ZAAuthorization.id == rid))).scalar_one()
+
+        async def create_audit(rid):
+            async with I("database").SessionLocal() as s:
+                return (await s.execute(select(im.ZAAuditLog).where(
+                    im.ZAAuditLog.action == "access_request.create", im.ZAAuditLog.resource_id == rid))).scalars().all()
+
+        async def pending_count():
+            return sum(1 for r in await call("GET", "identity", "/authorizations", code=200)
+                       if r["status"] == "pending_approval")
+
+        async with I("database").SessionLocal() as s:
+            for name, doc in BUILTIN_ROLE_PERMS.items():
+                await s.execute(update(im.ZARole).where(im.ZARole.name == name).values(permissions=doc))
+            su = (await s.execute(select(im.ZARole.id).where(im.ZARole.name == "superadmin"))).scalar_one()
+            s.add(im.ZAUser(id="root1", username="root1", email="root1@example.test"))
+            await s.flush()
+            s.add(im.ZAUserRole(user_id="root1", role_id=su))
+            # a custom role that grants everything on "authorizations", held by carol through a group
+            s.add(im.ZARole(id="r-approver", name="approver", permissions={"perms": {"authorizations": ["*"], "hosts": ["GET"]}}))
+            s.add(im.ZAUserGroup(id="approvers", name="approvers"))
+            await s.flush()
+            s.add(im.ZAGroupRole(group_id="approvers", role_id="r-approver"))
+            s.add(im.ZAUserGroupMember(user_id="carol", group_id="approvers"))
+            await s.commit()
+        await call("POST", "identity", "/authorizations/host-group-viewers", code=201,
+                   json={"host_group_id": g["Dev"], "user_ids": ["carol"]})
+
+        mails, queue = len(x.emails), await pending_count()
+        t0 = datetime.now(timezone.utc)
+        # the role header is not what decides: sent as "user" here
+        own = await request("root1", h["dev1"], "cdev", duration="1h", reason="look at the dev box", code=201, role="user")
+        assert own["status"] == "active" and own["approved_at"] and own["duration_minutes"] == 60
+        a = await row(own["id"])
+        assert (a.status, a.enabled, a.requested_by, a.approved_by) == ("active", True, "root1", "root1")
+        assert a.request_kind == "user_request" and a.approved_at is not None
+        # exactly what was asked for: that host, that account, a login, one hour from now
+        assert (a.user_ids, a.host_ids, a.credential_ids, a.actions) == (["root1"], [h["dev1"]], ["cdev"], ["ssh"])
+        assert not a.user_group_ids and not a.host_group_ids and not a.host_tag_selectors
+        assert a.date_expired - a.date_start == timedelta(hours=1) and abs(a.date_start - t0) < timedelta(seconds=30)
+        assert len(x.emails) == mails, "nobody is asked to approve it"
+        assert await pending_count() == queue, "it never enters the approvals queue"
+        got = await call("GET", "identity", "/internal/authz/resolve", code=200,
+                         params={"user_id": "root1", "host_id": h["dev1"], "credential_id": "cdev"})
+        assert got["credential_ids"] == ["cdev"] and got["access_until"], "usable at once, and time-boxed"
+        assert (await call("GET", "identity", "/auth/access-requests/options", uid="root1", role="user",
+                           params={"host_id": h["dev1"]}, code=200))["has_access"] is True
+        r = await request("root1", h["dev1"], "cdev", code=409)
+        assert "already have login" in r["detail"]
+        # audited: one create row that says nobody else approved, and why
+        (au,) = await create_audit(own["id"])
+        assert au.user_id == "root1" and au.result == "success"
+        assert au.details["auto_approved"] is True and au.details["basis"] == "superadmin"
+        assert au.details["approved_by"] == "root1" and au.details["host_id"] == h["dev1"]
+        # an approved request is not cancellable or decidable again
+        await call("POST", "identity", f"/auth/access-requests/{own['id']}/cancel", uid="root1", role="user", code=409)
+        await call("POST", "identity", f"/authorizations/{own['id']}/approve", uid="adm2", code=400)
+
+        # everyone else waits, whatever they may open or decide and whatever the
+        # header claims: admin, support, a custom "authorizations" role, a user
+        for who, host, cred in (("adm1", h["dev1"], "cdev"), ("sup1", h["dev1"], "cdev"),
+                                ("carol", h["dev1"], "cdev"), ("bob", h["web1"], "cweb2")):
+            mails, queue = len(x.emails), await pending_count()
+            waits = await request(who, host, cred, duration="1h", role="superadmin", code=201)
+            assert waits["status"] == "pending_approval" and waits["approved_at"] is None, who
+            w = await row(waits["id"])
+            assert (w.status, w.enabled, w.approved_by, w.approved_at) == ("pending_approval", False, None, None), who
+            assert await pending_count() == queue + 1, who
+            want = sorted({"adm1@example.test", "adm2@example.test", "root1@example.test"} - {f"{who}@example.test"})
+            assert sorted(e["to"] for e in x.emails[mails:]) == want, who   # approvers are asked, never the requester
+            (wu,) = await create_audit(waits["id"])
+            assert "auto_approved" not in wu.details and "basis" not in wu.details, who
+            none = await call("GET", "identity", "/internal/authz/resolve", code=200,
+                              params={"user_id": who, "host_id": host, "credential_id": cred})
+            assert none["credential_ids"] == [], who
+            await call("POST", "identity", f"/authorizations/{waits['id']}/approve", uid=who, code=403)   # not by themselves
+            await call("POST", "identity", f"/auth/access-requests/{waits['id']}/cancel", uid=who, role="user", code=200)
+
+        # a disabled or unknown account is refused, superadmin or not
+        async with I("database").SessionLocal() as s:
+            await s.execute(update(im.ZAUser).where(im.ZAUser.id == "root1").values(is_active=False))
+            await s.execute(update(im.ZAAuthorization).where(im.ZAAuthorization.id == own["id"]).values(enabled=False, status="revoked"))
+            await s.commit()
+        before = len(await call("GET", "identity", "/authorizations", code=200))
+        await request("root1", h["dev1"], "cdev", duration="1h", role="superadmin", code=401)
+        await request("ghost", h["dev1"], "cdev", duration="1h", role="superadmin", code=401)
+        assert len(await call("GET", "identity", "/authorizations", code=200)) == before
+
         # removing the viewer removes the visibility
         await call("DELETE", "identity", f"/authorizations/host-group-viewers/{added[0]['id']}", code=204)
         assert h["web1"] not in (await host_ids("bob", include_view="true"))["host_ids"]

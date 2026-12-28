@@ -1,8 +1,8 @@
 """Zabbix SSO identity provider.
 
 Mirrors the v1 flow (zabbix-module-seyalrun): the Zabbix module calls
-``/auth/sso-init`` from 127.0.0.1 with the logged-in Zabbix user's username
-and numeric ``USER_TYPE_*``. This returns a one-time, 120-second opaque
+``/auth/zbx-sso-init`` (HMAC-signed with the module secret) with the logged-in
+Zabbix user's username and numeric ``USER_TYPE_*``. This returns a one-time, 120-second opaque
 code embedded in the iframe URL. The frontend then calls
 ``/auth/sso-exchange`` with that code to receive a SeyalRun session JWT.
 

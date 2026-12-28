@@ -1,0 +1,11 @@
+[package]
+name = "sr-keyshares"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/keyshares: Shamir shares over GF(2^8) for the sealed vault"
+
+[dependencies]
+sha2 = "0.10"
+hex = "0.4"
+getrandom = "0.2"
+subtle = "2"

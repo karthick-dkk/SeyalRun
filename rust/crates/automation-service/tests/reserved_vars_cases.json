@@ -1,0 +1,711 @@
+{
+ "reserved": [
+  {
+   "params": {},
+   "want": []
+  },
+  {
+   "params": {
+    "a": 1
+   },
+   "want": []
+  },
+  {
+   "params": {
+    "ansible_host": "x",
+    "b": 1,
+    "ansible_connection": "local"
+   },
+   "want": [
+    "ansible_connection",
+    "ansible_host"
+   ]
+  },
+  {
+   "params": {
+    "Ansible_host": "x",
+    "_ansible_x": 1,
+    "xansible_": 2
+   },
+   "want": []
+  },
+  {
+   "params": {
+    "ansible_": 1,
+    "ansible_python_interpreter": "/x"
+   },
+   "want": [
+    "ansible_",
+    "ansible_python_interpreter"
+   ]
+  }
+ ],
+ "caller": [
+  {
+   "params": {
+    "ansible_user": "a"
+   },
+   "defaults": {
+    "ansible_user": "a"
+   },
+   "want": []
+  },
+  {
+   "params": {
+    "ansible_user": "a"
+   },
+   "defaults": {
+    "ansible_user": "b"
+   },
+   "want": [
+    "ansible_user"
+   ]
+  },
+  {
+   "params": {
+    "ansible_user": "a"
+   },
+   "defaults": {},
+   "want": [
+    "ansible_user"
+   ]
+  },
+  {
+   "params": {
+    "ansible_user": "a"
+   },
+   "defaults": null,
+   "want": [
+    "ansible_user"
+   ]
+  },
+  {
+   "params": {
+    "ansible_user": "a",
+    "ansible_port": 22
+   },
+   "defaults": {
+    "ansible_port": 22
+   },
+   "want": [
+    "ansible_user"
+   ]
+  },
+  {
+   "params": {
+    "ansible_port": 22
+   },
+   "defaults": {
+    "ansible_port": "22"
+   },
+   "want": [
+    "ansible_port"
+   ]
+  },
+  {
+   "params": {
+    "ansible_x": {
+     "a": [
+      1
+     ]
+    }
+   },
+   "defaults": {
+    "ansible_x": {
+     "a": [
+      1
+     ]
+    }
+   },
+   "want": []
+  },
+  {
+   "params": {
+    "x": 1
+   },
+   "defaults": {
+    "ansible_y": 1
+   },
+   "want": []
+  }
+ ],
+ "template": [
+  {
+   "default_params": {
+    "ansible_host": "x"
+   },
+   "allowed_param_keys": [],
+   "survey_schema": {},
+   "want": [
+    "ansible_host"
+   ]
+  },
+  {
+   "default_params": {},
+   "allowed_param_keys": [
+    "ansible_port",
+    "x"
+   ],
+   "survey_schema": {},
+   "want": [
+    "ansible_port"
+   ]
+  },
+  {
+   "default_params": {},
+   "allowed_param_keys": [],
+   "survey_schema": {
+    "fields": [
+     {
+      "name": "ansible_user"
+     },
+     {
+      "name": "ok"
+     }
+    ]
+   },
+   "want": [
+    "ansible_user"
+   ]
+  },
+  {
+   "default_params": {
+    "a": 1
+   },
+   "allowed_param_keys": [
+    "b"
+   ],
+   "survey_schema": {
+    "fields": [
+     {
+      "name": "c"
+     }
+    ]
+   },
+   "want": []
+  },
+  {
+   "default_params": {
+    "ansible_b": 1
+   },
+   "allowed_param_keys": [
+    "ansible_a"
+   ],
+   "survey_schema": {},
+   "want": [
+    "ansible_a",
+    "ansible_b"
+   ]
+  }
+ ],
+ "unapproved": [
+  {
+   "extra_vars": {
+    "ansible_host": "x"
+   },
+   "approved": null,
+   "want": [
+    "ansible_host"
+   ]
+  },
+  {
+   "extra_vars": {
+    "ansible_host": "x"
+   },
+   "approved": [
+    "ansible_host"
+   ],
+   "want": []
+  },
+  {
+   "extra_vars": {
+    "ansible_host": "x",
+    "ansible_port": 1
+   },
+   "approved": [
+    "ansible_host"
+   ],
+   "want": [
+    "ansible_port"
+   ]
+  },
+  {
+   "extra_vars": {
+    "a": 1
+   },
+   "approved": null,
+   "want": []
+  },
+  {
+   "extra_vars": {
+    "ansible_host": "x"
+   },
+   "approved": "ansible_host",
+   "want": [
+    "ansible_host"
+   ]
+  },
+  {
+   "extra_vars": {
+    "ansible_host": "x"
+   },
+   "approved": [
+    1,
+    null
+   ],
+   "want": [
+    "ansible_host"
+   ]
+  }
+ ],
+ "decision": [
+  {
+   "params": {
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "s1",
+    "s2"
+   ],
+   "people": [
+    "u1"
+   ],
+   "want": null,
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "s1",
+    "a1"
+   ],
+   "people": [
+    "s1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_user",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [],
+   "people": [
+    "s1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_user",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "gone"
+   ],
+   "people": [
+    "s1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_user",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "nobody"
+   ],
+   "people": [
+    "s1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_user",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h"
+   },
+   "defaults": {},
+   "authors": [
+    "u1"
+   ],
+   "people": [
+    "s1"
+   ],
+   "want": null,
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h"
+   },
+   "defaults": {},
+   "authors": [
+    "s1"
+   ],
+   "people": [
+    "a1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_host",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h"
+   },
+   "defaults": {},
+   "authors": [
+    "s1"
+   ],
+   "people": [],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_host",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h"
+   },
+   "defaults": {},
+   "authors": [
+    "s1"
+   ],
+   "people": [
+    "s1",
+    "u1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_host",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h"
+   },
+   "defaults": {
+    "ansible_host": "other"
+   },
+   "authors": [
+    "s1"
+   ],
+   "people": [
+    "u1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_host",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h",
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "s1"
+   ],
+   "people": [
+    "s2"
+   ],
+   "want": null,
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h",
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "a1"
+   ],
+   "people": [
+    "s2"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_user",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "ansible_host": "h",
+    "ansible_user": "x"
+   },
+   "defaults": {
+    "ansible_user": "x"
+   },
+   "authors": [
+    "s1"
+   ],
+   "people": [
+    "u1"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_host",
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  },
+  {
+   "params": {
+    "a": 1
+   },
+   "defaults": {},
+   "authors": [],
+   "people": [],
+   "want": null,
+   "roles": {
+    "s1": [
+     "superadmin"
+    ],
+    "s2": [
+     "superadmin",
+     "admin"
+    ],
+    "a1": [
+     "admin"
+    ],
+    "u1": [
+     "user"
+    ],
+    "gone": null
+   }
+  }
+ ],
+ "refusal": [
+  {
+   "names": [
+    "ansible_a"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_a"
+  },
+  {
+   "names": [
+    "ansible_0",
+    "ansible_1",
+    "ansible_2",
+    "ansible_3",
+    "ansible_4",
+    "ansible_5",
+    "ansible_6"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_0, ansible_1, ansible_2, ansible_3, ansible_4"
+  },
+  {
+   "names": [
+    "ansible_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "want": "only a superadmin may set Ansible connection variables (ansible_*): ansible_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+ ]
+}

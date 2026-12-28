@@ -12,6 +12,12 @@ from app import _masking
 from app._ssh_exec import run_command as _ssh_run
 
 
+def _caller_headers() -> dict:
+    # Imported on use: tests load this executor by file path, without the app package.
+    from app.credcaller import caller_headers
+    return caller_headers()
+
+
 class RotateSecretExecutor(ActionExecutor):
     name = "rotate_secret"
 
@@ -33,15 +39,18 @@ class RotateSecretExecutor(ActionExecutor):
         if not subject_cred_id:
             return RunResult(ok=False, output="rotate_secret requires subject_credential_id", exit_code=1)
 
-        from app._account_ops import chpasswd_script, host_admin_cred_id, is_privileged, sh_quote, sudo_exec, validate_username
+        from app._account_ops import authorized_keys_script, chpasswd_script, host_admin_cred_id, is_privileged, sudo_exec
 
         async with httpx.AsyncClient(base_url=settings.inventory_service_url, timeout=10) as client:
             tok = mint("automation-service", "inventory-service", settings.service_jwt_secret)
 
-            subj_resp = await client.get(f"/api/v1/internal/credentials/{subject_cred_id}/secret", headers={"X-Service-Token": tok})
+            subj_resp = await client.get(f"/api/v1/internal/credentials/{subject_cred_id}/secret", headers={"X-Service-Token": tok, **_caller_headers()})
             if subj_resp.status_code != 200:
                 return RunResult(ok=False, output=f"subject credential lookup failed: {subj_resp.status_code}", exit_code=1)
             subject = subj_resp.json()
+            # Registered where they are fetched (as _account_ops.get_secret does), so a
+            # host that echoes the old secret or the admin's cannot put it in the output.
+            _masking.register_secret_dict(subject.get("secret") if isinstance(subject, dict) else None)
 
             # Resolve each host + its privileged connection credential (per-host override →
             # shared credential → host's push account).
@@ -53,9 +62,10 @@ class RotateSecretExecutor(ActionExecutor):
                 admin_id = host_cred_map.get(hid) or request.credential_id or await host_admin_cred_id(client, tok, hid)
                 admin = None
                 if admin_id:
-                    ar = await client.get(f"/api/v1/internal/credentials/{admin_id}/secret", headers={"X-Service-Token": tok})
+                    ar = await client.get(f"/api/v1/internal/credentials/{admin_id}/secret", headers={"X-Service-Token": tok, **_caller_headers()})
                     if ar.status_code == 200:
                         admin = ar.json()
+                        _masking.register_secret_dict(admin.get("secret") if isinstance(admin, dict) else None)
                 targets.append((resp.json(), admin))
 
         target_user = subject.get("username", "")
@@ -101,13 +111,9 @@ class RotateSecretExecutor(ActionExecutor):
                 )
                 pk = load_ssh_private_key(new_secret["private_key"].encode(), password=None)
                 pub = pk.public_key().public_bytes(Encoding.OpenSSH, PublicFormat.OpenSSH).decode()
-                _ssh_dir = sh_quote(f"/home/{validate_username(target_user)}/.ssh")
-                _keys = sh_quote(f"/home/{target_user}/.ssh/authorized_keys")
-                script = (
-                    f"mkdir -p {_ssh_dir} && chmod 700 {_ssh_dir}\n"
-                    f"printf '%s\\n' {sh_quote(pub)} > {_keys}\n"
-                    f"chown -R {sh_quote(f'{target_user}:{target_user}')} {_ssh_dir}\n"
-                )
+                # Written by the account itself (temp file + rename), never by root
+                # inside a directory the account controls.
+                script = authorized_keys_script(target_user, pub, replace=True)
 
             _cmd, _stdin = sudo_exec(admin_cred, script)
             exit_code, stdout, stderr = await _ssh_run(
@@ -144,7 +150,7 @@ class RotateSecretExecutor(ActionExecutor):
             upd_resp = await client.put(
                 f"/api/v1/internal/credentials/{subject_cred_id}/secret",
                 json={"secret": new_secret},
-                headers={"X-Service-Token": tok},
+                headers={"X-Service-Token": tok, **_caller_headers()},
             )
             if upd_resp.status_code not in (200, 204):
                 await publish_line(f"[warn] secret rotated on hosts but DB update failed: {upd_resp.status_code}")

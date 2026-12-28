@@ -6,7 +6,7 @@
         <div class="admin-nav-header">
           <div class="admin-nav-heading">
             <div class="admin-nav-title">Settings</div>
-            <div class="admin-nav-subtitle">Zabbix integration, platform health, security, housekeeping and audit logs</div>
+            <div class="admin-nav-subtitle">Platform configuration</div>
           </div>
         </div>
 
@@ -60,24 +60,31 @@ import LogBackendAdmin from './admin/LogBackendAdmin.vue'
 import MailSettingsAdmin from './admin/MailSettingsAdmin.vue'
 import AuditAdmin from './admin/AuditAdmin.vue'
 import { useAuthStore } from '@/stores/auth'
-import { groupsFor } from '@/config/adminSections'
+import { groupsFor, SECTIONS, pathOf } from '@/config/adminSections'
 
 const route = useRoute()
 const auth = useAuthStore()
 const section = computed(() => route.params.section as string)
 const isEmbedded = window.self !== window.top
 
+// The main sidebar's pinned "System health" item is this same page
+// (/settings/health). Listing it here too gave one page two doors, so the
+// sub-nav drops it — except when embedded, where AppShell hides the sidebar and
+// this nav is the only way to reach it. The route itself is unchanged.
+const SIDEBAR_OWNED = new Set(['/settings/health'])
+
 // Same shared registry as AppShell and AdminView. Embedded (Zabbix iframe) mode
 // passes `true` so this nav also lists the Admin sections — otherwise an iframe
 // user who reached Settings would have no way back, since AppShell hides both
 // the sidebar and the topbar there.
-const GROUPS = computed(() => groupsFor('settings', isEmbedded))
+const GROUPS = computed(() =>
+  groupsFor('settings', isEmbedded)
+    .map(g => ({ ...g, tabs: isEmbedded ? g.tabs : g.tabs.filter(t => !SIDEBAR_OWNED.has(t.to)) }))
+    .filter(g => g.tabs.length),
+)
 
+// From the registry, not GROUPS, so a page reached from the sidebar still gets its heading.
 const activeLabel = computed(() => {
-  for (const g of GROUPS.value) {
-    const hit = g.tabs.find(t => t.to === route.path)
-    if (hit) return hit.label
-  }
-  return ''
+  return SECTIONS.find(s => pathOf(s) === route.path)?.label ?? ''
 })
 </script>

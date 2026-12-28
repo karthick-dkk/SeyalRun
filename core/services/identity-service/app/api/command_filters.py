@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import log_action
 from ..database import get_session
-from ..deps import require_admin, require_service_token
+from ..deps import current_user_id, require_admin, require_service_token
 from ..models import ZACommandFilter, ZACommandGroup
 from ..schemas import CommandFilterCreate, CommandFilterOut, CommandGroupCreate, CommandGroupOut
 
@@ -15,7 +15,7 @@ router = APIRouter(tags=["command-filters"], dependencies=[Depends(require_servi
 
 # ── Command Groups ───────────────────────────────────────────────────────────
 
-@router.get("/command-groups", response_model=list[CommandGroupOut])
+@router.get("/command-groups", response_model=list[CommandGroupOut], dependencies=[Depends(current_user_id)])
 async def list_command_groups(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZACommandGroup))
     return result.scalars().all()
@@ -58,7 +58,7 @@ async def delete_command_group(group_id: str, session: AsyncSession = Depends(ge
 
 # ── Command Filters (SSH ACL) ────────────────────────────────────────────────
 
-@router.get("/command-filters", response_model=list[CommandFilterOut])
+@router.get("/command-filters", response_model=list[CommandFilterOut], dependencies=[Depends(current_user_id)])
 async def list_command_filters(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(ZACommandFilter))
     return result.scalars().all()

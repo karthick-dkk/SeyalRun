@@ -1,0 +1,20 @@
+{"fn": "is_admin_role", "args": ["admin"], "ok": true, "post": true}
+{"fn": "is_admin_role", "args": ["superadmin"], "ok": true, "post": true}
+{"fn": "is_admin_role", "args": ["Admin"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [""], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [null], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["user"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["operator"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": [" admin"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["admin\n"], "ok": false, "post": true}
+{"fn": "is_admin_role", "args": ["root"], "ok": false, "post": true}
+{"fn": "waiver", "args": [[]], "ok": {"approval": "not required (requested by an admin)", "skipped": []}, "post": true}
+{"fn": "waiver", "args": [["a"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a"]}, "post": true}
+{"fn": "waiver", "args": [["a", "b", "a"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a", "b"]}, "post": true}
+{"fn": "waiver", "args": [["production host", "template requires approval", "production host"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["production host", "template requires approval"]}, "post": true}
+{"fn": "waiver", "args": ["abc"], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a", "b", "c"]}, "post": true}
+{"fn": "waiver", "args": [["é", "é"]], "ok": {"approval": "not required (requested by an admin)", "skipped": ["é"]}, "post": true}
+{"fn": "waiver", "args": [[1, 1, 2]], "ok": {"approval": "not required (requested by an admin)", "skipped": [1, 2]}, "post": true}
+{"fn": "waiver", "args": [{"a": 1, "b": 2}], "ok": {"approval": "not required (requested by an admin)", "skipped": ["a", "b"]}, "post": true}
+{"fn": "waiver", "args": [null], "error": "TypeError: 'NoneType' object is not iterable", "post": true}
+{"fn": "waiver", "args": [5], "error": "TypeError: 'int' object is not iterable", "post": true}

@@ -477,8 +477,23 @@ a.tab { color: var(--muted); }
 .modal { box-shadow: var(--shadow); border-radius: 12px; }
 .modal-overlay { background: rgba(10, 16, 24, .55); }
 .admin-nav { background: var(--surface); }
-.admin-nav-item.active { background: var(--hover); }
-.admin-nav-item.active::before { background: var(--primary); }
+/* Settings/Admin sub-nav: matches the main sidebar (AppShell .nav) — subtle fill, thin
+   primary bar on the panel edge, icon in --link; inset ring for keyboard focus only. */
+.admin-nav-item { box-sizing: border-box; height: 34px; padding: 0 12px; font-weight: 500; color: var(--muted); transition: background-color .12s ease, color .12s ease; }
+.admin-nav-item-icon { display: inline-flex; color: var(--faint); }
+.admin-nav-item-icon svg { width: 16px; height: 16px; }
+.admin-nav-item:hover { background: var(--hover); }
+.admin-nav-item:hover .admin-nav-item-icon { color: var(--muted); }
+.admin-nav-item.active { background: var(--hover); color: var(--text); font-weight: 600; }
+.admin-nav-item.active .admin-nav-item-icon { color: var(--link); }
+.admin-nav-item.active::before { background: var(--primary); top: 7px; bottom: 7px; border-radius: 0 2px 2px 0; }
+.admin-nav-item:focus { outline: none; }
+.admin-nav-item:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; box-shadow: none; }
+.admin-nav-header { padding: 0 20px 6px; }
+.admin-nav-title { font-size: 16px; letter-spacing: -.01em; }
+.admin-nav-subtitle { color: var(--faint); margin-top: 1px; }
+.admin-nav-group-label { font-size: 10.5px; font-weight: 600; letter-spacing: .09em; color: var(--faint); padding: 16px 20px 6px; }
+.admin-nav-group { display: flex; flex-direction: column; gap: 1px; margin-bottom: 0; }
 .stat-card { border-radius: 10px; }
 .jobs-summary { gap: 14px; }
 

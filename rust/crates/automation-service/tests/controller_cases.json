@@ -1,0 +1,506 @@
+{
+ "runs_on_controller": [
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": true
+   },
+   "script_content": "id",
+   "want": true
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": 1
+   },
+   "script_content": "id",
+   "want": true
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": "yes"
+   },
+   "script_content": "id",
+   "want": true
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": false
+   },
+   "script_content": "id",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": 0
+   },
+   "script_content": "id",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "run_local": ""
+   },
+   "script_content": "id",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {},
+   "script_content": "ssh localhost; echo hosts: localhost",
+   "want": false
+  },
+  {
+   "action_type": "bash_script",
+   "default_params": {
+    "inline_script": "id"
+   },
+   "script_content": "",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {
+    "run_local": true
+   },
+   "script_content": "- hosts: all\n",
+   "want": true
+  },
+  {
+   "action_type": "account_push",
+   "default_params": {
+    "run_local": true
+   },
+   "script_content": "",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: localhost\n  tasks:\n    - command: id\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: 'localhost'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts:   \"127.0.0.1\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- HOSTS: LocalHost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  connection: local\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  vars:\n    ansible_connection: local\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - command: id\n     delegate_to: localhost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - command: id\n     delegate_to: 127.0.0.1\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - local_action: command id\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - command: id\n     delegate_to: db01\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: localhosts_group\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - debug:\n       msg: 'connection: locally sourced'\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n   - debug: msg='my_local_action_x'\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "",
+   "want": false
+  },
+  {
+   "action_type": "chain",
+   "default_params": {},
+   "script_content": "- hosts: localhost\n  tasks:\n    - command: id\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: [web, localhost]\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts:\n    - web\n    - 127.0.0.1\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web,localhost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: 'web:&localhost'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: '::1'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"{{ target }}\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  connection:   'LOCAL'\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  connection: \"{{ c }}\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - block:\n        - command: id\n          delegate_to: [db01, localhost]\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - command: id\n      vars: {ansible_connection: local}\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- {hosts: all, tasks: [{local_action: {module: command, cmd: id}}]}\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- \"hosts\": \"local\\\nhost\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - command: id\n      delegate_to: >-\n        localhost\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks: [\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n--- \n- hosts: web\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  vars:\n    pw: !vault |\n      abc\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - ? [a, b]\n      : c\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web:!localhost\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: all\n  tasks:\n    - name: 'hosts: localhost is not used here'\n      ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  tasks:\n    - debug:\n        msg: local\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  vars:\n    connection_name: local\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "# only a comment\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  gather_facts: false\n  tasks:\n    - command: uptime\n      delegate_to: db01,db02\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: ansible.builtin.local\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  vars:\n    ansible_connection: Ansible.Builtin.Local\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  tasks:\n    - ping:\n      vars:\n        ansible_connection: community.general.local\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: ansible.builtin.ssh\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: local.ssh\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  connection: ansible.netcommon.network_cli\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"localhost[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"127.0.0.1[0:1]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"web[0],LocalHost[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"all[0]\"\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"web[0:2]\"\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"web[1:],db[0]\"\n  tasks:\n    - ping:\n",
+   "want": false
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: web\n  tasks:\n    - ping:\n      delegate_to: \"localhost[0]\"\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts:\n    - web\n    - \"127.0.0.1[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  },
+  {
+   "action_type": "ansible_playbook",
+   "default_params": {},
+   "script_content": "- hosts: \"&localhost[0]\"\n  tasks:\n    - ping:\n",
+   "want": true
+  }
+ ],
+ "authors": [
+  {
+   "created_by": "u1",
+   "editor_ids": [
+    "u1",
+    "u2"
+   ],
+   "roles": {
+    "u1": [
+     "superadmin"
+    ],
+    "u2": [
+     "superadmin",
+     "user"
+    ]
+   },
+   "want": [
+    "u1",
+    "u2"
+   ],
+   "warn": false
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": [
+    "u2",
+    "u1",
+    "u2"
+   ],
+   "roles": {
+    "u1": [
+     "superadmin"
+    ],
+    "u2": [
+     "admin"
+    ]
+   },
+   "want": [
+    "u1",
+    "u2"
+   ],
+   "warn": true
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": null,
+   "roles": {
+    "u1": null
+   },
+   "want": [
+    "u1"
+   ],
+   "warn": true
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": [],
+   "roles": {},
+   "want": [
+    "u1"
+   ],
+   "warn": true
+  },
+  {
+   "created_by": null,
+   "editor_ids": [],
+   "roles": {},
+   "want": [],
+   "warn": true
+  },
+  {
+   "created_by": "",
+   "editor_ids": [
+    "",
+    "u3"
+   ],
+   "roles": {
+    "u3": [
+     "superadmin"
+    ]
+   },
+   "want": [
+    "u3"
+   ],
+   "warn": false
+  },
+  {
+   "created_by": "u1",
+   "editor_ids": "u2",
+   "roles": {
+    "u1": [
+     "support"
+    ]
+   },
+   "want": [
+    "u1"
+   ],
+   "warn": true
+  }
+ ]
+}

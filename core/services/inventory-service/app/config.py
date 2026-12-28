@@ -25,6 +25,23 @@ class Settings(BaseSettings):
     inventory_db_name: str = "seyalrun_inventory"
 
     service_jwt_secret: str = ""
+    # Public half of api-gateway's key: X-User-* headers are trusted only when
+    # signed with it (libs/servicetoken/gateway.py). Empty = user requests refused.
+    gateway_signing_pub: str = ""
+    # Ed25519 key that signs this service's calls to automation-service's /internal
+    # endpoints (libs/servicetoken/signed.py). Only inventory-service holds it.
+    inventory_signing_key: str = ""
+    # Signs identity-service's calls to inventory's vault field API. Only these two
+    # services hold it (core/libs/secrets/scope.py); empty = the field API refuses.
+    vault_field_secret: str = ""
+    # Public halves of the per-service Ed25519 keys that sign calls to the
+    # credential secret route (libs/servicetoken/signed.py). Not secret; empty =
+    # that service is refused.
+    automation_signing_pub: str = ""
+    terminal_signing_pub: str = ""
+    posture_signing_pub: str = ""
+    zabbix_signing_pub: str = ""
+    identity_signing_pub: str = ""
 
     za_vault_password: str = ""
     za_vault_salt: str = ""

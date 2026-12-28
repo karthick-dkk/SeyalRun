@@ -1,0 +1,22 @@
+[package]
+name = "mcp-server"
+edition.workspace = true
+version.workspace = true
+description = "Rust port of core/services/mcp-server: MCP (JSON-RPC 2.0 over HTTP) front door that forwards the caller's PAT to api-gateway"
+
+[dependencies]
+sr-modules = { path = "../sr-modules" }
+sr-mcpsettings = { path = "../sr-mcpsettings" }
+sr-pyjson = { path = "../sr-pyjson" }
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = "1"
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order", "unbounded_depth"] }
+chrono = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+[dev-dependencies]
+sr-apiscopes = { path = "../sr-apiscopes" }
+tower = { version = "0.5", features = ["util"] }

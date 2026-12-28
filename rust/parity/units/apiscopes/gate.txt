@@ -1,0 +1,21 @@
+comparison: exact
+pass  fmt         formatted
+pass  clippy      no warnings
+pass  cargo test  passed
+pass  unsafe      no unsafe code
+pass  lockfile    Cargo.lock matches Cargo.toml
+pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`
+pass  size        24 lines of Rust for 137 lines of Python (0.2x)
+pass  literals    no recorded values written into the port
+pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording; path dependency `sr-apiscopes` (/rustsrc/crates/sr-apiscopes) is read like the port
+pass  spawns      the port starts no other program
+pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes
+pass  error cases the original fails on purpose nowhere
+pass  panics      no unwrap, expect or panic where the original returns an error
+pass  build       built rust/apiscopes-rs/python/apiscopes_rs
+pass  recording   4313 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 4313 and dropped 0
+pass  coverage    the recorded cases ran 90 of the original's 90 lines (100%)
+pass  api         exports required_scope, scope_allows, validate_agent_scopes, has_legacy_scopes
+pass  behavior    4313/4313 recorded cases match
+pass  held-out    198 fresh and 200 perturbed inputs match the original (seed 488251027, 0.3s)
+Gate passed.

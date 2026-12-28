@@ -10,7 +10,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
 #     SEYALRUN_HOST=seyalrun.example.com \
-#     SEYALRUN_VERSION=4.0.0 \
+#     SEYALRUN_VERSION=4.2.0 \
 #     SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \
 #     FRAME_ANCESTORS=https://zabbix.example.com \
 #     bash
@@ -224,7 +224,7 @@ info "[3/8] Generating .env..."
 if [[ -f .env ]]; then
   warn ".env already exists — reusing (delete it for a truly fresh install)"
 else
-  cp .env.example .env
+  (umask 077; cp .env.example .env)
   rand_hex() { openssl rand -hex 32; }
   sed -i.bak "s|^JWT_SECRET=.*|JWT_SECRET=$(rand_hex)|" .env
   sed -i.bak "s|^SERVICE_JWT_SECRET=.*|SERVICE_JWT_SECRET=$(rand_hex)|" .env
@@ -261,6 +261,45 @@ else
   esac
 fi
 
+# .env holds the vault key, signing keys and database password: owner only. Runs for a
+# reused .env too, so an upgrade tightens one an older installer left readable. Before
+# the steps below add more secrets to it.
+chmod 600 .env
+
+# Vault field credential (4.1). Fresh AND reused .env: identity-service needs it
+# to open MFA seeds and mail secrets under the master key. Same logic as
+# ops/ensure-vault-field-secret.sh.
+if ! grep -qE '^VAULT_FIELD_SECRET=.+' .env; then
+  if grep -q '^VAULT_FIELD_SECRET=' .env; then
+    sed -i.bak "s|^VAULT_FIELD_SECRET=.*|VAULT_FIELD_SECRET=$(openssl rand -hex 32)|" .env && rm -f .env.bak
+  else
+    printf 'VAULT_FIELD_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+  fi
+  ok "generated VAULT_FIELD_SECRET"
+fi
+
+# Per-service Ed25519 keys for inventory's credential secret route (4.1): each
+# private key goes only to its own service, so a token signed with it proves
+# which service is calling. The public half is always derived from the private
+# one. Same logic as ops/ensure-signing-keys.sh (inline: this script runs standalone).
+_sk_b64() { base64 | tr -d '\n'; }
+_sk_set() {
+  if grep -q "^$1=" .env; then
+    (umask 077; awk -v k="$1" -v v="$2" 'BEGIN{FS=OFS="="} $1==k {print k "=" v; next} {print}' .env > .env.sk) && cat .env.sk > .env && rm -f .env.sk
+  else printf '%s=%s\n' "$1" "$2" >> .env; fi
+}
+for _svc in AUTOMATION TERMINAL IDENTITY INVENTORY ZABBIX POSTURE GATEWAY; do
+  _priv=$(grep -E "^${_svc}_SIGNING_KEY=" .env | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
+  if [[ -z "$_priv" ]] || ! printf '%s' "$_priv" | base64 -d | openssl pkey -inform DER -noout 2>/dev/null; then
+    _priv=$(openssl genpkey -algorithm ed25519 -outform DER | _sk_b64)
+    _sk_set "${_svc}_SIGNING_KEY" "$_priv"
+    ok "generated ${_svc}_SIGNING_KEY"
+  fi
+  _pub=$(printf '%s' "$_priv" | base64 -d | openssl pkey -inform DER -pubout -outform DER | _sk_b64)
+  _cur=$(grep -E "^${_svc}_SIGNING_PUB=" .env | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)
+  [[ "$_cur" == "$_pub" ]] || _sk_set "${_svc}_SIGNING_PUB" "$_pub"
+done
+
 # Redis auth (F-4). Runs for a fresh AND a reused .env, so an in-place upgrade
 # gains a password too; compose refuses to start Redis without one. Same logic
 # as ops/ensure-redis-password.sh (inline because this script runs standalone).
@@ -286,6 +325,9 @@ SEYALRUN_HOST="${SEYALRUN_HOST:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 SEYALRUN_HOST="${SEYALRUN_HOST:-$(hostname -f 2>/dev/null)}"
 SEYALRUN_HOST="${SEYALRUN_HOST:-localhost}"
 mkdir -p tls
+# The key file stays 644 because nginx reads it in its container as an unprivileged user;
+# the directory is what keeps other accounts on this host away from it.
+chmod 700 tls
 if [[ ! -f tls/cert.pem || ! -f tls/key.pem ]]; then
   openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
     -keyout tls/key.pem -out tls/cert.pem \
@@ -406,7 +448,9 @@ else
   # already fetched are kept, so a retry only fetches what is missing.
   pulled=""
   for i in 1 2 3; do
-    if "${COMPOSE[@]}" pull; then pulled=1; break; fi
+    # --profile migrate: the one-shot migrate image sits behind a profile (so `up`
+    # never starts it), and a plain `pull` skips profiled services.
+    if "${COMPOSE[@]}" --profile migrate pull; then pulled=1; break; fi
     warn "image pull attempt ${i} failed — retrying in 10s"
     sleep 10
   done
@@ -450,10 +494,12 @@ info "[7/8] Running migrations..."
 # this script: the container swallows it, bash hits EOF and exits 0 after the
 # migrations, silently skipping the seed and step 8. Every `compose run` here
 # reads from /dev/null for that reason.
+# Migrations run from the seyalrun-migrate image: the service images are
+# distroless Rust binaries with no Python (and so no Alembic) in them.
 run_migration() {
   local svc="$1"
   for i in $(seq 1 10); do
-    if "${COMPOSE[@]}" run --rm --no-deps -T "$svc" python -m alembic upgrade head </dev/null 2>&1 | tail -2; then
+    if "${COMPOSE[@]}" run --rm --no-deps -T migrate "$svc" </dev/null 2>&1 | tail -2; then
       return 0
     fi
     echo "    ${svc} migration attempt ${i} failed — retrying in 3s"
@@ -469,7 +515,9 @@ done
 ok "all migrations applied"
 
 info "Seeding superadmin account..."
-"${COMPOSE[@]}" run --rm --no-deps -T identity-service python -m app.seed </dev/null
+# The service images are distroless (no Python, no shell): the seed, like every
+# console tool below, is a subcommand of the service's own binary.
+"${COMPOSE[@]}" run --rm --no-deps -T --entrypoint /identity-service identity-service --seed </dev/null
 ok "superadmin ready"
 
 # ── Step 8: bring the full stack up ───────────────────────────────────────────
@@ -501,7 +549,9 @@ cd "${INSTALL_DIR}"
 COMPOSE=(${COMPOSE[@]})
 # compose exec wants a terminal unless told otherwise; shares piped in have none.
 TTY=""; [[ -t 0 ]] || TTY="-T"
-vaultctl() { "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vaultctl "\$@"; }
+# The service images are distroless: the console tools are subcommands of the
+# service binaries (/inventory-service vaultctl|vault-rewrap, /identity-service modulesctl).
+vaultctl() { "\${COMPOSE[@]}" exec \$TTY inventory-service /inventory-service vaultctl "\$@"; }
 cmd="\${1:-}"
 case "\$cmd" in
   start)   "\${COMPOSE[@]}" up -d ;;
@@ -510,7 +560,7 @@ case "\$cmd" in
   status|ps) "\${COMPOSE[@]}" ps
              echo ""
              # vaultctl exits 3 for "sealed": a state it has already printed, not a failure.
-             rc=0; "\${COMPOSE[@]}" exec -T inventory-service python -m app.vaultctl status 2>/dev/null || rc=\$?
+             rc=0; "\${COMPOSE[@]}" exec -T inventory-service /inventory-service vaultctl status 2>/dev/null || rc=\$?
              [[ \$rc -eq 0 || \$rc -eq 3 ]] || echo "vault: state unknown (inventory-service is not running)" ;;
   # Recovery shares are typed at a hidden prompt (or piped on stdin, one per
   # line). They are never taken as arguments: those show in ps and shell history.
@@ -518,12 +568,12 @@ case "\$cmd" in
   vault)   shift
            case "\${1:-}" in
              status|init|unseal|seal) vaultctl "\$@" ;;
-             rewrap) shift; "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap "\$@" ;;
-             forget) "\${COMPOSE[@]}" exec \$TTY inventory-service python -m app.vault_rewrap --forget-sealed-key ;;
+             rewrap) shift; "\${COMPOSE[@]}" exec \$TTY inventory-service /inventory-service vault-rewrap "\$@" ;;
+             forget) "\${COMPOSE[@]}" exec \$TTY inventory-service /inventory-service vault-rewrap --forget-sealed-key ;;
              *) echo "usage: \$0 vault {status|init [--shares=N --threshold=K]|unseal|seal|rewrap [--dry-run|--verify-only|--confirm-backup]|forget}"; exit 1 ;;
            esac ;;
   # Module switches (Admin > Modules): list | on <module> --reason "..." | off <module> --reason "..."
-  modules) shift; "\${COMPOSE[@]}" exec -T identity-service python -m app.modulesctl "\$@" ;;
+  modules) shift; "\${COMPOSE[@]}" exec -T identity-service /identity-service modulesctl "\$@" ;;
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
   update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;

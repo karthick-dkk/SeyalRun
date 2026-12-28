@@ -6,10 +6,19 @@ like _lockout and the other security-invariant modules.
 
 from __future__ import annotations
 
+import secrets
+
 MIN_LENGTH = 8
 
 # The shipped default — a new password may never be (or trivially contain) it.
 DEFAULT_SEED_PASSWORD = "seyalrun"
+
+
+def generate_initial_password() -> str:
+    """A one-time password for an account somebody else creates (the Zabbix sync):
+    144 random bits, unique per account, never the shipped default. The account
+    still has must_change_password set."""
+    return secrets.token_urlsafe(18)
 
 
 def validate_new_password(username: str, current_password: str, new_password: str) -> str | None:

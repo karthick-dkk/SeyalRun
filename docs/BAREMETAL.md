@@ -28,10 +28,10 @@ runtime, so the system's Python version does not matter.
 
 ```
 # Debian / Ubuntu
-sudo apt install ./seyalrun_4.0.0_amd64.deb
+sudo apt install ./seyalrun_4.2.0_amd64.deb
 
 # RHEL / Rocky / AlmaLinux
-sudo dnf install ./seyalrun-4.0.0-1.x86_64.rpm
+sudo dnf install ./seyalrun-4.2.0-1.x86_64.rpm
 
 sudo seyalrunctl setup
 ```
@@ -66,7 +66,7 @@ replaces existing secrets.
 |---|---|
 | `/opt/seyalrun` | Program files (read-only): Python runtime, services, dependencies |
 | `/usr/share/seyalrun/frontend` | The web UI, served by nginx |
-| `/etc/seyalrun/seyalrun.env` | All settings and secrets, including the vault key (`root:seyalrun`, 0640) |
+| `/etc/seyalrun/seyalrun.env` | All settings and secrets, including the vault key (`root:root`, 0600; systemd reads it and gives each service only its own secrets) |
 | `/etc/seyalrun/tls/` | Certificate and key nginx serves |
 | `/var/log/seyalrun/` | Service logs (JSON lines); also in the journal |
 | `/var/lib/seyalrun/` | Data the services keep on disk (posture feeds and uploads) |
@@ -115,6 +115,15 @@ too: deleting the vault key would make every stored password unreadable.
   its memory or the token that authorises `seyalrunctl unseal`.
 - Unlike the container install, every service shares this machine's loopback
   interface. Do not run untrusted software on the same host.
+- Playbooks and scripts started by `automation-service` get a small fixed environment
+  (`PATH`, `HOME`, locale, `TMPDIR`, `PYTHONPATH`, CA bundle paths) and none of the
+  service's settings or secrets. If a controller-side task needs another variable (a
+  proxy, say), name it in `AUTOMATION_EXEC_ENV_PASSTHROUGH` (comma separated) in the
+  service's environment; names that look like secrets are ignored there. The service
+  also marks itself non-dumpable so such a process cannot read its environment through
+  `/proc`. This covers `automation-service` only: a template that runs on this machine
+  still runs as `seyalrun`, the user of the other services, which is why only a
+  superadmin may save one.
 - SELinux: `setup` turns on `httpd_can_network_connect` so that nginx may reach
   the local services. This path was not exercised by the automated tests, which
   run in containers where SELinux is off; check it on your first RHEL install.
@@ -127,7 +136,7 @@ too: deleting the vault key would make every stored password unreadable.
 ## Building the packages
 
 ```
-packaging/build.sh 4.0.0            # needs Docker; output in dist/
+packaging/build.sh 4.2.0            # needs Docker; output in dist/
 packaging/test-install.sh           # installs them on four distributions
 ```
 

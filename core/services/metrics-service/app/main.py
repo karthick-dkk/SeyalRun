@@ -78,7 +78,14 @@ def _require_service_token(x_service_token: str = Header(default="", alias="X-Se
         raise HTTPException(status_code=401, detail="invalid service token")
 
 
-@app.get("/api/v1/metrics/dashboard")
+def _require_user(x_user_id: str = Header(default="", alias="X-User-Id")) -> str:
+    """X-User-Id survives only when api-gateway signed it (libs/servicetoken/gateway.py)."""
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="a signed-in user is required")
+    return x_user_id
+
+
+@app.get("/api/v1/metrics/dashboard", dependencies=[Depends(_require_user)])
 async def dashboard(token: dict = Depends(_require_service_token)):
     ttl = settings.dashboard_cache_ttl_seconds
     if _dash_cache["data"] is not None and (time.monotonic() - _dash_cache["ts"]) < ttl:
@@ -254,3 +261,11 @@ async def health():
 @app.get("/metrics")
 async def metrics():
     return _metrics.snapshot()
+
+
+# X-User-* headers are trusted only when api-gateway signed them
+# (libs/servicetoken/gateway.py). Added last, so it is the outermost middleware
+# and every other one sees the rebuilt headers.
+from libs.servicetoken.gateway import GatewayIdentity  # noqa: E402
+
+app.add_middleware(GatewayIdentity, service="metrics-service", public_key=lambda: get_settings().gateway_signing_pub)

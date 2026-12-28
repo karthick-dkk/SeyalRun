@@ -14,6 +14,7 @@ import httpx
 from libs.servicetoken import mint
 
 from .config import get_settings
+from libs.servicetoken.signed import AUTOMATION_INTERNAL_AUDIENCE, caller_header
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def fire_security_alert(
         async with httpx.AsyncClient(base_url=settings.automation_service_url, timeout=5.0) as client:
             await client.post(
                 "/api/v1/internal/notifications",
-                headers={"X-Service-Token": token},
+                headers={"X-Service-Token": token, **caller_header("identity-service", AUTOMATION_INTERNAL_AUDIENCE, settings.identity_signing_key)},
                 json={"severity": severity, "title": title, "message": message,
                       "source_type": source_type, "source_id": source_id},
             )

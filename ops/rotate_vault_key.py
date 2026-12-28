@@ -1,162 +1,150 @@
 #!/usr/bin/env python3
-"""Re-encrypts every za_credentials.secret_ciphertext under a new
-ZA_VAULT_PASSWORD/ZA_VAULT_SALT.
+"""Moves every secret stored under the .env vault key (ZA_VAULT_PASSWORD/SALT)
+to a new .env key.
 
 Invoked by ops/rotate-vault-key.sh inside the inventory-service container,
-which already has libs/dbcore and its dependencies (cryptography,
-SQLAlchemy, asyncpg/aiomysql) available.
+which has libs/ and the database drivers. It covers every secret column in BOTH
+databases: the list is libs.vaultkeys.rewrap.LOCATIONS, the same one
+`seyalrunctl vault rewrap` uses (tests/test_vault_rewrap.py keeps it complete).
+Before 4.1 this script had its own list of three credential tables and left
+identity's MFA seeds and mail secrets and the log-backend keys under the old
+key, where they became unreadable once that key was gone.
+
+What happens to a stored secret, by its shape (libs.vaultkeys.rewrap.shape):
+
+  empty          nothing stored                            skipped
+  single         ciphertext straight under the .env key    re-encrypted
+  env            envelope, DEK wrapped by the .env key     DEK re-wrapped; ciphertext untouched
+                                                           (it is under the DEK, not the key)
+  kp1:<other>    DEK wrapped by the sealed vault / Transit not this script's business: left alone
+
+Safe to run again: a value that already opens under the NEW key counts as
+done. Every value is checked to open under the old or the new key before
+anything is written, and everything is read back under the new key at the end.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+from collections import defaultdict
 
 from sqlalchemy import text
 
 from libs.dbcore import build_database_url, decrypt_secret, derive_key, encrypt_secret, make_engine, make_sessionmaker
+from libs.vaultkeys import ENV_PROVIDER
+from libs.vaultkeys.rewrap import LOCATIONS, shape
+
+DB_NAME_VARS = {"inventory": "INVENTORY_DB_NAME", "identity": "IDENTITY_DB_NAME"}
+
+
+class RotationError(RuntimeError):
+    pass
+
+
+def _opens(value: str, key: bytes) -> bool:
+    try:
+        decrypt_secret(value, key)
+        return True
+    except Exception:  # noqa: BLE001 - wrong key or damaged value, either way: no
+        return False
+
+
+def _plan_row(secret: str | None, dek: str | None, old_key: bytes, new_key: bytes) -> str:
+    """'skip' | 'done' | 'single' | 'env'. Raises when the value opens under neither key."""
+    s = shape(secret, dek)
+    if s == "empty":
+        return "skip"
+    if s not in ("single", ENV_PROVIDER):
+        return "skip"  # another provider's row
+    value = secret if s == "single" else dek
+    if _opens(value, new_key):
+        return "done"
+    if _opens(value, old_key):
+        return s
+    raise RotationError("opens under neither the old nor the new key")
+
+
+async def rotate(sessionmakers: dict, old_key: bytes, new_key: bytes, dry_run: bool = False) -> dict:
+    """Rotate every LOCATION. `sessionmakers` maps "inventory"/"identity" to an
+    async sessionmaker. Returns counts per location label."""
+    plans: dict[int, list] = {}
+    report: dict[str, dict[str, int]] = {}
+    # 1. Plan and pre-flight everything, in both databases, before any write.
+    for i, loc in enumerate(LOCATIONS):
+        label = f"{loc.db}.{loc.table}.{loc.secret_col}"
+        async with sessionmakers[loc.db]() as session:
+            rows = (await session.execute(
+                text(f"SELECT {loc.pk} AS pk, {loc.secret_col} AS secret, {loc.dek_col} AS dek FROM {loc.table}")
+            )).all()
+        counts: dict[str, int] = defaultdict(int)
+        todo = []
+        for r in rows:
+            try:
+                kind = _plan_row(r.secret, r.dek, old_key, new_key)
+            except RotationError as exc:
+                raise RotationError(f"{label} row {r.pk}: {exc}; nothing was written") from None
+            counts[kind] += 1
+            if kind in ("single", ENV_PROVIDER):
+                todo.append((r.pk, kind, r.secret, r.dek))
+        plans[i] = todo
+        report[label] = dict(counts)
+        print(f"[*] {label}: " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items())) if rows
+              else f"[*] {label}: no rows")
+    if dry_run:
+        print("[*] DRY_RUN set: no changes written.")
+        return report
+
+    # 2. Write, one transaction per database.
+    for db in ("inventory", "identity"):
+        async with sessionmakers[db]() as session:
+            for i, loc in enumerate(LOCATIONS):
+                if loc.db != db:
+                    continue
+                for pk, kind, secret, dek in plans[i]:
+                    if kind == "single":
+                        sql = f"UPDATE {loc.table} SET {loc.secret_col} = :v WHERE {loc.pk} = :pk"
+                        value = encrypt_secret(decrypt_secret(secret, old_key), new_key)
+                    else:
+                        # The DEK stays the same; only its wrapping moves to the new key.
+                        sql = f"UPDATE {loc.table} SET {loc.dek_col} = :v WHERE {loc.pk} = :pk"
+                        value = encrypt_secret(decrypt_secret(dek, old_key), new_key)
+                    await session.execute(text(sql), {"v": value, "pk": pk})
+            await session.commit()
+
+    # 3. Read everything back on fresh sessions.
+    for loc in LOCATIONS:
+        async with sessionmakers[loc.db]() as session:
+            rows = (await session.execute(
+                text(f"SELECT {loc.pk} AS pk, {loc.secret_col} AS secret, {loc.dek_col} AS dek FROM {loc.table}")
+            )).all()
+        for r in rows:
+            if _plan_row(r.secret, r.dek, old_key, new_key) not in ("skip", "done"):
+                raise RotationError(f"{loc.db}.{loc.table}.{loc.secret_col} row {r.pk} is not under the new key")
+    print("[*] Post-verification OK: every .env-key secret opens under the new key.")
+    return report
 
 
 async def main() -> None:
     db_engine = os.environ["DB_ENGINE"]
-    url = build_database_url(
-        db_engine,
-        os.environ["DB_USER"],
-        os.environ["DB_PASSWORD"],
-        os.environ["DB_HOST"],
-        os.environ["DB_PORT"],
-        os.environ["INVENTORY_DB_NAME"],
-    )
-    engine = make_engine(url, db_engine, os.environ.get("DB_SSLMODE", "require"))
-    sessionmaker = make_sessionmaker(engine)
-
+    engines, makers = [], {}
+    for db, var in DB_NAME_VARS.items():
+        url = build_database_url(db_engine, os.environ["DB_USER"], os.environ["DB_PASSWORD"],
+                                 os.environ["DB_HOST"], os.environ["DB_PORT"], os.environ[var])
+        engine = make_engine(url, db_engine, os.environ.get("DB_SSLMODE", "require"))
+        engines.append(engine)
+        makers[db] = make_sessionmaker(engine)
     old_key = derive_key(os.environ["OLD_ZA_VAULT_PASSWORD"], os.environ["OLD_ZA_VAULT_SALT"])
     new_key = derive_key(os.environ["ZA_VAULT_PASSWORD"], os.environ["ZA_VAULT_SALT"])
-
     dry_run = os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
-
-    # Every table that stores key material wrapped under the KEK must be rotated.
-    # Missing one is silent and permanent: za_credential_history keeps its own
-    # wrapped_dek per archived version (inventory-service/app/models.py:176), and
-    # once the old KEK is discarded no DEK anywhere can unwrap those rows again.
-    # An earlier version of this script rotated only za_credentials and printed
-    # success, quietly orphaning the whole archive.
-    #
-    #   TABLE                    | ENVELOPE ROW (wrapped_dek set) | LEGACY ROW
-    #   -------------------------|--------------------------------|-------------------------
-    #   za_credentials           | rewrap wrapped_dek             | re-encrypt secret_ciphertext
-    #   za_credential_history    | rewrap wrapped_dek             | re-encrypt secret_ciphertext
-    #   za_credential_templates  | rewrap wrapped_dek             | re-encrypt secret_ciphertext
-    #
-    # Envelope rows must NOT have secret_ciphertext touched: it is encrypted under
-    # the per-row DEK, not the KEK, so decrypting it with the KEK raises InvalidTag.
-    # za_credential_templates carries an envelope-encrypted seed secret too (see
-    # its model docstring). Omitting a table that holds wrapped secrets makes
-    # those rows undecryptable at the next KEK rotation — R-6's exact shape.
-    TABLES = ("za_credentials", "za_credential_history", "za_credential_templates")
-
-    async with sessionmaker() as session:
-        plan: dict[str, dict] = {}
-        for table in TABLES:
-            rows = (
-                await session.execute(
-                    text(f"SELECT id, secret_ciphertext, wrapped_dek FROM {table}")
-                )
-            ).all()
-            # Three buckets, not two. za_credential_templates is nullable-secret by
-            # design (a template may carry only defaults), so "no wrapped_dek" no
-            # longer implies "legacy single-KEK row with a secret to re-encrypt".
-            # Bucketing those as legacy would hand decrypt_secret(None) to the
-            # pre-flight and abort a rotation over rows that hold nothing.
-            # A wrapped DEK tagged `kp1:<provider>:` (3.1) is not under the .env key
-            # at all: the sealed vault or an external key service wrapped it. This
-            # script rotates the .env key only, so those rows are not its business;
-            # treating them as env-wrapped would abort the whole run on the first one.
-            foreign = [r for r in rows if r.wrapped_dek and r.wrapped_dek.startswith("kp1:")]
-            rows = [r for r in rows if r not in foreign]
-            if foreign:
-                print(f"[*] {table}: {len(foreign)} row(s) under another key provider — left alone")
-            plan[table] = {
-                "envelope": [r for r in rows if r.wrapped_dek],
-                "legacy": [r for r in rows if not r.wrapped_dek and r.secret_ciphertext],
-                "empty": [r for r in rows if not r.wrapped_dek and not r.secret_ciphertext],
-            }
-            print(
-                f"[*] {table}: {len(rows)} row(s) — "
-                f"{len(plan[table]['envelope'])} envelope, {len(plan[table]['legacy'])} legacy single-KEK"
-                + (f", {len(plan[table]['empty'])} without a secret (skipped)"
-                   if plan[table]["empty"] else "")
-            )
-
-        if dry_run:
-            print("[*] DRY_RUN set — no changes written.")
-            await engine.dispose()
-            return
-
-        # Pre-flight: prove every row is readable under the OLD key before writing
-        # anything. Without this the transaction can fail partway through a large
-        # rotation and, while the rollback keeps the data safe, the operator learns
-        # about an unreadable row only after a long and alarming failure.
-        for table in TABLES:
-            for row in plan[table]["envelope"]:
-                decrypt_secret(row.wrapped_dek, old_key)
-            for row in plan[table]["legacy"]:
-                decrypt_secret(row.secret_ciphertext, old_key)
-        total = sum(len(v["envelope"]) + len(v["legacy"]) for v in plan.values())
-        print(f"[*] Pre-flight OK — all {total} row(s) decrypt under the old key.")
-
-        rewrapped = reencrypted = 0
-        for table in TABLES:
-            # EnvKeyProvider stores the DEK as AES-GCM over its base64 text, so this
-            # decrypts to that base64 string and re-encrypts the same string under
-            # the new KEK. The DEK itself is unchanged, which is the whole point of
-            # the hierarchy: only small blobs move, never the credential ciphertext.
-            for row in plan[table]["envelope"]:
-                dek_b64 = decrypt_secret(row.wrapped_dek, old_key)
-                await session.execute(
-                    text(f"UPDATE {table} SET wrapped_dek = :wd WHERE id = :row_id"),
-                    {"wd": encrypt_secret(dek_b64, new_key), "row_id": row.id},
-                )
-                rewrapped += 1
-
-            for row in plan[table]["legacy"]:
-                plaintext = decrypt_secret(row.secret_ciphertext, old_key)
-                await session.execute(
-                    text(f"UPDATE {table} SET secret_ciphertext = :ct WHERE id = :row_id"),
-                    {"ct": encrypt_secret(plaintext, new_key), "row_id": row.id},
-                )
-                reencrypted += 1
-
-        await session.commit()
-
-    # Post-verification on a fresh session: read every row back and confirm it
-    # decrypts under the NEW key. "Rotation complete" is only trustworthy if
-    # something actually checked, rather than assuming the writes were correct.
-    async with sessionmaker() as session:
-        verified = 0
-        for table in TABLES:
-            rows = (
-                await session.execute(
-                    text(f"SELECT id, secret_ciphertext, wrapped_dek FROM {table}")
-                )
-            ).all()
-            for row in rows:
-                if row.wrapped_dek and row.wrapped_dek.startswith("kp1:"):
-                    continue   # another provider's row, untouched above
-                if row.wrapped_dek:
-                    decrypt_secret(row.wrapped_dek, new_key)
-                elif row.secret_ciphertext:
-                    decrypt_secret(row.secret_ciphertext, new_key)
-                else:
-                    continue   # defaults-only template — nothing encrypted to verify
-                verified += 1
-        print(f"[*] Post-verification OK — all {verified} row(s) decrypt under the new key.")
-
-    await engine.dispose()
-    print(
-        f"[OK] Rotation complete across {len(TABLES)} table(s): "
-        f"{rewrapped} DEK(s) re-wrapped, {reencrypted} secret(s) re-encrypted."
-    )
+    try:
+        report = await rotate(makers, old_key, new_key, dry_run)
+    finally:
+        for e in engines:
+            await e.dispose()
+    if not dry_run:
+        moved = sum(c.get("single", 0) + c.get(ENV_PROVIDER, 0) for c in report.values())
+        print(f"[OK] Rotation complete across {len(LOCATIONS)} secret column(s): {moved} value(s) moved.")
 
 
 if __name__ == "__main__":

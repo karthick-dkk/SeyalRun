@@ -15,10 +15,30 @@ from app._approval import PRODUCTION, TEMPLATE, WAIVER_PARAM, caller_waiver, wit
 from app._attribution import with_editor
 from app._host_ops import NO_RERUN_ACTIONS
 from app._concurrency import live_run_id
-from app._params import ParamNotAllowedError, filter_caller_params, template_code_params
+from app._controller import SUPERADMIN_ONLY, may_save
+from app._run_authz import (
+    TEMPLATE_RUN_FIELDS,
+    APPROVAL_ADMIN_ONLY,
+    approval_changed,
+    is_admin,
+    RunRefused,
+    authorize_run,
+    chain_legs,
+    step_templates,
+    template_changed,
+    template_leg,
+)
+from app._params import (
+    ParamNotAllowedError,
+    caller_reserved_vars,
+    filter_caller_params,
+    reserved_refusal,
+    template_code_params,
+    template_reserved_vars,
+)
 from app._production_gate import any_production_hosts as _any_production_hosts
 from app.database import get_session
-from app.deps import require_service_token, get_user_id, get_user_role
+from app.deps import require_service_token, require_user, template_reader, get_user_id, get_user_role
 from app.models import ZAJobRun, ZAJobTemplate
 
 router = APIRouter(dependencies=[Depends(require_service_token)])
@@ -115,6 +135,30 @@ def _check_template(action_type: str, default_params: dict | None) -> None:
         raise HTTPException(status_code=400, detail="reserved parameter name(s): " + ", ".join(bad)[:200])
 
 
+def _check_reserved_vars(request: Request, default_params, allowed_param_keys, survey_schema) -> None:
+    """ansible_* names are Ansible's own connection variables (_params.py): a template
+    that sets one, or lets a caller set one, is a superadmin's to save (real role)."""
+    names = template_reserved_vars(default_params, allowed_param_keys, survey_schema)
+    if names and request.headers.get("X-User-Real-Role") != "superadmin":
+        raise HTTPException(status_code=403, detail=reserved_refusal(names))
+
+
+async def _authorize_save(request: Request, session: AsyncSession, user_id: str, tmpl: ZAJobTemplate) -> None:
+    """Whoever saves a template points it at hosts and a credential that a schedule, a
+    trigger, a chain or an admin pressing Run will later use on their word. A non-admin
+    (real role) is held to what they could run themselves right now (_run_authz): a
+    grant on every target host and on every credential the template names there; for a
+    chain, on its steps' too."""
+    leg = template_leg(tmpl)
+    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+    try:
+        await authorize_run(request.headers.get("X-User-Real-Role"), user_id, leg["target_host_ids"], "default",
+                            None, None, pinned_credential_id=leg["pinned_credential_id"], params=leg["params"],
+                            legs=legs, action_type=tmpl.action_type)
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
 class RunPayload(BaseModel):
     params: dict = {}
     target_host_ids: list[str] | None = None
@@ -132,7 +176,7 @@ class RunPayload(BaseModel):
     dry_run: bool = False
 
 
-@router.get("/job-templates")
+@router.get("/job-templates", dependencies=[Depends(template_reader)])
 async def list_templates(
     quick_action: bool | None = None,
     session: AsyncSession = Depends(get_session),
@@ -147,6 +191,7 @@ async def list_templates(
 @router.post("/job-templates", status_code=status.HTTP_201_CREATED)
 async def create_template(
     payload: TemplateCreate,
+    request: Request,
     role: str = Depends(get_user_role),
     user_id: str = Depends(get_user_id),
     session: AsyncSession = Depends(get_session),
@@ -154,7 +199,14 @@ async def create_template(
     if role not in ("superadmin", "admin", "automation"):
         raise HTTPException(status_code=403, detail="automation write access required")
     _check_template(payload.action_type, payload.default_params)
+    # Code that runs on the SeyalRun server itself is a superadmin's to write (real role,
+    # never the write-vouched X-User-Role).
+    if not may_save(request.headers.get("X-User-Real-Role"), payload.action_type,
+                    payload.default_params, payload.script_content):
+        raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
+    _check_reserved_vars(request, payload.default_params, payload.allowed_param_keys, payload.survey_schema)
     tmpl = ZAJobTemplate(**payload.model_dump(), created_by=user_id, editor_ids=[user_id])
+    await _authorize_save(request, session, user_id, tmpl)
     session.add(tmpl)
     await session.commit()
     await session.refresh(tmpl)
@@ -202,7 +254,7 @@ async def import_playbook(
     return {"content": resp.text, "source_url": raw_url}
 
 
-@router.get("/job-templates/{template_id}")
+@router.get("/job-templates/{template_id}", dependencies=[Depends(template_reader)])
 async def get_template(template_id: str, session: AsyncSession = Depends(get_session)):
     tmpl = await session.get(ZAJobTemplate, template_id)
     if tmpl is None:
@@ -214,6 +266,7 @@ async def get_template(template_id: str, session: AsyncSession = Depends(get_ses
 async def update_template(
     template_id: str,
     payload: TemplateUpdate,
+    request: Request,
     role: str = Depends(get_user_role),
     user_id: str = Depends(get_user_id),
     session: AsyncSession = Depends(get_session),
@@ -229,8 +282,22 @@ async def update_template(
         _check_template("", payload.default_params)
     else:
         _check_template(payload.action_type or tmpl.action_type, payload.default_params)
+    before = {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}
     for k, v in changes.items():
         setattr(tmpl, k, v)
+    # Judged on the template as it would be saved: editing one that runs on the SeyalRun
+    # server (its script included) is a superadmin's to do, as creating it is.
+    if not may_save(request.headers.get("X-User-Real-Role"), tmpl.action_type,
+                    tmpl.default_params, tmpl.script_content):
+        raise HTTPException(status_code=403, detail=SUPERADMIN_ONLY)
+    _check_reserved_vars(request, tmpl.default_params, tmpl.allowed_param_keys, tmpl.survey_schema)
+    after = {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}
+    # Switching a template's approval off (or to a weaker approver) is an admin's call.
+    if approval_changed(before, after) and not is_admin(request.headers.get("X-User-Real-Role")):
+        raise HTTPException(status_code=403, detail=APPROVAL_ADMIN_ONLY)
+    # An edit that changes what the template runs or where is the editor's to answer for.
+    if template_changed(before, {k: getattr(tmpl, k) for k in TEMPLATE_RUN_FIELDS}):
+        await _authorize_save(request, session, user_id, tmpl)
     tmpl.editor_ids = with_editor(tmpl.editor_ids, user_id)
     tmpl.updated_at = datetime.now(timezone.utc)
     await session.commit()
@@ -253,7 +320,7 @@ async def delete_template(
     await session.commit()
 
 
-@router.post("/job-templates/{template_id}/run", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/job-templates/{template_id}/run", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(require_user)])
 async def run_template(
     template_id: str,
     payload: RunPayload,
@@ -321,6 +388,12 @@ async def run_template(
 
             params["script_args"] = " ".join(_shlex.quote(str(params.get(f["name"], ""))) for f in survey_fields)
 
+    # An ansible_* name that is not the template's own default was chosen for this run (a
+    # param, a survey answer): a superadmin's to set, whatever the template lets through.
+    chosen = caller_reserved_vars(params, tmpl.default_params)
+    if chosen and request.headers.get("X-User-Real-Role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reserved_refusal(chosen))
+
     # Account operations act on a "subject" account (the user created/rotated/disabled/
     # removed on each host). Fall back to the template's pinned subject credential when the
     # run didn't specify one, so the template editor's "Subject Credential" actually applies.
@@ -343,6 +416,19 @@ async def run_template(
         # pinned credential is the sensible fallback so those templates still run.
         if tmpl.action_type in ("ansible_playbook", "bash_script"):
             eff_credential_id = tmpl.credential_id
+
+    # The same rule as a terminal session (_run_authz): a non-admin needs a grant on every
+    # target host, and on every credential the run will use there: the one they chose, the
+    # template's pinned one in "default" mode, the sudo and subject credentials in params.
+    # A chain reaches its steps' hosts with its steps' credentials: those as well.
+    legs = chain_legs(await step_templates(session, tmpl.chain_steps)) if tmpl.action_type == "chain" else []
+    try:
+        await authorize_run(request.headers.get("X-User-Real-Role"), user_id, target_host_ids,
+                            mode, payload.credential_id, payload.host_credentials,
+                            pinned_credential_id=eff_credential_id, params=params, legs=legs,
+                            action_type=tmpl.action_type)
+    except RunRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
     force_approval = await _any_production_hosts(target_host_ids)
 

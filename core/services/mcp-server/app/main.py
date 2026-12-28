@@ -23,8 +23,14 @@ app = FastAPI(title="SeyalRun MCP Server")
 
 
 def _origin(request: Request) -> str:
-    """Public origin as seen by the client — honour the edge proxy's forwarded
-    headers so the advertised URLs are the external https ones, not the internal."""
+    """Public origin as seen by the client. MCP_PUBLIC_ORIGIN (e.g.
+    https://seyalrun.example.com) pins it so no request header can change the
+    advertised URLs; without it, the edge's forwarded headers are used (the edge
+    sets X-Forwarded-Host itself, replacing any value the client sent)."""
+    import os
+    pinned = os.environ.get("MCP_PUBLIC_ORIGIN", "").rstrip("/")
+    if pinned:
+        return pinned
     proto = request.headers.get("x-forwarded-proto", request.url.scheme)
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
     return f"{proto}://{host}"

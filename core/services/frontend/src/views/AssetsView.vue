@@ -41,12 +41,23 @@
           <option value="seyalrun">SeyalRun</option>
           <option value="zabbix">Zabbix</option>
         </select>
+        <div class="as-cols" ref="colsMenu">
+          <button class="btn" type="button" :aria-expanded="colsOpen" aria-haspopup="true" title="Choose columns" style="font-size:13px;display:inline-flex;align-items:center;gap:6px" @click="colsOpen = !colsOpen">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>Columns
+          </button>
+          <div v-if="colsOpen" class="as-cols-pop" role="menu">
+            <label v-for="c in colOptions" :key="c.key" class="as-cols-opt">
+              <input type="checkbox" :checked="cols[c.key]" @change="setCol(c.key, ($event.target as HTMLInputElement).checked)" /> {{ c.label }}
+            </label>
+            <button type="button" class="as-cols-reset" @click="resetCols">Reset to default</button>
+          </div>
+        </div>
       </div>
 
       <!-- ── Hosts table ──────────────────────────────────────────────────── -->
       <div class="card u-mt-0">
         <div class="empty-cell" v-if="loading">Loading…</div>
-        <table v-else class="table">
+        <div v-else class="as-scroll"><table class="table as-table">
           <thead>
             <tr>
               <th v-if="auth.isAdminOrSupport" style="width:32px">
@@ -55,13 +66,14 @@
               <th style="width:44px"></th>
               <th class="th-sort" @click="toggleSort('name')">Name <span class="sort-arrow" v-if="sortKey==='name'">{{ sortDir===1?'▲':'▼' }}</span></th>
               <th class="th-sort" @click="toggleSort('ip')">Address <span class="sort-arrow" v-if="sortKey==='ip'">{{ sortDir===1?'▲':'▼' }}</span></th>
-              <th>Port</th>
-              <th>Platform</th>
-              <th>Zone</th>
-              <th v-if="auth.isAdminOrSupport">Host Groups</th>
-              <th v-if="auth.isAdminOrSupport" class="th-center">Users</th>
-              <th v-if="auth.isAdminOrSupport" class="th-center">Credentials</th>
-              <th>Status</th>
+              <th v-if="cols.port">Port</th>
+              <th v-if="cols.platform">Platform</th>
+              <th v-if="cols.zone">Zone</th>
+              <th v-if="auth.isAdminOrSupport && cols.groups">Host Groups</th>
+              <th v-if="auth.isAdminOrSupport && cols.tags">Tags</th>
+              <th v-if="auth.isAdminOrSupport && cols.users" class="th-center">Users</th>
+              <th v-if="auth.isAdminOrSupport && cols.creds" class="th-center">Credentials</th>
+              <th v-if="cols.status">Status</th>
               <th v-if="auth.isAdminOrSupport"></th>
             </tr>
           </thead>
@@ -96,35 +108,38 @@
                 </div>
               </td>
               <td><span class="ip-mono">{{ h.ip }}</span></td>
-              <td><span class="ip-mono text-sm">{{ h.port || 22 }}</span></td>
-              <td class="text-muted">
+              <td v-if="cols.port"><span class="ip-mono text-sm">{{ h.port || 22 }}</span></td>
+              <td v-if="cols.platform" class="text-muted">
                 <span v-if="h.host_type === 'gateway'" class="badge badge-blue">Gateway</span>
                 <span v-else>{{ h.os_type === 'windows' ? 'Windows' : 'Linux' }}</span>
               </td>
-              <td>
+              <td v-if="cols.zone">
                 <span v-if="zoneName(h)" class="zone-badge"><span class="zone-badge-icon">⊕</span>{{ zoneName(h) }}</span>
                 <span class="text-muted-sm" v-else>—</span>
               </td>
-              <td v-if="auth.isAdminOrSupport">
+              <td v-if="auth.isAdminOrSupport && cols.groups">
                 <span v-for="g in groupNames(h)" :key="g" class="badge badge-blue" style="margin-right:4px">{{ g }}</span>
                 <span class="text-muted-sm" v-if="!groupNames(h).length">—</span>
-                <div v-if="Object.keys(h.effective_tags || {}).length" style="margin-top:4px">
-                  <TagChips :tags="h.effective_tags" :sources="h.tag_sources" :group-names="groupNameMap" />
-                </div>
               </td>
-              <td v-if="auth.isAdminOrSupport" class="td-center">
+              <td v-if="auth.isAdminOrSupport && cols.tags">
+                <span v-if="Object.keys(h.effective_tags || {}).length" class="as-tagline" :title="tagTitle(h)">
+                  <TagChips :tags="h.effective_tags" :sources="h.tag_sources" :group-names="groupNameMap" />
+                </span>
+                <span v-else class="text-muted-sm">—</span>
+              </td>
+              <td v-if="auth.isAdminOrSupport && cols.users" class="td-center">
                 <button class="count-link" :class="{ 'count-link--zero': !hostAuthzMap.get(h.id)?.length }" @click="openUsersDrawer(h)">
                   <span class="count-link-num">{{ hostAuthzMap.get(h.id)?.length || 0 }}</span>
                   <span class="count-link-label">{{ (hostAuthzMap.get(h.id)?.length || 0) === 1 ? 'user' : 'users' }}</span>
                 </button>
               </td>
-              <td v-if="auth.isAdminOrSupport" class="td-center">
+              <td v-if="auth.isAdminOrSupport && cols.creds" class="td-center">
                 <button class="count-link" :class="{ 'count-link--zero': !hostCredMap.get(h.id)?.length }" @click="openCredsDrawer(h)">
                   <span class="count-link-num">{{ hostCredMap.get(h.id)?.length || 0 }}</span>
                   <span class="count-link-label">{{ (hostCredMap.get(h.id)?.length || 0) === 1 ? 'cred' : 'creds' }}</span>
                 </button>
               </td>
-              <td>
+              <td v-if="cols.status">
                 <span v-if="h.enabled" class="status-ok">Active</span>
                 <span v-else class="status-off">Inactive</span>
               </td>
@@ -138,6 +153,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
         <div class="empty-cell" v-if="!filtered.length && !loading">No hosts found.</div>
         <div style="padding:10px 16px;font-size:13px;color:var(--text2);font-family:var(--font-mono);border-top:1px solid var(--border)">
           {{ hosts.length }} total &nbsp;·&nbsp; {{ hosts.filter(h=>h.enabled).length }} active &nbsp;·&nbsp; {{ hosts.filter(h=>!h.enabled).length }} inactive
@@ -1220,11 +1236,41 @@ function handleEsc(e: KeyboardEvent) {
   if (showAssetDrawer.value) { closeAssetDrawer(); return }
 }
 
-onMounted(() => { load(); window.addEventListener('keydown', handleEsc) })
-onBeforeUnmount(() => window.removeEventListener('keydown', handleEsc))
+// Optional columns, same idea as the Hosts page: Name, Address and the row actions always show;
+// the rest can be hidden, and the choice is kept in this browser. Tags and Port are off by
+// default, because tag chips are what made each row several lines tall.
+const COLS_KEY = 'sr.assets.cols'
+const COL_DEFAULTS = { platform: true, zone: true, groups: true, users: true, creds: true, status: true, port: false, tags: false }
+type ColKey = keyof typeof COL_DEFAULTS
+const cols = reactive<Record<ColKey, boolean>>((() => {
+  try { return { ...COL_DEFAULTS, ...JSON.parse(localStorage.getItem(COLS_KEY) || '{}') } } catch { return { ...COL_DEFAULTS } }
+})())
+const colOptions = computed(() => ([
+  { key: 'port', label: 'Port' }, { key: 'platform', label: 'Platform' }, { key: 'zone', label: 'Zone' }, { key: 'status', label: 'Status' },
+  ...(auth.isAdminOrSupport ? [{ key: 'groups', label: 'Host groups' }, { key: 'tags', label: 'Tags' }, { key: 'users', label: 'Users' }, { key: 'creds', label: 'Credentials' }] : []),
+] as { key: ColKey; label: string }[]))
+const colsOpen = ref(false)
+const colsMenu = ref<HTMLElement | null>(null)
+function setCol(k: ColKey, on: boolean) { cols[k] = on; try { localStorage.setItem(COLS_KEY, JSON.stringify({ ...cols })) } catch { /* private mode */ } }
+function resetCols() { Object.assign(cols, COL_DEFAULTS); try { localStorage.removeItem(COLS_KEY) } catch { /* private mode */ } }
+const tagTitle = (h: { effective_tags?: Record<string, string> }) => Object.entries(h.effective_tags || {}).sort().map(([k, v]) => `${k}=${v}`).join(', ')
+function closeColsOnOutside(e: MouseEvent) { if (colsOpen.value && colsMenu.value && !colsMenu.value.contains(e.target as Node)) colsOpen.value = false }
+
+onMounted(() => { load(); window.addEventListener('keydown', handleEsc); document.addEventListener('click', closeColsOnOutside) })
+onBeforeUnmount(() => { window.removeEventListener('keydown', handleEsc); document.removeEventListener('click', closeColsOnOutside) })
 </script>
 
 <style scoped>
+/* One line per host; long values clip instead of growing the row. */
+.as-scroll { overflow-x: auto; }
+.as-table td { white-space: nowrap; }
+.as-tagline { display: block; max-width: 260px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.as-tagline :deep(.tag-chips) { flex-wrap: nowrap; }
+.as-cols { position: relative; }
+.as-cols-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); display: flex; flex-direction: column; gap: 2px; }
+.as-cols-opt { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
+.as-cols-opt:hover { background: var(--hover); }
+.as-cols-reset { margin-top: 4px; padding: 5px 6px; text-align: left; background: none; border: 0; border-top: 1px solid var(--border); color: var(--link); font-size: 12.5px; cursor: pointer; }
 /* ── Toolbar ──────────────────────────────────────────────────────────────── */
 .assets-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
 

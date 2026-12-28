@@ -1,0 +1,24 @@
+{
+  "_comment": "4.2 review L-3: the address the gateway rate limit is keyed on. Read by core/tests/test_security_review_round3_gateway.py and rust/crates/api-gateway/src/clientip.rs. trusted = addresses and CIDRs of the edge proxy (names are resolved before this point).",
+  "cases": [
+    {"name": "edge proxy names the client", "peer": "172.18.0.5", "header": "203.0.113.9", "trusted": ["172.18.0.5"], "want": "203.0.113.9"},
+    {"name": "header from an untrusted peer is ignored", "peer": "172.18.0.9", "header": "203.0.113.9", "trusted": ["172.18.0.5"], "want": "172.18.0.9"},
+    {"name": "no trusted proxies: always the peer", "peer": "172.18.0.5", "header": "203.0.113.9", "trusted": [], "want": "172.18.0.5"},
+    {"name": "trusted peer, no header", "peer": "172.18.0.5", "header": "", "trusted": ["172.18.0.5"], "want": "172.18.0.5"},
+    {"name": "trusted peer, header is not an address", "peer": "172.18.0.5", "header": "evil:anon", "trusted": ["172.18.0.5"], "want": "172.18.0.5"},
+    {"name": "trusted peer, header is a list", "peer": "172.18.0.5", "header": "1.2.3.4, 5.6.7.8", "trusted": ["172.18.0.5"], "want": "172.18.0.5"},
+    {"name": "surrounding blanks are dropped", "peer": "172.18.0.5", "header": " 198.51.100.7 ", "trusted": ["172.18.0.5"], "want": "198.51.100.7"},
+    {"name": "a CIDR of proxies", "peer": "10.1.2.3", "header": "198.51.100.7", "trusted": ["10.1.0.0/16"], "want": "198.51.100.7"},
+    {"name": "outside the CIDR", "peer": "10.2.2.3", "header": "198.51.100.7", "trusted": ["10.1.0.0/16"], "want": "10.2.2.3"},
+    {"name": "/32", "peer": "10.1.2.3", "header": "198.51.100.7", "trusted": ["10.1.2.3/32"], "want": "198.51.100.7"},
+    {"name": "/0 trusts every IPv4 peer", "peer": "10.1.2.3", "header": "198.51.100.7", "trusted": ["0.0.0.0/0"], "want": "198.51.100.7"},
+    {"name": "/0 of the other family does not", "peer": "10.1.2.3", "header": "198.51.100.7", "trusted": ["::/0"], "want": "10.1.2.3"},
+    {"name": "loopback proxy (bare metal)", "peer": "127.0.0.1", "header": "198.51.100.7", "trusted": ["127.0.0.1", "::1"], "want": "198.51.100.7"},
+    {"name": "IPv6 proxy and client", "peer": "fd00::5", "header": "2001:db8::1", "trusted": ["fd00::/8"], "want": "2001:db8::1"},
+    {"name": "IPv6 outside the CIDR", "peer": "fe80::5", "header": "2001:db8::1", "trusted": ["fd00::/8"], "want": "fe80::5"},
+    {"name": "a bad entry trusts nobody", "peer": "172.18.0.5", "header": "203.0.113.9", "trusted": ["172.18.0.5/99", "nonsense", ""], "want": "172.18.0.5"},
+    {"name": "a bad entry beside a good one", "peer": "172.18.0.5", "header": "203.0.113.9", "trusted": ["nonsense", "172.18.0.5"], "want": "203.0.113.9"},
+    {"name": "peer is not an address", "peer": "unknown", "header": "203.0.113.9", "trusted": ["0.0.0.0/0", "::/0"], "want": "unknown"},
+    {"name": "header with a port is not an address", "peer": "172.18.0.5", "header": "203.0.113.9:80", "trusted": ["172.18.0.5"], "want": "172.18.0.5"}
+  ]
+}

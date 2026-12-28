@@ -1,0 +1,8 @@
+[package]
+name = "sr-pyjson"
+edition.workspace = true
+version.workspace = true
+description = "Python-identical json.dumps(sort_keys=True, separators=(',', ':')) so hashes made by Python still verify"
+
+[dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision"] }

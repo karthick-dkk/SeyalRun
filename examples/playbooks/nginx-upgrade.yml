@@ -1,0 +1,344 @@
+# nginx upgrade: distribution nginx (e.g. 1.18) -> a pinned nginx.org release (default 1.21.6).
+#
+# Use it as a SeyalRun job template (Ansible playbook) for patching, or inside a
+# change request. Survey variables, all optional:
+#   nginx_target_version   nginx.org version to install          default 1.21.6
+#   nginx_channel          nginx.org channel: mainline or stable  default: from the
+#                          version (even minor = stable, odd minor = mainline)
+#   nginx_health_url       URL that must answer 2xx/3xx after the upgrade
+#
+# What it does on each host:
+#   1. Installs python3 if missing (minimal images), then gathers facts.
+#   2. Pre-checks: nginx is installed, `nginx -t` passes. Skips hosts already on
+#      the target version.
+#   3. Backs up /etc/nginx and records the installed package versions.
+#   4. Adds the nginx.org repository (signed) and installs the pinned version,
+#      keeping the existing configuration files. Package scripts are not allowed
+#      to restart nginx; the playbook restarts it once, after validation.
+#   5. Removes module includes left behind by the distribution's module packages
+#      (they are not binary compatible with the nginx.org build).
+#   6. Restores the host's own configuration (the package can replace
+#      nginx.conf), validates with `nginx -t`, restarts nginx, and checks the
+#      running version and that the health URL serves the same page as before.
+#   On any failure after the backup it restores /etc/nginx, reinstalls the
+#   previous packages (the distribution's current build of the same release),
+#   restarts nginx and fails the host with the reason.
+#
+# Supports Debian / Ubuntu (apt) and RHEL / Rocky / AlmaLinux 8-9 (dnf).
+# Works with or without systemd (containers start nginx directly).
+
+- name: Prepare host
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install python3 if missing (needed by Ansible modules)
+      ansible.builtin.raw: |
+        set -e
+        command -v python3 >/dev/null 2>&1 && echo present && exit 0
+        if command -v apt-get >/dev/null 2>&1; then
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null
+        elif command -v dnf >/dev/null 2>&1; then
+          dnf -y -q install python3
+        else
+          echo "no supported package manager" >&2; exit 1
+        fi
+        echo installed
+      register: py_bootstrap
+      changed_when: "'installed' in py_bootstrap.stdout"
+
+- name: Upgrade nginx to the pinned nginx.org release
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    nginx_target_version: "1.21.6"
+    nginx_channel: "{{ 'stable' if (nginx_target_version.split('.')[1] | int) is divisibleby 2 else 'mainline' }}"
+    nginx_health_url: "http://127.0.0.1/"
+    backup_dir: "/var/backups/seyalrun-nginx-upgrade"
+    is_debian: "{{ ansible_os_family == 'Debian' }}"
+    is_rhel: "{{ ansible_os_family == 'RedHat' }}"
+  tasks:
+    - name: Refuse unsupported systems
+      ansible.builtin.assert:
+        that: is_debian or is_rhel
+        fail_msg: "Unsupported OS family {{ ansible_os_family }}; this playbook handles Debian/Ubuntu and RHEL-family hosts."
+
+    - name: Read the installed nginx version
+      ansible.builtin.command: nginx -v
+      register: nginx_before
+      changed_when: false
+      failed_when: nginx_before.rc != 0
+
+    - name: Note the current version
+      ansible.builtin.set_fact:
+        nginx_version_before: "{{ nginx_before.stderr | regex_search('nginx/([0-9.]+)', '\\1') | first }}"
+
+    - name: Report hosts already on the target version
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} already runs nginx {{ nginx_version_before }}; nothing to do."
+      when: nginx_version_before == nginx_target_version
+
+    - name: Upgrade
+      when: nginx_version_before != nginx_target_version
+      block:
+        - name: Pre-check the current configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        - name: Record what the health URL serves before the upgrade
+          ansible.builtin.uri:
+            url: "{{ nginx_health_url }}"
+            return_content: true
+            status_code: [200, 201, 204, 301, 302, 304]
+          register: health_before
+
+        - name: Note whether the host has its own conf.d/default.conf
+          ansible.builtin.stat:
+            path: /etc/nginx/conf.d/default.conf
+          register: had_default_conf
+
+        - name: Create the backup directory
+          ansible.builtin.file:
+            path: "{{ backup_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: Back up /etc/nginx
+          ansible.builtin.command: tar -czf {{ backup_dir }}/etc-nginx-{{ nginx_version_before }}.tar.gz -C /etc nginx
+          changed_when: true
+
+        - name: Record the installed nginx packages (Debian)
+          ansible.builtin.shell: >-
+            dpkg-query -W -f='${db:Status-Abbrev} ${Package}=${Version}\n' 'nginx*' 'libnginx-mod-*' 2>/dev/null
+            | awk '$1 ~ /^ii/ {print $2}'
+          register: pkgs_before_deb
+          changed_when: false
+          when: is_debian
+
+        - name: Record the installed nginx packages (RHEL)
+          ansible.builtin.shell: rpm -qa 'nginx*' --qf '%{NAME}-%{VERSION}-%{RELEASE}\n'
+          register: pkgs_before_rpm
+          changed_when: false
+          when: is_rhel
+
+        # Repository ------------------------------------------------------
+        - name: Install repository prerequisites (Debian)
+          ansible.builtin.apt:
+            name: [curl, gnupg, ca-certificates]
+            state: present
+            update_cache: true
+          when: is_debian
+
+        - name: Download the nginx.org signing key (Debian)
+          ansible.builtin.shell: >-
+            curl -fsSL https://nginx.org/keys/nginx_signing.key
+            | gpg --dearmor --yes -o /usr/share/keyrings/nginx-archive-keyring.gpg
+          args:
+            creates: /usr/share/keyrings/nginx-archive-keyring.gpg
+          when: is_debian
+
+        - name: Add the nginx.org repository (Debian)
+          ansible.builtin.copy:
+            dest: /etc/apt/sources.list.d/nginx-org.list
+            mode: "0644"
+            content: >
+              deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg]
+              https://nginx.org/packages/{{ '' if nginx_channel == 'stable' else 'mainline/' }}{{ ansible_distribution | lower }}
+              {{ ansible_distribution_release }} nginx
+          when: is_debian
+
+        - name: Add the nginx.org repository (RHEL)
+          ansible.builtin.yum_repository:
+            name: nginx-org
+            description: nginx.org {{ nginx_channel }} packages
+            baseurl: "https://nginx.org/packages/{{ '' if nginx_channel == 'stable' else 'mainline/' }}centos/$releasever/$basearch/"
+            gpgcheck: true
+            gpgkey: https://nginx.org/keys/nginx_signing.key
+            module_hotfixes: true
+            enabled: true
+          when: is_rhel
+
+        # Install ---------------------------------------------------------
+        - name: Stop package scripts from restarting services (Debian; we restart below)
+          ansible.builtin.copy:
+            dest: /usr/sbin/policy-rc.d
+            mode: "0755"
+            content: "#!/bin/sh\nexit 101\n"
+          when: is_debian
+
+        - name: Install nginx {{ nginx_target_version }} (Debian)
+          ansible.builtin.apt:
+            name: "nginx={{ nginx_target_version }}-1~{{ ansible_distribution_release }}"
+            state: present
+            update_cache: true
+            dpkg_options: force-confold,force-confdef
+          when: is_debian
+
+        - name: Allow service restarts again (Debian)
+          ansible.builtin.file:
+            path: /usr/sbin/policy-rc.d
+            state: absent
+          when: is_debian
+
+        - name: Install nginx {{ nginx_target_version }} (RHEL)
+          ansible.builtin.dnf:
+            name: "nginx-{{ nginx_target_version }}"
+            state: present
+            allowerasing: true
+          when: is_rhel
+
+        # Configuration -----------------------------------------------------
+        # The nginx.org package can replace the distribution's nginx.conf (which
+        # loads sites-enabled), silently swapping the host's sites for the stock
+        # welcome page. Put the host's own configuration back.
+        - name: Restore the host's own configuration over the package defaults
+          ansible.builtin.command: tar -xzf {{ backup_dir }}/etc-nginx-{{ nginx_version_before }}.tar.gz -C /etc
+          changed_when: true
+
+        - name: Remove the package's default site if the host did not have one
+          ansible.builtin.file:
+            path: /etc/nginx/conf.d/default.conf
+            state: absent
+          when: not had_default_conf.stat.exists
+
+        - name: Find distribution module includes
+          ansible.builtin.find:
+            paths: [/etc/nginx/modules-enabled]
+            patterns: "*.conf"
+            file_type: any
+          register: module_links
+
+        - name: Remove distribution module includes (not compatible with the nginx.org build)
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          loop: "{{ module_links.files }}"
+          loop_control:
+            label: "{{ item.path }}"
+
+        - name: Validate the configuration with the new binary
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        # Restart -----------------------------------------------------------
+        - name: Restart nginx (systemd)
+          ansible.builtin.systemd:
+            name: nginx
+            state: restarted
+            enabled: true
+          when: ansible_service_mgr == 'systemd'
+
+        - name: Restart nginx (no init system)
+          ansible.builtin.shell: |
+            if [ -s /run/nginx.pid ] && kill -0 "$(cat /run/nginx.pid)" 2>/dev/null; then
+              nginx -s quit
+              for i in $(seq 1 20); do kill -0 "$(cat /run/nginx.pid 2>/dev/null)" 2>/dev/null || break; sleep 0.5; done
+            fi
+            pkill -x nginx 2>/dev/null || true
+            nginx
+          when: ansible_service_mgr != 'systemd'
+
+        # Post-checks -------------------------------------------------------
+        - name: Check the running version
+          ansible.builtin.command: nginx -v
+          register: nginx_after
+          changed_when: false
+          failed_when: ("nginx/" ~ nginx_target_version) not in nginx_after.stderr
+
+        - name: Health check {{ nginx_health_url }}
+          ansible.builtin.uri:
+            url: "{{ nginx_health_url }}"
+            return_content: true
+            status_code: [200, 201, 204, 301, 302, 304]
+          register: health
+          retries: 5
+          delay: 2
+          until: health.status in [200, 201, 204, 301, 302, 304]
+
+        - name: Check the site serves the same page as before
+          ansible.builtin.assert:
+            that: health.status == health_before.status and health.content == health_before.content
+            fail_msg: "{{ nginx_health_url }} answered differently after the upgrade (status {{ health_before.status }} -> {{ health.status }}); rolling back."
+
+        - name: Report the upgrade
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }}: nginx {{ nginx_version_before }} -> {{ nginx_target_version }}, health check {{ health.status }}"
+
+      rescue:
+        - name: Remove the nginx.org repository (Debian)
+          ansible.builtin.file:
+            path: /etc/apt/sources.list.d/nginx-org.list
+            state: absent
+          when: is_debian
+
+        - name: Keep package scripts from restarting nginx during the rollback (Debian)
+          ansible.builtin.copy:
+            dest: /usr/sbin/policy-rc.d
+            mode: "0755"
+            content: "#!/bin/sh\nexit 101\n"
+          when: is_debian
+
+        # A newer nginx.org build will not be replaced by "install nginx", so take it
+        # out first. Remove (not purge) keeps configuration files.
+        - name: Remove the nginx.org build if it got installed (Debian)
+          ansible.builtin.shell: |
+            v=$(dpkg-query -W -f='${Version}' nginx 2>/dev/null || true)
+            case "$v" in *~*) DEBIAN_FRONTEND=noninteractive apt-get remove -y -q nginx && echo removed ;; esac
+          register: rb_remove
+          changed_when: "'removed' in rb_remove.stdout"
+          when: is_debian
+          ignore_errors: true
+
+        # The exact old build may be gone from the mirror, so reinstall the same
+        # packages at the distribution's current version of that release.
+        - name: Reinstall the previous packages (Debian)
+          ansible.builtin.apt:
+            name: "{{ pkgs_before_deb.stdout_lines | default([]) | map('regex_replace', '=.*$', '') | list }}"
+            state: present
+            update_cache: true
+            dpkg_options: force-confold,force-confdef
+          when: is_debian and (pkgs_before_deb.stdout_lines | default([]) | length > 0)
+          register: rb_install
+          ignore_errors: true
+
+        - name: Allow service restarts again (Debian)
+          ansible.builtin.file:
+            path: /usr/sbin/policy-rc.d
+            state: absent
+          when: is_debian
+
+        - name: Reinstall the previous packages (RHEL)
+          ansible.builtin.dnf:
+            name: "{{ pkgs_before_rpm.stdout_lines | default([]) }}"
+            state: present
+            allow_downgrade: true
+            disablerepo: nginx-org
+          when: is_rhel and (pkgs_before_rpm.stdout_lines | default([]) | length > 0)
+          register: rb_install_rpm
+          ignore_errors: true
+
+        - name: Restore /etc/nginx from the backup
+          ansible.builtin.command: tar -xzf {{ backup_dir }}/etc-nginx-{{ nginx_version_before }}.tar.gz -C /etc
+          ignore_errors: true
+
+        - name: Restart nginx on the previous version
+          ansible.builtin.shell: |
+            if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then systemctl restart nginx
+            else pkill -x nginx 2>/dev/null || true; nginx; fi
+          ignore_errors: true
+
+        - name: Read the version after the rollback
+          ansible.builtin.command: nginx -v
+          register: nginx_rolled_back
+          changed_when: false
+          ignore_errors: true
+
+        - name: Fail this host with the reason
+          ansible.builtin.fail:
+            msg: >-
+              nginx upgrade to {{ nginx_target_version }} failed on {{ inventory_hostname }}:
+              {{ ansible_failed_result.stderr_lines | default([]) | select | first | default(ansible_failed_result.msg | default('see the task output above'), true) }}
+              Rolled back; now running {{ (nginx_rolled_back.stderr | default('') | regex_search('nginx/[0-9.]+')) or 'an unknown version' }}
+              (was nginx/{{ nginx_version_before }}).

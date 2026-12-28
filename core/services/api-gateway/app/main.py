@@ -18,10 +18,12 @@ from libs.securelog import configure_logging
 from libs.pluginbase import AXES
 from libs.servicetoken import mint
 
+from . import clientip
 from . import http as _http
 from . import mcp_gate
 from . import platform_settings
 from . import rbac
+from . import session_gate
 from .collectors import background_metric_refresh
 from .config import get_settings
 from .proxy import filtered_hosts, host_path_target, host_visible, kiosk_filtered_hosts, proxy
@@ -55,12 +57,20 @@ async def _platform_settings_refresh_loop() -> None:
         await asyncio.sleep(40)
 
 
+from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+
+
 async def _load_role_perms() -> None:
     """Fetch role permission documents from identity-service into the RBAC cache."""
     try:
         token = mint("api-gateway", "identity-service", settings.service_jwt_secret)
+        # /roles needs a user; the gateway signs a system identity for its own load.
+        sys_id = {"X-User-Id": "__system__"}
+        headers = {"X-Service-Token": token, **sys_id,
+                   **gateway_identity_header("identity-service", sys_id, settings.gateway_signing_key,
+                                             "GET", "/api/v1/roles")}
         resp = await _http.client.get(f"{settings.identity_service_url}/api/v1/roles",
-                                      headers={"X-Service-Token": token}, timeout=5.0)
+                                      headers=headers, timeout=5.0)
         if resp.status_code == 200:
             rbac.set_role_perms({r["name"]: (r.get("permissions") or {}) for r in resp.json()})
     except Exception as exc:  # noqa: BLE001
@@ -100,6 +110,7 @@ app = FastAPI(title="SeyalRun API Gateway", version="2.0.0", lifespan=lifespan)
 app.include_router(ws_router)
 app.include_router(health_router)
 app.include_router(metrics_router)
+app.add_middleware(clientip.ClientAddress, spec=settings.rate_limit_trusted_proxies)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -125,6 +136,15 @@ _PUBLIC_PATHS = {
 
 _metrics = ServiceMetrics()
 app.middleware("http")(_metrics.middleware)
+
+
+def _require_settled_session(identity: dict) -> None:
+    """The gateway's own authenticated endpoints refuse a session that is still pending a
+    password change, MFA verification or MFA enrolment, exactly like the REST catch-all
+    (nav, session, prefs, touch and logout stay open: the login flow needs them)."""
+    refused = session_gate.refusal(identity, "")
+    if refused:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
 
 
 @app.get("/health")
@@ -156,8 +176,12 @@ async def health():
 async def health_v1():
     """Same as /health, exposed under /api/v1/ so edge-proxy's /api/ location
     gives external callers (and the staging verify script) a single
-    aggregate health check without authentication."""
-    return await health()
+    aggregate health check without authentication.
+
+    Public, so it answers only ok/degraded: the per-component map stays on
+    the internal /health (Docker network only), which monitoring reads."""
+    result = await health()
+    return {"status": result["status"]}
 
 
 @app.get("/metrics")
@@ -219,9 +243,10 @@ async def mcp_policy(request: Request):
     Any authenticated caller may read it; the playbook allowlist is enforced here
     in the gateway and deliberately not disclosed."""
     try:
-        await resolve_identity(request.headers.get("authorization"))
+        identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     current = await platform_settings.mcp_settings()
     if current is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -384,9 +409,10 @@ async def integration_info(request: Request):
     URL/console come from the DB setting (superadmin-editable) or .env; the API token is
     never exposed to the browser."""
     try:
-        await resolve_identity(request.headers.get("authorization"))
+        identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     console, api_url, api_token = await _integration_settings()
     # Only trust a console URL that actually looks like one (guards against a leaked
     # .env.example comment becoming the value); otherwise fall back to the API URL.
@@ -453,6 +479,7 @@ async def integrations_plugins(request: Request):
         identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     roles = identity.get("roles") or [identity.get("role", "user")]
     if not rbac.is_authorized(roles, "GET", "integrations"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden: superadmin only")
@@ -508,6 +535,7 @@ async def admin_attest(request: Request):
         identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
     if "superadmin" not in (identity.get("roles") or [identity.get("role", "user")]):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="superadmin required")
 
@@ -547,9 +575,10 @@ async def admin_attest(request: Request):
 async def admin_health(request: Request):
     """Live health of every SeyalRun service + per-upstream response times (gateway obs)."""
     try:
-        await resolve_identity(request.headers.get("authorization"))
+        identity = await resolve_identity(request.headers.get("authorization"))
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    _require_settled_session(identity)
 
     targets = {
         "api-gateway": None,
@@ -616,12 +645,28 @@ async def gateway(path: str, request: Request):
     return response
 
 
+# Paths the gateway never forwards, whoever asks. internal/ is service-to-service only.
+# auth/sso-init no longer exists in identity-service (4.2 security review C-1: it trusted the
+# peer address, which is this gateway on a bare-metal install); it is refused here as well so
+# an older identity-service behind a newer gateway cannot be reached through it either.
+_NEVER_PROXIED = ("internal", "auth/sso-init")
+
+
+def _never_proxied(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in _NEVER_PROXIED)
+
+
 async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None):
     # Dot segments would let the RBAC/scope check see one path while the
     # upstream (after URL normalisation) serves another. Refuse them outright.
     if any(seg in (".", "..") for seg in path.split("/")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid path")
-    if path == "internal" or path.startswith("internal/"):
+    # An encoded "?" / "#" or a control character decodes into the path: the checks below
+    # would judge one path while the HTTP client forwards a shorter one (it starts the query
+    # at the "?"). Refuse them so authorization sees exactly what is forwarded.
+    if "?" in path or "#" in path or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid path")
+    if _never_proxied(path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
 
     # A module that is switched off does not exist for anyone, signed in or not
@@ -639,40 +684,18 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         ctx["identity"] = identity
 
-        # Forced password rotation: a session minted from default seed credentials
-        # may ONLY change its password (plus the nav probe the login flow calls).
-        if identity.get("pwc") and path not in ("auth/change-password", "auth/nav"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="password change required: POST /api/v1/auth/change-password",
-            )
-
-        # Login-time MFA gate: a session minted with MFA pending may ONLY verify
-        # its code, resend an email OTP, or probe nav — mirrors the pwc block above.
-        if identity.get("mfa_pending") and path not in ("auth/mfa/verify-login", "auth/mfa/resend", "auth/nav"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="MFA verification required: POST /api/v1/auth/mfa/verify-login",
-            )
-
-        # Group-enforced MFA gate: the caller has no mfa_method yet but belongs to a
-        # group that requires one — locked to the enrollment endpoints (not
-        # verify-login, since there's no code to verify yet; enrollment IS the proof).
-        _mfa_enroll_paths = ("auth/mfa/setup", "auth/mfa/setup-email", "auth/mfa/enable", "auth/nav")
-        if identity.get("mfa_setup_required") and path not in _mfa_enroll_paths:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="your group requires MFA: POST /api/v1/auth/mfa/setup",
-            )
+        # Forced password change, then MFA: a half-finished sign-in may only call the
+        # endpoints of the step it is on.
+        refused = session_gate.refusal(identity, path)
+        if refused:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refused)
 
         # Zero-trust: deny anything the caller's roles don't explicitly grant.
         # Exception: group-enforced MFA overrides the role-level "mfa" capability
         # flag (rbac.is_authorized's special-case for these same 3 enrollment paths)
         # — a user forced into MFA by their group may always enroll, regardless of
         # whether their role separately carries the "mfa" flag.
-        _mfa_enforced_bypass = identity.get("mfa_setup_required") and path in (
-            "auth/mfa/setup", "auth/mfa/setup-email", "auth/mfa/enable",
-        )
+        _mfa_enforced_bypass = identity.get("mfa_setup_required") and path in session_gate.MFA_ENROLL_PATHS
         if not _mfa_enforced_bypass and not rbac.is_authorized(
             identity.get("roles") or [identity.get("role", "user")], request.method, path
         ):
@@ -713,7 +736,11 @@ async def _gateway(path: str, request: Request, ctx: dict, mcp_tool: str | None)
             identity.get("roles") or [identity.get("role", "user")], request.method, path.split("/", 1)[0])
 
     client_ip = request.client.host if request.client else "unknown"
-    rate_key = f"{client_ip}:{identity['user_id'] if identity else 'anon'}"
+    # The client's own address, as the edge proxy reports it (review L-3): behind the proxy
+    # every caller has the same peer address, and one bucket for all of them.
+    rate_ip = clientip.client_ip(client_ip, request.headers.get("x-real-ip"),
+                                 await clientip.trusted(settings.rate_limit_trusted_proxies))
+    rate_key = f"{rate_ip}:{identity['user_id'] if identity else 'anon'}"
     # Elevated bucket for trusted, module-originated traffic — auth/zbx-sso-init is the
     # only endpoint the Zabbix module itself calls (every other embedded-page call comes
     # from the end user's own browser session and stays on the ordinary per-user limit);

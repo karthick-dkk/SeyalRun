@@ -1,0 +1,7 @@
+[package]
+name = "sr-apiscopes"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/apiscopes: fine-grained API-token scopes enforced by the gateway"
+
+[dependencies]
