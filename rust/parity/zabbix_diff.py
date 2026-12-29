@@ -119,7 +119,11 @@ class Phase:
         if name == "metrics" and isinstance(body, dict):  # counters differ; keep the shape
             body = {k: type(v).__name__ for k, v in body.items()}
             hd.pop("content-length", None)
-        self.out[self.key(name)] = {"status": r.status_code, "headers": hd, "body": self.norm(body)}
+        body = self.norm(body)
+        if name.startswith("resolve") and isinstance(body, list):
+            # neither side's query has an ORDER BY: the row order is Postgres's choice, not a behaviour
+            body.sort(key=lambda b: json.dumps(b, sort_keys=True))
+        self.out[self.key(name)] = {"status": r.status_code, "headers": hd, "body": body}
         return r
 
     def stub_log(self, name):

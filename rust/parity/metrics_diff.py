@@ -90,7 +90,8 @@ def dashboard_checks():
     bad_iss = {"X-Gateway-Identity": mint_signed("identity-service", "metrics-service/user", PRIV, claims={"idh": {"x-user-id": "u1"}})}
     both("identity wrong issuer", "GET", D, {**TOK, **bad_iss}, expect=403)
     no_idh = {"X-Gateway-Identity": mint_signed("api-gateway", "metrics-service/user", PRIV)}
-    both("identity without idh = no user", "GET", D, {**TOK, **no_idh}, expect=401)
+    # signed, but names no request (method + path): refused since tokens are bound to one request
+    both("identity without idh or request binding", "GET", D, {**TOK, **no_idh}, expect=403)
     both("identity idh is a string", "GET", D, {**TOK, "X-Gateway-Identity": mint_signed("api-gateway", "metrics-service/user", PRIV, claims={"idh": "x"})}, expect=403)
     both("identity on health is checked too", "GET", "/health", {"X-Gateway-Identity": "forged.token.x"}, expect=403)
     # allowed
