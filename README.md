@@ -119,10 +119,10 @@ and password the installer prints.
 follows the newest stable release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.2.0 bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.2.1 bash
 ```
 
-Current stable release: **v4.2.0**.
+Current stable release: **v4.2.1**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
@@ -139,8 +139,8 @@ The packages run the Python services; the Rust ones are in the Docker images, wh
 need PostgreSQL.
 
 ```sh
-sudo apt install ./seyalrun_4.2.0_amd64.deb      # Debian / Ubuntu
-sudo dnf install ./seyalrun-4.2.0-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
+sudo apt install ./seyalrun_4.2.1_amd64.deb      # Debian / Ubuntu
+sudo dnf install ./seyalrun-4.2.1-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
 sudo seyalrunctl setup
 ```
 
@@ -155,7 +155,7 @@ re-run the installer in the same directory with the new version:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
-  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.2.0 bash
+  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.2.1 bash
 ```
 
 An existing `.env` means upgrade. The installer:
