@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     posture_stale_hours: int = 24
     # How often outstanding facts runs are polled, and when one is given up on.
     posture_poll_interval_seconds: int = 5
+    # How often the data of hosts deleted from the inventory is dropped.
+    posture_forget_hosts_seconds: int = 600
     posture_collect_timeout_minutes: int = 60
 
     # M2 findings. The feed is reported stale (and the Findings page warns)

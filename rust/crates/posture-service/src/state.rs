@@ -29,6 +29,7 @@ pub struct Cfg {
     pub posture_data_dir: String,
     pub posture_stale_hours: i64,
     pub posture_poll_interval_seconds: i64,
+    pub posture_forget_hosts_seconds: i64,
     pub posture_collect_timeout_minutes: i64,
     pub posture_feed_stale_days: i64,
     pub posture_scan_max_bytes: i64,

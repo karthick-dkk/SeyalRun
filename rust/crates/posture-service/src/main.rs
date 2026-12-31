@@ -586,6 +586,7 @@ fn load_cfg() -> Cfg {
         posture_data_dir: env("POSTURE_DATA_DIR", "/var/lib/seyalrun/posture"),
         posture_stale_hours: env_int("POSTURE_STALE_HOURS", 24),
         posture_poll_interval_seconds: env_int("POSTURE_POLL_INTERVAL_SECONDS", 5),
+        posture_forget_hosts_seconds: env_int("POSTURE_FORGET_HOSTS_SECONDS", 600),
         posture_collect_timeout_minutes: env_int("POSTURE_COLLECT_TIMEOUT_MINUTES", 60),
         posture_feed_stale_days: env_int("POSTURE_FEED_STALE_DAYS", 7),
         posture_scan_max_bytes: env_int("POSTURE_SCAN_MAX_BYTES", 64 * 1024 * 1024),

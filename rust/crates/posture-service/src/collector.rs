@@ -10,6 +10,7 @@ use crate::state::{now_utc, S};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use sqlx::Row;
+use std::collections::BTreeSet;
 use std::time::Duration as StdDuration;
 
 const DONE: [&str; 6] = ["success", "failed", "error", "cancelled", "rejected", "timeout"];
@@ -277,14 +278,102 @@ pub async fn poll_once(s: &S) -> Res<usize> {
     Ok(remaining)
 }
 
+/// `forget_deleted_hosts`: drop the facts and findings of hosts that were deleted from the
+/// inventory (they were scanned and counted for ever). Rollouts, policy runs and change requests
+/// keep naming the host: those are history.
+///
+/// Our ids are read BEFORE the inventory, so a host added in between is never taken for a deleted
+/// one, and each candidate must also be a 404 on its own. An empty inventory removes nothing, and
+/// an inventory error ends the pass.
+pub async fn forget_deleted_hosts(s: &S) -> Res<Vec<String>> {
+    let ours: Vec<String> =
+        sqlx::query_scalar("SELECT host_id FROM posture_hosts UNION SELECT host_id FROM posture_findings ORDER BY 1")
+            .fetch_all(&s.db)
+            .await
+            .db()?;
+    if ours.is_empty() {
+        return Ok(vec![]);
+    }
+    let known: BTreeSet<String> = clients::inventory_hosts(s).await?.iter().filter_map(|h| vstr(h, "id")).collect();
+    let mut gone = vec![];
+    for host_id in missing_from(&ours, &known) {
+        if clients::inventory_host(s, &host_id).await?.is_none() {
+            gone.push(host_id);
+        }
+    }
+    for host_id in &gone {
+        let mut tx = s.db.begin().await.db()?;
+        let name: Option<Option<String>> = sqlx::query_scalar("SELECT hostname FROM posture_hosts WHERE host_id=$1")
+            .bind(host_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .db()?;
+        sqlx::query("DELETE FROM posture_finding_events WHERE finding_id IN (SELECT id FROM posture_findings WHERE host_id=$1)")
+            .bind(host_id)
+            .execute(&mut *tx)
+            .await
+            .db()?;
+        let removed = sqlx::query("DELETE FROM posture_findings WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?.rows_affected();
+        sqlx::query("DELETE FROM posture_installed_packages WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
+        sqlx::query("DELETE FROM posture_pending_updates WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
+        sqlx::query("DELETE FROM posture_hosts WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
+        tx.commit().await.db()?;
+        let _ = crate::audit::log_action(
+            s,
+            None,
+            "posture-service",
+            "posture.host.forget",
+            "host",
+            host_id,
+            json!({"hostname": name.flatten().unwrap_or_default(), "findings": removed, "reason": "deleted from the inventory"}),
+            "",
+            Some("success"),
+            false,
+        )
+        .await;
+    }
+    Ok(gone)
+}
+
+/// Our host ids the inventory does not list; none at all when it lists nothing (a wrong or
+/// restored database, not a fleet deleted by hand).
+fn missing_from(ours: &[String], known: &BTreeSet<String>) -> Vec<String> {
+    if known.is_empty() {
+        return vec![];
+    }
+    ours.iter().filter(|h| !known.contains(*h)).cloned().collect()
+}
+
 pub async fn poll_loop(s: S) {
     let interval = s.cfg.posture_poll_interval_seconds.max(1) as u64;
+    let forget_every = StdDuration::from_secs(s.cfg.posture_forget_hosts_seconds.max(1) as u64);
+    // not at once: after an upgrade the inventory may still be starting
+    let mut forget_at = std::time::Instant::now() + forget_every;
     loop {
         if poll_once(&s).await.is_err() {
             tracing::error!(target: "app.collector", "facts poll iteration failed");
+        } else if std::time::Instant::now() >= forget_at {
+            forget_at = std::time::Instant::now() + forget_every;
+            if forget_deleted_hosts(&s).await.is_err() {
+                tracing::error!(target: "app.collector", "dropping the data of deleted hosts failed");
+            }
         }
         tokio::time::sleep(StdDuration::from_secs(interval)).await;
     }
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_hosts_the_inventory_no_longer_lists_are_candidates() {
+        let ours: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        let known = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(missing_from(&ours, &known(&["a", "c", "new"])), ["b"]);
+        assert!(missing_from(&ours, &known(&["a", "b", "c"])).is_empty());
+        assert!(missing_from(&ours, &known(&[])).is_empty(), "an empty inventory removes nothing");
+    }
+}
