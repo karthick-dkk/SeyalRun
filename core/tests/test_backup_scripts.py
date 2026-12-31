@@ -23,7 +23,7 @@ def test_the_password_is_never_an_argument():
 
 def test_restore_changes_nothing_before_every_dump_has_loaded():
     s = (ROOT / "ops/restore-db.sh").read_text()
-    assert s.index("sha256 -c") < s.index('!= --yes') < s.index("CREATE DATABASE") < s.index("RENAME TO")
+    assert s.index("SEAL") < s.index("sha256 -c") < s.index('!= --yes') < s.index("CREATE DATABASE") < s.index("RENAME TO")
     assert 'swap="BEGIN;"' in s and "COMMIT;" in s
 
 

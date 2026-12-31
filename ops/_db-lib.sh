@@ -44,6 +44,17 @@ for _d in "${DBS[@]}"; do
   [[ "$_d" =~ ^[A-Za-z0-9_]+$ ]] || die "unexpected database name '$_d'"
 done
 
+# TLS to an external database, from DB_SSLMODE. Unset means encrypted: these
+# connections carry the password and every row. An unknown value stops here.
+MYSQL_TLS=()
+case "${DB_SSLMODE:-require}" in
+  disable|disabled)              PG_TLS=disable;     MYSQL_TLS=(--ssl-mode=DISABLED) ;;
+  require|required)              PG_TLS=require;     MYSQL_TLS=(--ssl-mode=REQUIRED) ;;
+  verify-ca)                     PG_TLS=verify-ca;   MYSQL_TLS=(--ssl-mode=VERIFY_CA) ;;
+  verify-full|verify-identity)   PG_TLS=verify-full; MYSQL_TLS=(--ssl-mode=VERIFY_IDENTITY) ;;
+  *) die "unknown DB_SSLMODE '$DB_SSLMODE' in $ENV_FILE" ;;
+esac
+
 # DB_HOST is the compose service name exactly when the database is ours.
 DB_CONTAINER=""
 if [[ "$DB_HOST" == postgres || "$DB_HOST" == mysql ]]; then
@@ -67,11 +78,28 @@ db_tool() {
   else
     command -v "$tool" >/dev/null || die "$tool not found — install the $DB_ENGINE client tools"
     if [[ "$DB_ENGINE" == postgres ]]; then
-      PGPASSWORD="$DB_PASSWORD" PGSSLMODE="${DB_SSLMODE:-prefer}" "$tool" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$@"
+      PGPASSWORD="$DB_PASSWORD" PGSSLMODE="$PG_TLS" "$tool" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$@"
     else
-      MYSQL_PWD="$DB_PASSWORD" "$tool" -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$@"
+      MYSQL_PWD="$DB_PASSWORD" "$tool" -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "${MYSQL_TLS[@]}" "$@"
     fi
   fi
+}
+
+# Read a Postgres dump from start to end without a server.
+pg_read() {
+  if [[ -n "$DB_CONTAINER" ]]; then docker exec -i "$DB_CONTAINER" pg_restore -f /dev/null < "$1"
+  else pg_restore -f /dev/null < "$1"; fi
+}
+
+# Keyed checksum of stdin, with a key from the settings file, so that a backup
+# changed by someone who does not have that file is refused. Nested hashing (no
+# length extension); the key goes through a pipe, never an argument.
+seal() {
+  local key inner
+  key="$(env_get JWT_SECRET)"
+  [[ -n "$key" ]] || die "JWT_SECRET is not set in $ENV_FILE"
+  inner="$({ printf 'seyalrun-backup:%s:' "$key"; cat; } | sha256 | cut -d' ' -f1)"
+  printf 'seyalrun-backup:%s:%s' "$key" "$inner" | sha256 | cut -d' ' -f1
 }
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }

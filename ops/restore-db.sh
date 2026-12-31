@@ -4,6 +4,10 @@
 #   ops/restore-db.sh BACKUP_DIR          # checks the backup, changes nothing
 #   ops/restore-db.sh BACKUP_DIR --yes    # restores it
 #
+#   ALLOW_UNSEALED=1   accept a backup sealed with another JWT_SECRET (taken
+#                      before the secret was changed, or on another install).
+#                      Only for a backup you know nobody else could write to.
+#
 # Stop the SeyalRun services first (seyalrunctl restore does all of it).
 #
 # Postgres: every dump is loaded into a new database first. Only when all five
@@ -21,16 +25,19 @@ source "$(dirname "${BASH_SOURCE[0]}")/_db-lib.sh"
 SRC="${1:-}"; CONFIRM="${2:-}"
 [[ -n "$SRC" && -d "$SRC" ]] || die "usage: $0 BACKUP_DIR [--yes]"
 SRC="$(cd "$SRC" && pwd -P)"
-[[ -f "$SRC/SHA256SUMS" && -f "$SRC/backup.info" ]] || die "$SRC is not a complete SeyalRun backup"
+[[ -f "$SRC/SHA256SUMS" && -f "$SRC/SEAL" && -f "$SRC/backup.info" ]] || die "$SRC is not a complete SeyalRun backup"
 [[ -z "$CONFIRM" || "$CONFIRM" == --yes ]] || die "unknown option '$CONFIRM'"
 
 info "checking $SRC"
+if [[ "$(seal < "$SRC/SHA256SUMS")" != "$(cat "$SRC/SEAL")" && "${ALLOW_UNSEALED:-}" != 1 ]]; then
+  die "the seal does not match: the backup was changed, or made with another JWT_SECRET (see ALLOW_UNSEALED in $0)"
+fi
 (cd "$SRC" && sha256 -c SHA256SUMS >/dev/null) || die "a file in the backup does not match its checksum"
 engine="$(grep '^engine=' "$SRC/backup.info" | cut -d= -f2)"
 [[ "$engine" == "$DB_ENGINE" ]] || die "the backup is from $engine, this install uses $DB_ENGINE"
 for db in "${DBS[@]}"; do
-  [[ -f "$SRC/$db.sql.gz" ]] || die "the backup has no $db"
-  grep -q "$db.sql.gz" "$SRC/SHA256SUMS" || die "$db.sql.gz is not covered by the checksums"
+  [[ -f "$SRC/$db.dump" ]] || die "the backup has no $db"
+  grep -qE " [*]?[.]/$db[.]dump\$" "$SRC/SHA256SUMS" || die "$db.dump is not covered by the checksums"
 done
 info "backup is complete: $(tr '\n' ' ' < "$SRC/backup.info")"
 if [[ "$CONFIRM" != --yes ]]; then
@@ -48,7 +55,8 @@ if [[ "$DB_ENGINE" == postgres ]]; then
     info "loading $db"
     loaded+=("${db}_new_$TS")
     sql "CREATE DATABASE \"${db}_new_$TS\""
-    gzip -dc "$SRC/$db.sql.gz" | db_tool psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d "${db}_new_$TS" >/dev/null
+    # pg_restore, not psql: a custom-format dump cannot carry psql commands
+    db_tool pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d "${db}_new_$TS" < "$SRC/$db.dump"
   done
   # One transaction, so the five change together or not at all.
   swap="BEGIN;"
@@ -68,7 +76,8 @@ else
   for db in "${DBS[@]}"; do
     info "restoring $db"
     db_tool mysql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-    gzip -dc "$SRC/$db.sql.gz" | db_tool mysql "$db"
+    # --binary-mode: the client runs no commands (\!, source, ...) found in its input
+    gzip -dc "$SRC/$db.dump" | db_tool mysql --binary-mode "$db"
   done
   info "restored. The data it replaced is in $ROOT/backups/before-restore"
 fi
