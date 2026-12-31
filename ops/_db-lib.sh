@@ -65,6 +65,17 @@ if [[ "$DB_HOST" == postgres || "$DB_HOST" == mysql ]]; then
   [[ "$DB_CONTAINER" != *$'\n'* ]] || die "more than one $DB_HOST container runs from $ROOT"
 fi
 
+# A Postgres client tool for an external database: this host's own, or, on a
+# Docker install without one, the copy in the SeyalRun postgres image (also when
+# the host's is older than the server would accept; set PG_CLIENT=image).
+pg_client() {
+  local tool="$1"; shift
+  if [[ "${PG_CLIENT:-}" != image ]] && command -v "$tool" >/dev/null; then "$tool" "$@"; return; fi
+  command -v docker >/dev/null || die "$tool not found — install the PostgreSQL client tools"
+  docker run --rm -i --network host -e PGPASSWORD -e PGSSLMODE --entrypoint "$tool" \
+    "$(env_get DOCKERHUB_NAMESPACE karthickdk02)/seyalrun-postgres:$(env_get SEYALRUN_VERSION latest)" "$@"
+}
+
 # db_tool TOOL ARGS... : stdin/stdout pass through. The password goes in the
 # environment, never in an argument (arguments show in ps).
 db_tool() {
@@ -76,10 +87,10 @@ db_tool() {
       MYSQL_PWD="$DB_PASSWORD" docker exec -i -e MYSQL_PWD "$DB_CONTAINER" "$tool" -uroot "$@"
     fi
   else
-    command -v "$tool" >/dev/null || die "$tool not found — install the $DB_ENGINE client tools"
     if [[ "$DB_ENGINE" == postgres ]]; then
-      PGPASSWORD="$DB_PASSWORD" PGSSLMODE="$PG_TLS" "$tool" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$@"
+      PGPASSWORD="$DB_PASSWORD" PGSSLMODE="$PG_TLS" pg_client "$tool" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$@"
     else
+      command -v "$tool" >/dev/null || die "$tool not found — install the MySQL client tools"
       MYSQL_PWD="$DB_PASSWORD" "$tool" -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "${MYSQL_TLS[@]}" "$@"
     fi
   fi
@@ -88,7 +99,7 @@ db_tool() {
 # Read a Postgres dump from start to end without a server.
 pg_read() {
   if [[ -n "$DB_CONTAINER" ]]; then docker exec -i "$DB_CONTAINER" pg_restore -f /dev/null < "$1"
-  else pg_restore -f /dev/null < "$1"; fi
+  else pg_client pg_restore -f /dev/null < "$1"; fi
 }
 
 # Keyed checksum of stdin, with a key from the settings file, so that a backup

@@ -25,14 +25,16 @@ TMP="$DEST.partial"
 [[ ! -e "$DEST" && ! -e "$TMP" ]] || die "$DEST already exists"
 mkdir -p "$TMP"
 
+# </dev/null: the containerised tools attach stdin, and would otherwise swallow
+# the rest of a script this is called from.
 for db in "${DBS[@]}"; do
   info "backing up $db"
   if [[ "$DB_ENGINE" == postgres ]]; then
-    db_tool pg_dump --format=custom --no-owner --no-privileges -d "$db" > "$TMP/$db.dump"
+    db_tool pg_dump --format=custom --no-owner --no-privileges -d "$db" </dev/null > "$TMP/$db.dump"
     # read it back to the end: a cut-off dump fails here, not on the day it is needed
     pg_read "$TMP/$db.dump" || die "the dump of $db is incomplete ($TMP)"
   else
-    db_tool mysqldump --single-transaction --routines --triggers --no-tablespaces "$db" | gzip > "$TMP/$db.dump"
+    db_tool mysqldump --single-transaction --routines --triggers --no-tablespaces "$db" </dev/null | gzip > "$TMP/$db.dump"
     gzip -dc "$TMP/$db.dump" | tail -n 5 | grep -q "Dump completed" || die "the dump of $db is incomplete ($TMP)"
   fi
 done

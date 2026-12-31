@@ -35,3 +35,15 @@ def test_both_installs_ship_and_call_them():
     ctl = (ROOT / "packaging/seyalrunctl").read_text()
     for text in (installer, ctl):
         assert "ops/backup-db.sh" in text and "ops/restore-db.sh" in text
+
+
+def test_the_installer_only_fetches_files_that_exist():
+    installer = (ROOT / "install.sh").read_text()
+    wanted = re.findall(r'^\s*fetch "([^"$]+)"', installer, re.M)
+    assert "core/schema/postgres/schema.sql" in wanted
+    assert [f for f in wanted if not (ROOT / f).is_file()] == []
+
+
+def test_mysql_is_refused_before_anything_is_written():
+    s = (ROOT / "install.sh").read_text()
+    assert s.index('"$_engine" == mysql') < s.index("\nfetch() {") < s.index("run_migration")

@@ -171,6 +171,17 @@ fi
 cd "${INSTALL_DIR}"
 ok "using ${INSTALL_DIR}"
 
+# The container images are PostgreSQL-only since 4.2 (the services were rewritten
+# in Rust). Stop here, before a file is replaced or a migration runs: past this
+# point a MySQL install would be upgraded into services that cannot start.
+_engine="${SEYALRUN_DB_ENGINE:-$(grep -E '^DB_ENGINE=' .env 2>/dev/null | tail -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)}"
+if [[ "$_engine" == mysql ]]; then
+  fail "this version does not support MySQL with Docker: it needs PostgreSQL. Nothing was changed.
+    An existing MySQL install can stay on 4.0.0:
+      curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.0.0/install.sh | SEYALRUN_VERSION=4.0.0 bash
+    The .deb/.rpm packages still support MySQL (docs/BAREMETAL.md)."
+fi
+
 # ── Step 2: download compose files ────────────────────────────────────────────
 # Fresh install: a file already present is used as-is and not re-fetched, so an
 # operator can stage everything (scp/rsync) and run this offline — the same
@@ -205,7 +216,7 @@ fetch ".env.example"            ".env.example"
 # The DB compose mounts ./core/docker-init/<engine> — the init script must land
 # there, not at a bare docker-init/, or the per-service databases are never
 # created and every migration then fails against a database that does not exist.
-mkdir -p core/docker-init/postgres core/docker-init/mysql ops schema/postgres schema/mysql
+mkdir -p core/docker-init/postgres core/docker-init/mysql ops core/schema/postgres
 fetch "core/docker-init/postgres/init-dbs.sh" "core/docker-init/postgres/init-dbs.sh"
 fetch "core/docker-init/mysql/init-dbs.sh"    "core/docker-init/mysql/init-dbs.sh"
 chmod +x core/docker-init/postgres/init-dbs.sh core/docker-init/mysql/init-dbs.sh 2>/dev/null || true
@@ -216,8 +227,7 @@ if [[ -n "${SEYALRUN_DB_HOST:-}" ]]; then
   # External/bare-metal DB mode — need the same DB-bootstrap script and
   # schema files the source-tree Quickstart uses (see ops/init-db.sh).
   fetch "ops/init-db.sh"              "ops/init-db.sh"
-  fetch "schema/postgres/schema.sql"  "schema/postgres/schema.sql"
-  fetch "schema/mysql/schema.sql"     "schema/mysql/schema.sql"
+  fetch "core/schema/postgres/schema.sql" "core/schema/postgres/schema.sql"
   chmod +x ops/init-db.sh
 fi
 ok "deploy files ready"
