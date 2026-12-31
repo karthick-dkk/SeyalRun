@@ -293,3 +293,74 @@ def test_m2_end_to_end(env, monkeypatch):
         await _pkg("database").engine.dispose()
 
     asyncio.run(scenario())
+
+
+def test_deleted_hosts_are_forgotten(env, monkeypatch):
+    """Only a host the inventory no longer has loses its data, and only when the inventory really answered."""
+    _pkg("config").get_settings.cache_clear()
+    clients, audit, collector, models = _pkg("clients"), _pkg("audit"), _pkg("collector"), _pkg("models")
+    from sqlalchemy import func, select
+
+    gone, only_findings = "99999999-0000-4000-8000-000000000009", "88888888-0000-4000-8000-000000000008"
+    audit_rows: list[dict] = []
+    inventory = {"list": [{"id": WEB01}], "error": False}
+
+    async def fake_log(**kw):
+        audit_rows.append(kw)
+
+    async def inv_hosts():
+        if inventory["error"]:
+            raise RuntimeError("inventory-service unreachable")
+        return inventory["list"]
+
+    async def inv_host(hid):
+        # DB01 is missing from the list but still there when asked for by id
+        return {"id": hid} if hid in (WEB01, DB01) else None
+
+    monkeypatch.setattr(audit, "log_action", fake_log)
+    monkeypatch.setattr(clients, "inventory_hosts", inv_hosts)
+    monkeypatch.setattr(clients, "inventory_host", inv_host)
+    tables = (models.PostureHost, models.PostureFinding, models.PostureInstalledPackage, models.PosturePendingUpdate)
+
+    async def left():
+        async with collector.SessionLocal() as s:
+            out = {}
+            for m in tables:
+                for hid, n in (await s.execute(select(m.host_id, func.count()).group_by(m.host_id))).all():
+                    out[(m.__name__, hid)] = n
+            out["events"] = (await s.execute(select(func.count()).select_from(models.PostureFindingEvent).where(
+                models.PostureFindingEvent.finding_id.like("f-%")))).scalar_one()
+            return out
+
+    async def scenario():
+        async with collector.SessionLocal() as s:
+            for n, hid in enumerate((gone, DB01, only_findings)):
+                if hid != only_findings and await s.get(models.PostureHost, hid) is None:
+                    s.add(models.PostureHost(host_id=hid, hostname=f"h{n}", warnings=[]))
+                s.add(models.PostureFinding(id=f"f-{n}", host_id=hid, cve_id=f"CVE-2099-{n}", package="p"))
+                s.add(models.PostureFindingEvent(finding_id=f"f-{n}", event="detected"))
+                s.add(models.PostureInstalledPackage(host_id=hid, name="p", version="1"))
+                s.add(models.PosturePendingUpdate(host_id=hid, name="p", available="2"))
+            await s.commit()
+        before = await left()
+
+        inventory["error"] = True
+        with pytest.raises(RuntimeError):
+            await collector.forget_deleted_hosts()
+        inventory.update(error=False, list=[])
+        assert await collector.forget_deleted_hosts() == []
+        assert await left() == before and audit_rows == []
+
+        inventory["list"] = [{"id": WEB01}]
+        assert await collector.forget_deleted_hosts() == [only_findings, gone]
+        after = await left()
+        assert not [k for k in after if k != "events" and k[1] in (gone, only_findings)]
+        assert after["events"] == 1
+        assert {k: v for k, v in before.items() if k != "events" and k[1] not in (gone, only_findings)} == \
+               {k: v for k, v in after.items() if k != "events"}
+        assert [(r["action"], r["resource_id"], r["details"]["findings"]) for r in audit_rows] == [
+            ("posture.host.forget", only_findings, 1), ("posture.host.forget", gone, 1)]
+        assert await collector.forget_deleted_hosts() == []
+        await collector.SessionLocal.kw["bind"].dispose()
+
+    asyncio.run(scenario())

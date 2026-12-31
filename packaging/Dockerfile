@@ -54,6 +54,7 @@ ARG VERSION=dev
 COPY packaging/seyalrunctl packaging/seyalrun-run /opt/seyalrun/bin/
 COPY packaging/nginx.conf.template .env.example /opt/seyalrun/share/
 COPY packaging/services.txt /opt/seyalrun/share/services.txt
+COPY ops/_db-lib.sh ops/backup-db.sh ops/restore-db.sh /opt/seyalrun/ops/
 RUN chmod 755 /opt/seyalrun/bin/* && echo "$VERSION" > /opt/seyalrun/share/VERSION
 
 FROM tree AS package

@@ -119,26 +119,28 @@ and password the installer prints.
 follows the newest stable release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.2.0 bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.2.1 bash
 ```
 
-Current stable release: **v4.2.0**.
+Current stable release: **v4.2.1**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
 
 Set `SEYALRUN_DB_HOST` (plus user and password) and the installer uses your
-Postgres or MySQL instead of starting one. It creates the databases and
+PostgreSQL instead of starting one. It creates the databases and
 imports the schema there. See [Installer options](#installer-options) below.
 
 ### Bare metal (.deb / .rpm)
 
 The packages install every service as a systemd unit behind the
 distribution's nginx. You provide PostgreSQL (or MySQL) and Redis.
+The packages run the Python services; the Rust ones are in the Docker images, which
+need PostgreSQL.
 
 ```sh
-sudo apt install ./seyalrun_4.2.0_amd64.deb      # Debian / Ubuntu
-sudo dnf install ./seyalrun-4.2.0-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
+sudo apt install ./seyalrun_4.2.1_amd64.deb      # Debian / Ubuntu
+sudo dnf install ./seyalrun-4.2.1-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
 sudo seyalrunctl setup
 ```
 
@@ -147,12 +149,13 @@ and upgrades.
 
 ### Upgrade
 
-Back up first (`ops/backup-db.sh`, or a dump of the Dockerized Postgres), then
+Back up first: run `seyalrunctl backup` (from 4.2.1 on; before that, dump the five
+databases yourself) and keep a copy of `.env` somewhere else. Then
 re-run the installer in the same directory with the new version:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
-  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.2.0 bash
+  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.2.1 bash
 ```
 
 An existing `.env` means upgrade. The installer:
@@ -202,17 +205,17 @@ before running the installer:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SEYALRUN_DIR` | `./seyalrun` | Where to install |
+| `SEYALRUN_DIR` | `/opt/seyalrun` | Where to install |
 | `SEYALRUN_HOST` | auto-detected | Hostname/IP for the TLS cert + `FRONTEND_ORIGIN` |
 | `SEYALRUN_VERSION` | `latest` | Image tag to install. Pin it for anything you need to be reproducible |
 | `FRAME_ANCESTORS` | *(none)* | Set to your Zabbix origin to allow iframe embedding |
-| `SEYALRUN_DB_ENGINE` | `postgres` | `postgres` or `mysql` |
-| `SEYALRUN_DB_HOST` | *(unset — uses Dockerized DB)* | Point at an **existing** Postgres/MySQL instead — see below |
+| `SEYALRUN_DB_ENGINE` | `postgres` | `postgres` only since 4.2; the installer stops on `mysql` without changing anything |
+| `SEYALRUN_DB_HOST` | *(unset — uses Dockerized DB)* | Point at an **existing** PostgreSQL instead — see below |
 
 **Using your own (local/bare-metal) database instead of the Dockerized
 one** — set `SEYALRUN_DB_HOST` (plus user/password); the installer creates
-the four required databases (`seyalrun_identity`, `seyalrun_inventory`,
-`seyalrun_terminal`, `seyalrun_automation`) and imports the schema on your
+the five required databases (`seyalrun_identity`, `seyalrun_inventory`,
+`seyalrun_terminal`, `seyalrun_automation`, `seyalrun_posture`) and imports the schema on your
 instance instead of starting a database container:
 
 ```sh
@@ -225,7 +228,7 @@ curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.
 ```
 
 `SEYALRUN_DB_USER` must be able to create databases on that instance.
-`SEYALRUN_DB_PORT` defaults to `5432` (postgres) / `3306` (mysql);
+`SEYALRUN_DB_PORT` defaults to `5432`;
 `SEYALRUN_DB_SSLMODE` defaults to `require`.
 
 Building from source instead (for development, or to modify the code) —
@@ -264,7 +267,7 @@ by both paths.
 
 2. **Database** — choose one:
 
-   - **Bare-metal Postgres/MySQL (recommended)**: set `DB_ENGINE`,
+   - **Existing PostgreSQL (recommended)**: set `DB_ENGINE`,
      `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_SSLMODE` to point
      at your existing instance, then:
 
@@ -272,15 +275,16 @@ by both paths.
      ops/init-db.sh
      ```
 
-     This creates all four databases (`seyalrun_identity`,
-     `seyalrun_inventory`, `seyalrun_terminal`, `seyalrun_automation`) and
+     This creates all five databases (`seyalrun_identity`,
+     `seyalrun_inventory`, `seyalrun_terminal`, `seyalrun_automation`,
+     `seyalrun_posture`) and
      imports `core/schema/<engine>/schema.sql` into identity/inventory
      (idempotent, safe to re-run) — `terminal`/`automation` have no static
      schema, their tables come entirely from step 4's Alembic migrations.
 
-   - **Dockerized Postgres/MySQL** (no bare-metal DB available): set
-     `DB_HOST=postgres` (or `mysql`), then bring up the matching overlay
-     profile — its `docker-entrypoint-initdb.d` scripts create all four
+   - **Dockerized PostgreSQL** (no existing server available): set
+     `DB_HOST=postgres`, then bring up the matching overlay
+     profile — its `docker-entrypoint-initdb.d` scripts create all five
      databases automatically:
 
      ```sh

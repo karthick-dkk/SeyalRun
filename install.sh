@@ -10,7 +10,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
 #     SEYALRUN_HOST=seyalrun.example.com \
-#     SEYALRUN_VERSION=4.2.0 \
+#     SEYALRUN_VERSION=4.2.1 \
 #     SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \
 #     FRAME_ANCESTORS=https://zabbix.example.com \
 #     bash
@@ -171,6 +171,17 @@ fi
 cd "${INSTALL_DIR}"
 ok "using ${INSTALL_DIR}"
 
+# The container images are PostgreSQL-only since 4.2 (the services were rewritten
+# in Rust). Stop here, before a file is replaced or a migration runs: past this
+# point a MySQL install would be upgraded into services that cannot start.
+_engine="${SEYALRUN_DB_ENGINE:-$(grep -E '^DB_ENGINE=' .env 2>/dev/null | tail -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)}"
+if [[ "$_engine" == mysql ]]; then
+  fail "this version does not support MySQL with Docker: it needs PostgreSQL. Nothing was changed.
+    An existing MySQL install can stay on 4.0.0:
+      curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/v4.0.0/install.sh | SEYALRUN_VERSION=4.0.0 bash
+    The .deb/.rpm packages still support MySQL (docs/BAREMETAL.md)."
+fi
+
 # ── Step 2: download compose files ────────────────────────────────────────────
 # Fresh install: a file already present is used as-is and not re-fetched, so an
 # operator can stage everything (scp/rsync) and run this offline — the same
@@ -205,16 +216,18 @@ fetch ".env.example"            ".env.example"
 # The DB compose mounts ./core/docker-init/<engine> — the init script must land
 # there, not at a bare docker-init/, or the per-service databases are never
 # created and every migration then fails against a database that does not exist.
-mkdir -p core/docker-init/postgres core/docker-init/mysql ops schema/postgres schema/mysql
+mkdir -p core/docker-init/postgres core/docker-init/mysql ops core/schema/postgres
 fetch "core/docker-init/postgres/init-dbs.sh" "core/docker-init/postgres/init-dbs.sh"
 fetch "core/docker-init/mysql/init-dbs.sh"    "core/docker-init/mysql/init-dbs.sh"
 chmod +x core/docker-init/postgres/init-dbs.sh core/docker-init/mysql/init-dbs.sh 2>/dev/null || true
+# seyalrunctl backup / restore
+for f in _db-lib.sh backup-db.sh restore-db.sh; do fetch "ops/$f" "ops/$f"; done
+chmod +x ops/backup-db.sh ops/restore-db.sh
 if [[ -n "${SEYALRUN_DB_HOST:-}" ]]; then
   # External/bare-metal DB mode — need the same DB-bootstrap script and
   # schema files the source-tree Quickstart uses (see ops/init-db.sh).
   fetch "ops/init-db.sh"              "ops/init-db.sh"
-  fetch "schema/postgres/schema.sql"  "schema/postgres/schema.sql"
-  fetch "schema/mysql/schema.sql"     "schema/mysql/schema.sql"
+  fetch "core/schema/postgres/schema.sql" "core/schema/postgres/schema.sql"
   chmod +x ops/init-db.sh
 fi
 ok "deploy files ready"
@@ -363,14 +376,14 @@ EDGE_HTTPS_PORT="${EDGE_HTTPS_PORT:-8443}"
 # name the override so the fix is obvious. Listing listening ports needs no sudo;
 # a host with neither ss nor lsof simply skips the check rather than blocking.
 port_taken() {
-  if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep -q ":$1 "
+  if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep ":$1 " >/dev/null
   elif command -v lsof >/dev/null 2>&1; then lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
   else return 1; fi
 }
 # On an upgrade the port is normally held by this install's own edge-proxy,
 # which is replaced in step 8 — that is not a clash.
 own_port() {
-  docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | grep -q 'edge-proxy'
+  docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | grep 'edge-proxy' >/dev/null
 }
 for pair in "HTTP:${EDGE_HTTP_PORT}:SEYALRUN_HTTP_PORT" "HTTPS:${EDGE_HTTPS_PORT}:SEYALRUN_HTTPS_PORT"; do
   name="${pair%%:*}"; rest="${pair#*:}"; port="${rest%%:*}"; var="${rest#*:}"
@@ -577,7 +590,16 @@ case "\$cmd" in
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
   update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;
-  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|unseal|vault ...|modules ...}"; exit 1 ;;
+  backup)  shift; exec bash ops/backup-db.sh "\$@" ;;
+  # Without --yes this only checks the backup. The services are stopped for the
+  # restore and started again whatever its outcome.
+  restore) shift
+           [[ "\${2:-}" == --yes ]] || exec bash ops/restore-db.sh "\$@"
+           apps=\$("\${COMPOSE[@]}" ps --services | grep -vxE 'postgres|mysql|redis' || true)
+           trap '"\${COMPOSE[@]}" up -d' EXIT
+           [[ -z "\$apps" ]] || "\${COMPOSE[@]}" stop \$apps
+           bash ops/restore-db.sh "\$@" ;;
+  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|backup [DIR]|restore DIR [--yes]|unseal|vault ...|modules ...}"; exit 1 ;;
 esac
 CTLSCRIPT
 chmod +x "$CTL"
@@ -615,7 +637,7 @@ ok "Password:  seyalrun   <-- default; first login FORCES a password change"
 fi
 echo ""
 echo "  Manage it:"
-echo "    ${INSTALL_DIR}/seyalrunctl start | stop | restart | status | logs | update"
+echo "    ${INSTALL_DIR}/seyalrunctl start | stop | restart | status | logs | update | backup | restore"
 echo "    seyalrunctl status        # if /usr/local/bin is on your PATH"
 if grep -q '^KMS_PROVIDER=sealed' .env 2>/dev/null; then
 echo "    seyalrunctl unseal        # after EVERY restart or reboot: enter the recovery shares"

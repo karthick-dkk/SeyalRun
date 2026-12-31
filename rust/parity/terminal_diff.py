@@ -585,6 +585,10 @@ async def term(side: Side, *, host="h1", cred="c-alice", user="u1", role="user",
     o = await ws_session(side, f"/ws/ssh/{sid}{q}", kind=kind, hdrs=headers(ws_user or user, role), script=script,
                          timeout=timeout)
     log = await slog(side, settle, ordered, drop)
+    # The policy is re-read on a timer, so on a loaded machine a slower side reads it once more (either side, at
+    # random). Keep the first read; the refresh itself has its own case, which looks at the raw log.
+    first = next((i for i, e in enumerate(log) if e["path"].endswith("/command-filters")), len(log))
+    log = [e for i, e in enumerate(log) if i <= first or not e["path"].endswith("/command-filters")]
     return {"ws": wsum(o), "db": await dbsnap(side, sid), "log": log}
 
 
@@ -1395,12 +1399,17 @@ async def ws_revocation():
                 lambda s: term(s, script=shell_or_closed, cfg={"force": {"/api/v1/internal/users/": 503}}),
                 expect=refused(4403, "account is disabled"))
 
-    async def killed_while_connecting(s, slow, wait, how):
+    async def killed_while_connecting(s, slow, how):
         """`slow`: the upstream call the handler is held in when the kill lands."""
         await setup(s, delay={slow: 4.0})
         sid = await mk(s)
         sock = asyncio.create_task(ws_session(s, f"/ws/ssh/{sid}", hdrs=headers(), script=shell_or_closed, timeout=30))
-        await asyncio.sleep(wait)
+        # Kill as soon as the stub has the held call (it logs a request before it delays the answer), not after a fixed
+        # sleep: on a loaded machine that landed after the 4 s hold, on a session that rightly had its shell.
+        for _ in range(400):
+            if any(e["path"].startswith(slow) for e in await s.stub_log()):
+                break
+            await asyncio.sleep(0.05)
         before = (await dbsnap(s, sid))["row"]["status"]
         if how == "terminate-by-user":
             resp = await rest(s, "POST", "/api/v1/internal/ssh/sessions/terminate-by-user?target_user_id=u1", hdrs=svc_token())
@@ -1415,12 +1424,12 @@ async def ws_revocation():
         # (1) the kill lands before the SSH connection exists (the handler is fetching the command filters): the row
         #     is still "pending". The old handler had no event registered yet and wrote "active" over "terminated".
         await check(f"revocation: {how} while the session is still connecting (row pending) -> no shell, row stays terminated",
-                    lambda s, how=how: killed_while_connecting(s, "/api/v1/internal/command-filters", 1.5, how),
+                    lambda s, how=how: killed_while_connecting(s, "/api/v1/internal/command-filters", how),
                     expect=lambda r: r["status when killed"] == "pending" and refused(4400, "session is terminated")(r)
                     and r["reconnect"] == [4400, ""])
         # (2) ... and after the row went "active", while identity is being asked about the account
         await check(f"revocation: {how} while the account is being re-checked (row active) -> no shell, row stays terminated",
-                    lambda s, how=how: killed_while_connecting(s, "/api/v1/internal/users/", 2.5, how),
+                    lambda s, how=how: killed_while_connecting(s, "/api/v1/internal/users/", how),
                     expect=lambda r: r["status when killed"] == "active" and refused(4400, "session is terminated")(r)
                     and r["reconnect"] == [4400, ""])
 

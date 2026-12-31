@@ -18,7 +18,7 @@ from sqlalchemy import delete, insert, select
 from . import audit, clients, facts
 from .config import get_settings
 from .database import SessionLocal
-from .models import PostureHost, PostureInstalledPackage, PosturePendingUpdate
+from .models import PostureFinding, PostureFindingEvent, PostureHost, PostureInstalledPackage, PosturePendingUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -187,11 +187,53 @@ async def _fail(host_id: str, run_id: str, reason: str) -> None:
         await session.commit()
 
 
+async def forget_deleted_hosts() -> list[str]:
+    """Drop the facts and findings of hosts that were deleted from the inventory:
+    otherwise they are scanned and counted for ever. Rollouts, policy runs and
+    change requests keep naming the host: those are history.
+
+    Our ids are read BEFORE the inventory, so a host added in between is never
+    taken for a deleted one, and each candidate must also be a 404 on its own. An
+    empty inventory removes nothing (that is a wrong or restored database, not a
+    fleet deleted by hand), and an inventory error ends the pass."""
+    async with SessionLocal() as session:
+        ours = set((await session.execute(select(PostureHost.host_id))).scalars())
+        ours |= set((await session.execute(select(PostureFinding.host_id).distinct())).scalars())
+    if not ours:
+        return []
+    known = {h["id"] for h in await clients.inventory_hosts()}
+    if not known:
+        return []
+    gone = [h for h in sorted(ours - known) if await clients.inventory_host(h) is None]
+    for host_id in gone:
+        async with SessionLocal() as session:
+            row = await session.get(PostureHost, host_id)
+            name = (row.hostname if row is not None else None) or ""
+            mine = select(PostureFinding.id).where(PostureFinding.host_id == host_id)
+            await session.execute(delete(PostureFindingEvent).where(PostureFindingEvent.finding_id.in_(mine)))
+            removed = (await session.execute(delete(PostureFinding).where(PostureFinding.host_id == host_id))).rowcount
+            await session.execute(delete(PostureInstalledPackage).where(PostureInstalledPackage.host_id == host_id))
+            await session.execute(delete(PosturePendingUpdate).where(PosturePendingUpdate.host_id == host_id))
+            await session.execute(delete(PostureHost).where(PostureHost.host_id == host_id))
+            await session.commit()
+        await audit.log_action(user_id=None, username="posture-service", action="posture.host.forget",
+                               resource_type="host", resource_id=host_id,
+                               details={"hostname": name, "findings": removed, "reason": "deleted from the inventory"},
+                               result="success")
+    return gone
+
+
 async def poll_loop() -> None:
     interval = max(1, get_settings().posture_poll_interval_seconds)
+    forget_every = max(1, get_settings().posture_forget_hosts_seconds)
+    clock = asyncio.get_running_loop().time
+    forget_at = clock() + forget_every  # not at once: after an upgrade the inventory may still be starting
     while True:
         try:
             await poll_once()
+            if clock() >= forget_at:
+                forget_at = clock() + forget_every
+                await forget_deleted_hosts()
         except asyncio.CancelledError:
             raise
         except Exception:

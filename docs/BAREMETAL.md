@@ -28,10 +28,10 @@ runtime, so the system's Python version does not matter.
 
 ```
 # Debian / Ubuntu
-sudo apt install ./seyalrun_4.2.0_amd64.deb
+sudo apt install ./seyalrun_4.2.1_amd64.deb
 
 # RHEL / Rocky / AlmaLinux
-sudo dnf install ./seyalrun-4.2.0-1.x86_64.rpm
+sudo dnf install ./seyalrun-4.2.1-1.x86_64.rpm
 
 sudo seyalrunctl setup
 ```
@@ -59,6 +59,20 @@ sudo env SEYALRUN_HOST=seyalrun.example.com DB_HOST=db.internal DB_USER=seyalrun
 
 `setup` can be run again at any time to change the connection settings. It never
 replaces existing secrets.
+
+## Back up and restore
+
+```
+sudo seyalrunctl backup [DIR]            # default /var/backups/seyalrun
+sudo seyalrunctl restore DIR             # checks a backup, changes nothing
+sudo seyalrunctl restore DIR --yes       # puts it back
+```
+
+Both need the database's client tools (`postgresql-client`, at least as new as the
+server). A backup holds all five databases but not `/etc/seyalrun/seyalrun.env`,
+which has the vault key: keep a copy of that file somewhere else, or the stored
+passwords in the backup cannot be opened. On PostgreSQL the replaced databases are
+kept as `<name>_before_<time>` until you drop them.
 
 ## Where things are
 
@@ -136,7 +150,7 @@ too: deleting the vault key would make every stored password unreadable.
 ## Building the packages
 
 ```
-packaging/build.sh 4.2.0            # needs Docker; output in dist/
+packaging/build.sh 4.2.1            # needs Docker; output in dist/
 packaging/test-install.sh           # installs them on four distributions
 ```
 

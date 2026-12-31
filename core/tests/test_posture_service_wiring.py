@@ -152,8 +152,10 @@ def test_internal_tls_overlay_and_cert_list_include_posture():
 
 def test_database_is_created_and_migrated_everywhere_a_service_db_is():
     for f in ("core/docker-init/postgres/init-dbs.sh", "core/docker-init/mysql/init-dbs.sh",
-              "ops/init-db.sh", "ops/_staging-bootstrap.sh", "docker-compose.db.yml"):
+              "ops/_db-lib.sh", "ops/_staging-bootstrap.sh", "docker-compose.db.yml"):
         assert "POSTURE_DB_NAME" in (REPO / f).read_text(), f
+    init = (REPO / "ops/init-db.sh").read_text()  # takes the list from _db-lib.sh
+    assert "_db-lib.sh" in init and 'for db in "${DBS[@]}"' in init
     for f in ("install.sh", "ops/_staging-bootstrap.sh", "ops/verify-staging.sh", "ops/deploy-staging-images.sh"):
         assert "posture-service" in (REPO / f).read_text(), f
     assert "POSTURE_DB_NAME=seyalrun_posture" in (REPO / ".env.example").read_text()

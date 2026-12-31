@@ -7,6 +7,8 @@
     seyalrunctl logs [service]
     seyalrunctl migrate               apply database migrations
     seyalrunctl upgrade               migrations, nginx config, restart (run by the package on upgrade)
+    seyalrunctl backup [DIR]          back up every database (default /var/backups/seyalrun)
+    seyalrunctl restore DIR [--yes]   check a backup; with --yes, put it back
     seyalrunctl nginx                 re-render /etc/nginx/conf.d/seyalrun.conf from the settings
     seyalrunctl unseal                enter vault recovery shares (hidden prompt, or stdin)
     seyalrunctl vault status|init|unseal|seal|rewrap [...]|forget
@@ -523,6 +525,11 @@ def targets(service: str | None) -> list[str]:
     return [unit(service)]
 
 
+def ops_env() -> dict[str, str]:
+    """Environment for the ops/ scripts: they read the settings file themselves."""
+    return {**os.environ, "ENV_FILE": str(ENV_FILE)}
+
+
 def cmd_status() -> int:
     bad = 0
     for name, port, _ in services():
@@ -574,6 +581,18 @@ def main(argv: list[str]) -> int:
     if cmd == "migrate":
         migrate(read_settings())
         return 0
+    if cmd == "backup":
+        dest = argv[1] if len(argv) > 1 else "/var/backups/seyalrun"
+        return subprocess.run(["bash", str(PREFIX / "ops/backup-db.sh"), dest], env=ops_env()).returncode
+    if cmd == "restore":
+        script = ["bash", str(PREFIX / "ops/restore-db.sh"), *argv[1:]]
+        if argv[2:] != ["--yes"]:  # only checks the backup
+            return subprocess.run(script, env=ops_env()).returncode
+        systemctl("stop", *targets(None))
+        try:
+            return subprocess.run(script, env=ops_env()).returncode
+        finally:  # whatever the outcome: a failed restore leaves the old data in place
+            systemctl("start", *targets(None))
     if cmd == "nginx":
         render_nginx(read_settings())
         return 0
