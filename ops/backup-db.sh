@@ -35,7 +35,7 @@ for db in "${DBS[@]}"; do
     pg_read "$TMP/$db.dump" || die "the dump of $db is incomplete ($TMP)"
   else
     db_tool mysqldump --single-transaction --routines --triggers --no-tablespaces "$db" </dev/null | gzip > "$TMP/$db.dump"
-    gzip -dc "$TMP/$db.dump" | tail -n 5 | grep -q "Dump completed" || die "the dump of $db is incomplete ($TMP)"
+    [[ "$(gzip -dc "$TMP/$db.dump" | tail -n 5)" == *"Dump completed"* ]] || die "the dump of $db is incomplete ($TMP)"
   fi
 done
 

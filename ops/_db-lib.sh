@@ -113,4 +113,5 @@ seal() {
   printf 'seyalrun-backup:%s:%s' "$key" "$inner" | sha256 | cut -d' ' -f1
 }
 
+# shellcheck disable=SC2120  # called with files by the scripts that source this, without here
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }

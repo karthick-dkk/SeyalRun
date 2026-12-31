@@ -376,14 +376,14 @@ EDGE_HTTPS_PORT="${EDGE_HTTPS_PORT:-8443}"
 # name the override so the fix is obvious. Listing listening ports needs no sudo;
 # a host with neither ss nor lsof simply skips the check rather than blocking.
 port_taken() {
-  if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep -q ":$1 "
+  if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep ":$1 " >/dev/null
   elif command -v lsof >/dev/null 2>&1; then lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
   else return 1; fi
 }
 # On an upgrade the port is normally held by this install's own edge-proxy,
 # which is replaced in step 8 — that is not a clash.
 own_port() {
-  docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | grep -q 'edge-proxy'
+  docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | grep 'edge-proxy' >/dev/null
 }
 for pair in "HTTP:${EDGE_HTTP_PORT}:SEYALRUN_HTTP_PORT" "HTTPS:${EDGE_HTTPS_PORT}:SEYALRUN_HTTPS_PORT"; do
   name="${pair%%:*}"; rest="${pair#*:}"; port="${rest%%:*}"; var="${rest#*:}"

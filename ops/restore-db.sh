@@ -51,7 +51,7 @@ fi
 engine="$(grep '^engine=' "$SRC/backup.info" | cut -d= -f2)"
 [[ "$engine" == "$DB_ENGINE" ]] || die "the backup is from $engine, this install uses $DB_ENGINE"
 for db in "${DBS[@]}"; do
-  grep -qE " [*]?[.]/$db[.]dump\$" "$SRC/SHA256SUMS" || die "$db.dump is not covered by the checksums"
+  grep -qE " [*]?[.]/${db}[.]dump\$" "$SRC/SHA256SUMS" || die "$db.dump is not covered by the checksums"
 done
 info "backup is complete: $(tr '\n' ' ' < "$SRC/backup.info")"
 if [[ "$CONFIRM" != --yes ]]; then
