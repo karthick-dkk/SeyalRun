@@ -147,7 +147,8 @@ and upgrades.
 
 ### Upgrade
 
-Back up first (`ops/backup-db.sh`, or a dump of the Dockerized Postgres), then
+Back up first: run `seyalrunctl backup` (from 4.2.1 on; before that, dump the five
+databases yourself) and keep a copy of `.env` somewhere else. Then
 re-run the installer in the same directory with the new version:
 
 ```sh

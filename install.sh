@@ -209,6 +209,9 @@ mkdir -p core/docker-init/postgres core/docker-init/mysql ops schema/postgres sc
 fetch "core/docker-init/postgres/init-dbs.sh" "core/docker-init/postgres/init-dbs.sh"
 fetch "core/docker-init/mysql/init-dbs.sh"    "core/docker-init/mysql/init-dbs.sh"
 chmod +x core/docker-init/postgres/init-dbs.sh core/docker-init/mysql/init-dbs.sh 2>/dev/null || true
+# seyalrunctl backup / restore
+for f in _db-lib.sh backup-db.sh restore-db.sh; do fetch "ops/$f" "ops/$f"; done
+chmod +x ops/backup-db.sh ops/restore-db.sh
 if [[ -n "${SEYALRUN_DB_HOST:-}" ]]; then
   # External/bare-metal DB mode — need the same DB-bootstrap script and
   # schema files the source-tree Quickstart uses (see ops/init-db.sh).
@@ -577,7 +580,16 @@ case "\$cmd" in
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
   update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;
-  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|unseal|vault ...|modules ...}"; exit 1 ;;
+  backup)  shift; exec bash ops/backup-db.sh "\$@" ;;
+  # Without --yes this only checks the backup. The services are stopped for the
+  # restore and started again whatever its outcome.
+  restore) shift
+           [[ "\${2:-}" == --yes ]] || exec bash ops/restore-db.sh "\$@"
+           apps=\$("\${COMPOSE[@]}" ps --services | grep -vxE 'postgres|mysql|redis' || true)
+           trap '"\${COMPOSE[@]}" up -d' EXIT
+           [[ -z "\$apps" ]] || "\${COMPOSE[@]}" stop \$apps
+           bash ops/restore-db.sh "\$@" ;;
+  *) echo "usage: \$0 {start|stop|restart|status|logs|down|update|backup [DIR]|restore DIR [--yes]|unseal|vault ...|modules ...}"; exit 1 ;;
 esac
 CTLSCRIPT
 chmod +x "$CTL"
@@ -615,7 +627,7 @@ ok "Password:  seyalrun   <-- default; first login FORCES a password change"
 fi
 echo ""
 echo "  Manage it:"
-echo "    ${INSTALL_DIR}/seyalrunctl start | stop | restart | status | logs | update"
+echo "    ${INSTALL_DIR}/seyalrunctl start | stop | restart | status | logs | update | backup | restore"
 echo "    seyalrunctl status        # if /usr/local/bin is on your PATH"
 if grep -q '^KMS_PROVIDER=sealed' .env 2>/dev/null; then
 echo "    seyalrunctl unseal        # after EVERY restart or reboot: enter the recovery shares"
