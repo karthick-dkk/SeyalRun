@@ -243,6 +243,10 @@ async fn handle(
 
 struct Abrupt;
 
+/// The longest one step of ending a session may wait for the browser or the host. The four of
+/// them and the 10 s recording upload fit into the 25 s a stopping service allows (main).
+const TEARDOWN_STEP: Duration = Duration::from_secs(2);
+
 /// Counts a terminal handler from its start until it has ended AND its recording was sent;
 /// the service does not exit before that (main::save_and_end).
 struct Unsaved(S);
@@ -727,7 +731,7 @@ async fn session(
         let mut last_input = Instant::now();
         let idle_limit = cfg.idle_timeout_seconds;
 
-        let end: Result<(), Boom> = async {
+        let serve = async {
             loop {
                 let ev = tokio::select! {
                     biased;
@@ -945,8 +949,15 @@ async fn session(
                     Ev::Ws(Some(Ok(_))) => continue,
                 }
             }
-        }
-        .await;
+        };
+        // The loop sees a termination only between two frames. A browser that stopped reading, or
+        // the 30 s confirm wait, would hold it back, and with it the recording of a service that
+        // is stopping: after a moment the loop is left wherever it is.
+        let end: Result<(), Boom> = tokio::select! {
+            r = serve => r,
+            _ = async { terminate_event.wait().await; tokio::time::sleep(TEARDOWN_STEP).await } => Ok(()),
+        };
+        reader_h.abort();
         if end.is_err() {
             tracing::error!(session_id = sid, "terminal handler error");
         }
@@ -964,10 +975,11 @@ async fn session(
         r.abort();
     }
     if let Some(w) = channel_for_close.take() {
-        let _ = w.close().await;
+        let _ = tokio::time::timeout(TEARDOWN_STEP, w.close()).await;
     }
-    conn.close().await;
-    out.close(1000).await;
+    // Neither the host nor the browser can hold the teardown back.
+    let _ = tokio::time::timeout(TEARDOWN_STEP, conn.close()).await;
+    let _ = tokio::time::timeout(TEARDOWN_STEP, out.close(1000)).await;
 
     let duration = t0.elapsed().as_secs_f64();
     let terminated = terminate_event.is_set();
@@ -986,10 +998,6 @@ async fn session(
     if sess.ended_at.is_none() {
         sess.ended_at = Some(now);
     }
-    if last {
-        let _ = db::save_end(&s.db, &sess.id, &sess.status, sess.ended_at, error_changed.as_deref()).await;
-    }
-
     let recorded: Vec<(f64, String)> = frames.lock().unwrap().iter().cloned().collect();
     if !recorded.is_empty() {
         let s2 = s.clone();
@@ -1000,6 +1008,9 @@ async fn session(
             post_recording(&s2, &sid2, &rec, duration, info).await;
             drop(unsaved);
         });
+    }
+    if last {
+        let _ = db::save_end(&s.db, &sess.id, &sess.status, sess.ended_at, error_changed.as_deref()).await;
     }
     let access_until = if sess.status == "expired" {
         deadline.as_ref().and_then(|d| d.until).map(|u| db::iso(&u))

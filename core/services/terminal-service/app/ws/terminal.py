@@ -967,8 +967,9 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
                 tunnel_conn.close()
             # Explicitly close the WS so the client receives a proper close frame
             # and can display "Disconnected" + a reconnect prompt immediately.
+            # Bounded: a browser that stopped reading must not hold back the recording below.
             try:
-                await websocket.close(code=1000)
+                await asyncio.wait_for(websocket.close(code=1000), timeout=2)
             except Exception:
                 pass
 
