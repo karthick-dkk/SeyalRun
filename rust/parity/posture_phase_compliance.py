@@ -41,7 +41,139 @@ def _look(tag):
 
 def _db(tag):
     compare_db(tag, [("posture_benchmark_runs", "evaluated_at, host_id, sha256"), ("posture_benchmark_contents", "sha256"),
-                     ("posture_compliance_scopes", "framework, group_id")])
+                     ("posture_compliance_scopes", "framework, group_id"),
+                     ("posture_compliance_records", "created_at, id"), ("posture_compliance_snapshots", "created_at, id")])
+
+
+def _newest(table, n=0):
+    """side -> the id of its n-th newest row (ids are random, so they differ per side)."""
+    async def q():
+        out = {}
+        for k, s in S.items():
+            conn = await s.db()
+            try:
+                rows = await conn.fetch(f"SELECT id FROM {table} ORDER BY created_at DESC, id DESC LIMIT {n + 1}")
+                out[k] = rows[n]["id"] if len(rows) > n else "none"
+            finally:
+                await conn.close()
+        return out
+    return asyncio.run(q())
+
+
+def _each(name, method, path, ids, hd, json_body=None, ctl=None, expect=None):
+    """case() for a path that holds an id of the side's own."""
+    got = {}
+    for k, s in S.items():
+        s.reset()
+        if ctl:
+            s.ctl(**ctl)
+        r, body = s.send(method, path.replace("{id}", ids[k]), hd, json_body=json_body)
+        got[k] = (r.status_code, s.norm(body), s.norm(noise(s.log())))
+    ok = ordered(got["py"]) == ordered(got["rs"]) and (expect is None or got["py"][0] == expect)
+    report(ok, name, f"py={ordered(got['py'])[:1500]}\n rs={ordered(got['rs'])[:1500]}")
+
+
+ADMIN2 = A("admin", "u-admin2")
+_RULE = "xccdf_org.ssgproject.content_rule_use_pam_wheel_group_for_su"
+
+
+def _management():
+    day = (_NOW + _dt.timedelta(days=30)).date().isoformat()
+    today, last, late = (((_NOW + _dt.timedelta(days=n)).date().isoformat()) for n in (0, 366, 368))
+    url = _C + "/frameworks/{}/controls/{}/records"
+    full = {"kind": "attestation", "text": " We checked it é ", "evidence": "wiki/12", "valid_until": day}
+
+    def add(nm, fw, cid, body, hd=ADMIN, **kw):
+        case(f"record: {nm}", "POST", url.format(fw, cid), headers=hd, json_body=body, **kw)
+    auth_cases(url.format("soc2", "CC6.1"), "POST", json_body=full)
+    auth_cases(_C + "/records")
+    auth_cases(_C + "/records/x/decision", "POST", json_body={"approve": True})
+    auth_cases(_C + "/records/x", "DELETE")
+    auth_cases(_C + "/frameworks/soc2/snapshots")
+    auth_cases(_C + "/frameworks/soc2/snapshots", "POST", json_body={})
+    auth_cases(_C + "/snapshots/x")
+    for nm, h in (("support", SUPPORT), ("limited", LIMITED), ("vouched", VOUCHED), ("kiosk", KIOSK)):
+        add(f"as {nm}", "soc2", "CC6.1", full, hd=h)
+        case(f"records as {nm}", "GET", _C + "/records", headers=h)
+        case(f"snapshots as {nm}", "GET", _C + "/frameworks/soc2/snapshots", headers=h)
+        case(f"take a snapshot as {nm}", "POST", _C + "/frameworks/soc2/snapshots", headers=h, json_body={})
+    for nm, ch in {"no kind": {"kind": None}, "odd kind": {"kind": "x"}, "kind with newline": {"kind": "owner\n"}, "empty text": {"text": ""}, "blank text": {"text": " \t"}, "long text": {"text": "x" * 2001},
+                   "text not text": {"text": 5}, "blank evidence": {"evidence": " "}, "long evidence": {"evidence": "x" * 2001}, "null evidence": {"evidence": None},
+                   "no date": {"valid_until": None}, "date not text": {"valid_until": 5}, "past": {"valid_until": "2020-01-01"}, "too far": {"valid_until": late}, "no such day": {"valid_until": "2027-02-30"},
+                   "odd date": {"valid_until": "2027-2-3"}, "week date": {"valid_until": "2027-W05"}, "date with newline": {"valid_until": day + "\n"}, "year 0": {"valid_until": "0000-01-01"},
+                   "long owner": {"kind": "owner", "text": "é" * 201}}.items():
+        add(f"refused: {nm}", "soc2", "CC6.1", {**full, **ch})
+    for nm, body in (("no body", None), ("empty", {}), ("a list", [1])):
+        add(f"refused: {nm}", "soc2", "CC6.1", body)
+    case("record: invalid json", "POST", url.format("soc2", "CC6.1"), headers={**ADMIN, "content-type": "application/json"}, content=b'{"x": ')
+    add("unknown framework", "nope", "CC6.1", full, expect=404)
+    add("unknown control", "soc2", "nope", full, expect=404)
+    add("unknown rule", _L2, "nope", {**full, "kind": "owner"}, expect=404)
+    for k in ("attestation", "not_applicable"):
+        add(f"{k} on a CIS rule", _L2, _RULE, {**full, "kind": k}, expect=400)
+    add("audit down is 503", "soc2", "CC6.1", full, ctl={"audit_fail": True}, expect=503)
+    _db("no record yet")
+    add("owner", "pci_dss", "2.2", {"kind": "owner", "text": "é" * 200}, expect=201)
+    add("owner replaced", "pci_dss", "2.2", {"kind": "owner", "text": "Platform", "evidence": "x", "valid_until": "ignored"}, expect=201)
+    for fw, cid in (("pci_dss", "2.2"), ("pci_dss", "12.1"), ("soc2", "CC1.1"), ("iso27001", "8.15")):
+        add(f"attest {fw} {cid}", fw, cid, full, expect=201)
+    add("attest until today", "soc2", "CC1.2", {**full, "valid_until": today}, expect=201)
+    add("attest until the last day", "soc2", "CC1.3", {**full, "valid_until": last}, expect=201)
+    _look("attested")
+    add("exception", _L2, _RULE, {**full, "kind": "exception", "evidence": ""}, expect=201)
+    for q in ({}, {"state": "pending"}, {"state": "active"}, {"state": "nope"}, {"state": ""}):
+        case(f"records {q}", "GET", _C + "/records", headers=ADMIN, params=q)
+    _look("exception asked for")
+    path, t = _C + "/records/{id}/decision", "posture_compliance_records"
+    for nm, hd, body, kw in (("own", ADMIN, {"approve": True}, {"expect": 403}), ("support", SUPPORT, {"approve": True}, {"expect": 403}), ("no approve", ADMIN2, {"note": "x"}, {"expect": 422}),
+                             ("odd approve", ADMIN2, {"approve": "maybe"}, {"expect": 422}), ("null approve", ADMIN2, {"approve": None}, {"expect": 422}), ("long note", ADMIN2, {"approve": True, "note": "x" * 1001}, {"expect": 422}),
+                             ("audit down", ADMIN2, {"approve": True}, {"ctl": {"audit_fail": True}, "expect": 503}), ("approved", ADMIN2, {"approve": "yes", "note": "ok é"}, {"expect": 200}),
+                             ("again", ADMIN2, {"approve": False}, {"expect": 409})):
+        _each(f"decide: {nm}", "POST", path, _newest(t), hd, json_body=body, **kw)
+    _look("exception approved")
+    add("asked again", _L2, _RULE, {**full, "kind": "exception"}, expect=201)
+    add("asked again, replaces the pending one", _L2, _RULE, {**full, "kind": "exception", "text": "v3"}, expect=201)
+    _each("decide: v3 approved", "POST", path, _newest(t), ADMIN2, json_body={"approve": True}, expect=200)
+    for fw, cid in (("pci_dss", "2.2"), ("soc2", "CC6.1")):
+        add(f"not applicable {fw}", fw, cid, {**full, "kind": "not_applicable"}, expect=201)
+    _each("decide: rejected", "POST", path, _newest(t), ADMIN2, json_body={"approve": False, "note": "it does"}, expect=200)
+    _each("decide: not applicable approved", "POST", path, _newest(t, 1), ADMIN2, json_body={"approve": True}, expect=200)
+    _db("records")
+    _look("recorded")
+    for k in ("pci_dss", _L2, "iso27001"):
+        case(f"snapshot {k}", "POST", f"{_C}/frameworks/{k}/snapshots", headers=ADMIN, json_body={"note": " Q1 é "}, expect=201)
+    for nm, key, kw in (("unknown framework", "nope", {"json_body": {}, "expect": 404}), ("long note", "soc2", {"json_body": {"note": "x" * 1001}}), ("no body", "soc2", {}),
+                        ("audit down", "soc2", {"json_body": {}, "ctl": {"audit_fail": True}, "expect": 503})):
+        case(f"snapshot: {nm}", "POST", f"{_C}/frameworks/{key}/snapshots", headers=ADMIN, **kw)
+    _each("end a record: support", "DELETE", _C + "/records/{id}", _newest(t, 1), SUPPORT, expect=403)
+    _each("end a record: audit down", "DELETE", _C + "/records/{id}", _newest(t, 1), ADMIN, ctl={"audit_fail": True}, expect=503)
+    _each("end a record", "DELETE", _C + "/records/{id}", _newest(t, 1), ADMIN, expect=204)
+    _each("end it again", "DELETE", _C + "/records/{id}", _newest(t, 1), ADMIN, expect=409)
+    _each("end a rejected one", "DELETE", _C + "/records/{id}", _newest(t), ADMIN, expect=409)
+    case("end an unknown one", "DELETE", _C + "/records/nope", headers=ADMIN, expect=404)
+    case("decide an unknown one", "POST", _C + "/records/nope/decision", headers=ADMIN, json_body={"approve": True}, expect=404)
+    # past its last day: counts for nothing, and cannot be approved any more
+    add("pending, then late", "soc2", "CC6.1", {**full, "kind": "not_applicable"}, expect=201)
+
+    async def age():
+        for s in S.values():
+            conn = await s.db()
+            try:
+                await conn.execute("UPDATE posture_compliance_records SET valid_until='2020-01-01' WHERE state='pending' OR control_id IN ('CC1.1', '12.1')")
+            finally:
+                await conn.close()
+    asyncio.run(age())
+    _each("decide: too late", "POST", path, _newest(t), ADMIN2, json_body={"approve": True}, expect=409)
+    case("records, some expired", "GET", _C + "/records", headers=ADMIN)
+    _look("some expired")
+    for k in ("pci_dss", _L2, "nope"):
+        case(f"snapshots of {k}", "GET", f"{_C}/frameworks/{k}/snapshots", headers=ADMIN)
+    for n in range(3):
+        _each(f"read snapshot {n}", "GET", _C + "/snapshots/{id}", _newest("posture_compliance_snapshots", n), ADMIN, expect=200)
+    _each("read a snapshot as support", "GET", _C + "/snapshots/{id}", _newest("posture_compliance_snapshots"), SUPPORT, expect=403)
+    case("read an unknown snapshot", "GET", _C + "/snapshots/nope", headers=ADMIN, expect=404)
+    COVERED.update({("POST", _C + "/records/{record_id}/decision"), ("DELETE", _C + "/records/{record_id}"), ("GET", _C + "/snapshots/{snapshot_id}")})
+    _db("managed")
 
 
 def phase_compliance():
@@ -141,6 +273,7 @@ def phase_compliance():
     COVERED.add(("DELETE", _C + "/benchmarks/{run_id}"))
     _db("deleted")
     _look("deleted")
+    _management()
 
 
 phase("compliance", phase_compliance)

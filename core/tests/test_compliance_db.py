@@ -171,6 +171,7 @@ def test_compliance_end_to_end(tmp_path):
         ex = await rec("pci_dss", "2.2", "exception")
         assert ex["state"] == "pending" and (await control("pci_dss", "2.2"))["status"] == "failing"
         assert [r["id"] for r in (await get("records?state=pending"))["items"]] == [ex["id"]]
+        await get("records?state=pending", 403, role="support")
         await decide(ex["id"], True, 403, user="u1")
         before = (await get("frameworks/pci_dss"))["score"]
         assert (await decide(ex["id"], True))["decided_by_name"] == "bob"

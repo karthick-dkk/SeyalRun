@@ -319,8 +319,9 @@ async def add_record(key: str, control_id: str, payload: RecordIn, request: Requ
 
 @router.get("/records")
 async def list_records(state: str | None = Query(default=None, pattern="^(pending|active|rejected|ended)$"),
-                       caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
-    """Newest first. state=pending: what waits for a second admin."""
+                       caller: Caller = Depends(require_fleet_admin), session: AsyncSession = Depends(get_session)):
+    """Newest first. state=pending: what waits for a second admin. For fleet admins: it spans every framework,
+    also CIS profiles of hosts that another caller may not see."""
     q = select(ComplianceRecord).order_by(ComplianceRecord.created_at.desc(), ComplianceRecord.id.desc()).limit(500)
     if state:
         q = q.where(ComplianceRecord.state == state)

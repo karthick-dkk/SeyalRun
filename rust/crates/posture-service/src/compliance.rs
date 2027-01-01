@@ -1,5 +1,5 @@
 //! Port of app/compliance_engine.py and app/api/compliance.py (4.3): benchmark imports, framework
-//! status, the scope of a framework. What a status means is in sr-compliance and docs/COMPLIANCE.md.
+//! status, the scope of a framework, what people record on a control, and snapshots. What a status means is in sr-compliance and docs/COMPLIANCE.md.
 
 use crate::benchmarks::{self, ReadErr, Report};
 use crate::bodyv::{model_obj, FieldsExt};
@@ -12,7 +12,7 @@ use crate::pystr::clip;
 use crate::scanning::{self, multipart};
 use crate::{clients, pyval, Ctx};
 use axum::response::Response;
-use chrono::Duration;
+use chrono::{Duration, NaiveDate, Utc};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 type Row = Map<String, Value>;
+/// framework -> control id -> kind -> the record in force
+type Records = HashMap<String, HashMap<String, BTreeMap<String, Row>>>;
 
 const KEEP_RUNS: i64 = 5;
 const MAX_CACHED: usize = 64;
@@ -204,6 +206,38 @@ async fn contents_of(c: &Ctx, runs: &[Row]) -> Res<Contents> {
     Ok(have)
 }
 
+fn today() -> String {
+    Utc::now().date_naive().to_string()
+}
+
+/// Active and not past their last day. Of two of one kind the newer counts.
+async fn records_in_force(c: &Ctx) -> Res<Records> {
+    let rows = db::rows(&sqlx::query("SELECT * FROM posture_compliance_records WHERE state='active' ORDER BY created_at, id").fetch_all(&c.s.db).await.db()?);
+    let mut out = Records::new();
+    for r in rows {
+        if db::so(&r, "valid_until").is_none_or(|d| d >= today()) {
+            out.entry(db::s(&r, "framework")).or_default().entry(db::s(&r, "control_id")).or_default().insert(db::s(&r, "kind"), r);
+        }
+    }
+    Ok(out)
+}
+
+fn record_out(r: &Row) -> Value {
+    let state = db::s(r, "state");
+    let late = ["active", "pending"].contains(&state.as_str()) && db::so(r, "valid_until").is_some_and(|d| d < today());
+    let mut o = Map::new();
+    for k in [
+        "id", "framework", "control_id", "title", "kind", "state", "text", "evidence", "valid_until", "created_by", "created_by_name", "created_at",
+        "decided_by_name", "decided_note", "decided_at", "ended_by_name", "ended_at",
+    ] {
+        o.insert(k.into(), r.get(k).cloned().unwrap_or(Value::Null));
+    }
+    if late {
+        o.insert("state".into(), json!("expired"));
+    }
+    Value::Object(o)
+}
+
 /// The hosts one framework applies to, already narrowed to what the caller sees.
 #[derive(Default)]
 struct Scope {
@@ -275,6 +309,8 @@ fn run_out(r: &Row, current: bool) -> Map<String, Value> {
 
 struct Status {
     status: &'static str,
+    /// before what people recorded
+    scan: &'static str,
     assessed: usize,
     failing: usize,
 }
@@ -284,17 +320,20 @@ impl Status {
         o.insert("status".into(), json!(self.status));
         o.insert("hosts_assessed".into(), json!(self.assessed));
         o.insert("hosts_failing".into(), json!(self.failing));
+        o.insert("scan_status".into(), json!(self.scan));
     }
 }
 
-fn status_of(coverage: &str, hosts: Option<&BTreeMap<&str, Vec<Hit>>>, scope: &Scope) -> Status {
+fn status_of(coverage: &str, hosts: Option<&BTreeMap<&str, Vec<Hit>>>, scope: &Scope, recorded: Option<&BTreeMap<String, Row>>) -> Status {
     let states: Vec<&str> = hosts
         .into_iter()
         .flat_map(|h| h.values())
         .map(|hits| sr_compliance::host_status(&hits.iter().map(|x| x.result).collect::<Vec<_>>(), hits.iter().all(|x| x.fresh)))
         .collect();
+    let scan = sr_compliance::control_status(coverage, &states, scope.hosts.len());
     Status {
-        status: sr_compliance::control_status(coverage, &states, scope.hosts.len()),
+        status: sr_compliance::with_records(scan, |k| recorded.is_some_and(|r| r.contains_key(k))),
+        scan,
         assessed: states.len(),
         failing: states.iter().filter(|s| **s == "failing").count(),
     }
@@ -307,6 +346,7 @@ struct View {
     cis: BTreeMap<String, Vec<usize>>,
     scopes: HashMap<String, Scope>,
     contents: Contents,
+    records: Records,
 }
 
 impl View {
@@ -332,7 +372,11 @@ impl View {
         if key.is_some_and(|k| !scopes.contains_key(k)) {
             return http(404, "framework not found");
         }
-        Ok(View { runs, cis, scopes, contents })
+        Ok(View { runs, cis, scopes, contents, records: records_in_force(c).await? })
+    }
+
+    fn recorded(&self, key: &str, control_id: &str) -> Option<&BTreeMap<String, Row>> {
+        self.records.get(key)?.get(control_id)
     }
 
     /// A rule that two current runs of a host both report counts once, from the newer scan.
@@ -378,10 +422,10 @@ impl View {
     fn evaluate<'a>(&'a self, key: &str, per: &Per<'a>) -> Vec<(&'a str, Status)> {
         let scope = &self.scopes[key];
         if self.cis.contains_key(key) {
-            return per.iter().map(|(id, hosts)| (*id, status_of("full", Some(hosts), scope))).collect();
+            return per.iter().map(|(id, hosts)| (*id, status_of("full", Some(hosts), scope, self.recorded(key, id)))).collect();
         }
         let Some(f) = sr_compliance::catalog().framework(key) else { return vec![] };
-        f.controls.iter().map(|c| (c.id.as_str(), status_of(&c.coverage, per.get(c.id.as_str()), scope))).collect()
+        f.controls.iter().map(|c| (c.id.as_str(), status_of(&c.coverage, per.get(c.id.as_str()), scope, self.recorded(key, &c.id)))).collect()
     }
 
     fn summary(&self, key: &str, per: &[(&str, Status)]) -> Map<String, Value> {
@@ -430,7 +474,12 @@ async fn list_frameworks(c: &Ctx) -> Res<Response> {
 async fn get_framework(c: &Ctx, key: &str) -> Res<Response> {
     let caller = deps::caller(c)?;
     let v = View::load(c, &caller, Some(key)).await?;
-    let out = tokio::task::block_in_place(|| {
+    Ok(json_response(200, &Value::Object(detail(&v, key))))
+}
+
+/// What GET /frameworks/{key} answers.
+fn detail(v: &View, key: &str) -> Row {
+    tokio::task::block_in_place(|| {
         let per = v.per(key);
         let states = v.evaluate(key, &per);
         let mut items: Vec<(Vec<u32>, Map<String, Value>)> = vec![];
@@ -452,14 +501,15 @@ async fn get_framework(c: &Ctx, key: &str) -> Res<Response> {
                 put(&ctl.title, &ctl.group, &ctl.coverage, Value::Null);
             }
             st.put(&mut o);
+            let recorded: Vec<Value> = v.recorded(key, id).into_iter().flat_map(|r| r.values()).map(record_out).collect();
+            o.insert("records".into(), json!(recorded));
             items.push((order, o));
         }
         items.sort_by(|a, b| a.0.cmp(&b.0)); // stable: rule-id order within a section
         let mut out = v.summary(key, &states);
         out.insert("items".into(), Value::Array(items.into_iter().map(|(_, o)| Value::Object(o)).collect()));
         out
-    });
-    Ok(json_response(200, &Value::Object(out)))
+    })
 }
 
 async fn get_control(c: &Ctx, key: &str, control_id: &str) -> Res<Response> {
@@ -497,7 +547,11 @@ async fn get_control(c: &Ctx, key: &str, control_id: &str) -> Res<Response> {
     o.insert("id".into(), json!(control_id));
     o.insert("title".into(), json!(title));
     o.insert("coverage".into(), json!(coverage));
-    status_of(coverage, Some(hosts), scope).put(&mut o);
+    status_of(coverage, Some(hosts), scope, v.recorded(key, control_id)).put(&mut o);
+    let history = sqlx::query("SELECT * FROM posture_compliance_records WHERE framework=$1 AND control_id=$2 ORDER BY created_at DESC, id DESC LIMIT 200");
+    let history = db::rows(&history.bind(key).bind(control_id).fetch_all(&c.s.db).await.db()?);
+    o.insert("kinds".into(), json!(kinds(&v, key)));
+    o.insert("records".into(), json!(history.iter().map(record_out).collect::<Vec<_>>()));
     o.insert("hosts_in_scope".into(), json!(scope.hosts.len()));
     let rules: Vec<Value> = rules
         .into_values()
@@ -548,6 +602,301 @@ async fn set_scope(c: &Ctx, key: &str, raw: &[u8]) -> Res<Response> {
     tx.commit().await.db()?;
     Ok(json_response(200, &json!({"framework": key, "group_ids": ids})))
 }
+
+// ── what people record on a control ──────────────────────────────────────────
+
+fn kinds(v: &View, key: &str) -> &'static [&'static str] {
+    if v.cis.contains_key(key) {
+        &sr_compliance::BENCHMARK_KINDS
+    } else {
+        &sr_compliance::STANDARD_KINDS
+    }
+}
+
+/// A date from today to MAX_RECORD_DAYS ahead: nothing recorded here holds without a new look at it.
+fn last_day(value: Option<&str>) -> Res<String> {
+    static DAY: OnceLock<Regex> = OnceLock::new();
+    let first = Utc::now().date_naive();
+    let max = sr_compliance::MAX_RECORD_DAYS;
+    let day = value.filter(|v| rx(&DAY, r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\z").is_match(v)).and_then(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok());
+    match day.filter(|d| *d >= first && *d <= first + Duration::days(max)) {
+        Some(d) => Ok(d.to_string()),
+        None => http(400, format!("valid_until must be a date (YYYY-MM-DD) within the next {max} days")),
+    }
+}
+
+/// One change to the records at a time.
+async fn lock(tx: &mut PgConnection) -> Res<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(7_430_002_i64).execute(tx).await.db()?;
+    Ok(())
+}
+
+/// Ends the records of the same control and kind that are in `state`.
+async fn end(tx: &mut PgConnection, r: &Row, state: &str, caller: &Caller) -> Res<()> {
+    sqlx::query(
+        "UPDATE posture_compliance_records SET state='ended', ended_by_name=$1, ended_at=$2 \
+         WHERE framework=$3 AND control_id=$4 AND kind=$5 AND state=$6 AND id<>$7",
+    )
+    .bind(&caller.username)
+    .bind(now())
+    .bind(db::s(r, "framework"))
+    .bind(db::s(r, "control_id"))
+    .bind(db::s(r, "kind"))
+    .bind(state)
+    .bind(db::s(r, "id"))
+    .execute(tx)
+    .await
+    .db()?;
+    Ok(())
+}
+
+fn audit_of(r: &Row) -> Row {
+    let mut o = Map::new();
+    for (to, from) in [("record_id", "id"), ("framework", "framework"), ("control", "control_id"), ("kind", "kind")] {
+        o.insert(to.into(), r.get(from).cloned().unwrap_or(Value::Null));
+    }
+    for k in ["text", "evidence"] {
+        o.insert(k.into(), json!(clip(&db::s(r, k), 500)));
+    }
+    o.insert("valid_until".into(), r.get("valid_until").cloned().unwrap_or(Value::Null));
+    o
+}
+
+async fn record_by_id(conn: &mut PgConnection, id: &str) -> Res<Option<Row>> {
+    one(conn, "SELECT * FROM posture_compliance_records WHERE id=$1", &[id]).await
+}
+
+/// Replaces the record of the same kind. An exception and "not applicable" count once another admin approved them.
+async fn add_record(c: &Ctx, key: &str, control_id: &str, raw: &[u8]) -> Res<Response> {
+    static KIND: OnceLock<Regex> = OnceLock::new();
+    const PAT: &str = "^(owner|not_applicable|attestation|exception)$";
+    let body = crate::bodyv::read(&c.headers, raw)?;
+    let caller = deps::fleet_admin(c)?;
+    let o = model_obj(body)?;
+    let mut f = Fields::new(&o);
+    let kind = f.req_str_pat("kind", PAT, rx(&KIND, r"^(owner|not_applicable|attestation|exception)\z"), None, None);
+    let text = f.req_str("text", Some(1), Some(2000));
+    let evidence = f.def_str("evidence", "", Some(2000));
+    let until = f.opt_str("valid_until");
+    if !f.errs.is_empty() {
+        return Err(Fail::Validation(f.errs));
+    }
+    let (Some(kind), Some(text), Some(evidence), Some(until)) = (kind, text, evidence, until) else { return Err(Fail::Unhandled) };
+    let v = View::load(c, &caller, Some(key)).await?;
+    let title = match v.cis.get(key) {
+        // the newest scan's wording
+        Some(idx) => idx.iter().rev().find_map(|i| {
+            let rules = v.contents.get(&db::s(&v.runs[*i], "content_id"))?;
+            rules.iter().find(|r| r.rule_id == control_id).map(|r| r.title.clone())
+        }),
+        None => sr_compliance::catalog().framework(key).and_then(|f| f.control(control_id)).map(|x| x.title.clone()),
+    };
+    let Some(title) = title else { return http(404, "control not found") };
+    if !kinds(&v, key).contains(&kind.as_str()) {
+        return http(400, "a CIS rule is proven by scans: it can have an owner or an exception");
+    }
+    let (words, evidence) = (crate::bodyv::strip(&text), crate::bodyv::strip(&evidence));
+    if words.is_empty() {
+        return http(400, "text must not be empty");
+    }
+    if kind == "owner" && words.chars().count() > 200 {
+        return http(400, "an owner is a person or a team, in at most 200 characters");
+    }
+    if kind == "attestation" && evidence.is_empty() {
+        return http(400, "an attestation needs its evidence: where can an auditor see it?");
+    }
+    let until = if kind == "owner" { None } else { Some(last_day(until.as_deref())?) };
+    let state = if sr_compliance::NEEDS_APPROVAL.contains(&kind.as_str()) { "pending" } else { "active" };
+    let id = uuid::Uuid::new_v4().to_string();
+    let cols = [
+        ("id", Val::S(id.clone())),
+        ("framework", Val::S(key.to_string())),
+        ("control_id", Val::S(control_id.to_string())),
+        ("title", Val::S(clip(&title, 500))),
+        ("kind", Val::S(kind)),
+        ("state", Val::S(state.into())),
+        ("text", Val::S(words.to_string())),
+        ("evidence", Val::S(evidence.to_string())),
+        ("valid_until", Val::OS(until)),
+        ("created_by", Val::S(caller.user_id.clone())),
+        ("created_by_name", Val::S(caller.username.clone())),
+        ("created_at", Val::T(now())),
+    ];
+    let row: Row = cols.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect();
+    let mut tx = c.s.db.begin().await.db()?;
+    lock(&mut tx).await?;
+    let mut details = audit_of(&row);
+    details.insert("state".into(), json!(state));
+    audit_critical(c, &caller, "posture.compliance.record", "compliance", key, Value::Object(details)).await?;
+    end(&mut tx, &row, state, &caller).await?;
+    pol_db::insert(&mut tx, "posture_compliance_records", &cols).await.db()?;
+    let Some(row) = record_by_id(&mut tx, &id).await? else { return Err(Fail::Unhandled) };
+    tx.commit().await.db()?;
+    Ok(json_response(201, &record_out(&row)))
+}
+
+/// Newest first. state=pending: what waits for a second admin. For fleet admins: it spans every framework,
+/// also CIS profiles of hosts that another caller may not see.
+async fn list_records(c: &Ctx) -> Res<Response> {
+    let _ = deps::fleet_admin(c)?;
+    let state = c.query_last("state");
+    if let Some(s) = state.as_ref().filter(|s| !["pending", "active", "rejected", "ended"].contains(&s.as_str())) {
+        let e = crate::bodyv::pattern_err(vec![json!("query"), json!("state")], "^(pending|active|rejected|ended)$", &json!(s));
+        return Err(Fail::Validation(vec![e]));
+    }
+    let q = sqlx::query("SELECT * FROM posture_compliance_records WHERE $1::text IS NULL OR state=$1 ORDER BY created_at DESC, id DESC LIMIT 500");
+    let rows = db::rows(&q.bind(state).fetch_all(&c.s.db).await.db()?);
+    Ok(json_response(200, &json!({"items": rows.iter().map(record_out).collect::<Vec<_>>()})))
+}
+
+async fn open_record(tx: &mut PgConnection, id: &str, states: &[&str]) -> Res<Row> {
+    lock(tx).await?;
+    let Some(r) = record_by_id(tx, id).await? else { return http(404, "record not found") };
+    let state = db::s(&r, "state");
+    if !states.contains(&state.as_str()) {
+        return http(409, format!("this record is already {state}"));
+    }
+    Ok(r)
+}
+
+async fn decide_record(c: &Ctx, id: &str, raw: &[u8]) -> Res<Response> {
+    let body = crate::bodyv::read(&c.headers, raw)?;
+    let caller = deps::fleet_admin(c)?;
+    let o = model_obj(body)?;
+    let mut f = Fields::new(&o);
+    if !o.contains_key("approve") {
+        f.missing("approve");
+    }
+    let approve = f.def_bool("approve", false);
+    let note = f.def_str("note", "", Some(1000));
+    if !f.errs.is_empty() {
+        return Err(Fail::Validation(f.errs));
+    }
+    let (Some(approve), Some(note)) = (approve, note) else { return Err(Fail::Unhandled) };
+    let mut tx = c.s.db.begin().await.db()?;
+    let r = open_record(&mut tx, id, &["pending"]).await?;
+    if db::s(&r, "created_by") == caller.user_id {
+        return http(403, "another admin has to decide: you asked for this yourself");
+    }
+    if approve && db::so(&r, "valid_until").is_some_and(|d| d < today()) {
+        return http(409, "its last day has passed: it has to be asked for again");
+    }
+    let mut details = audit_of(&r);
+    details.insert("approved".into(), json!(approve));
+    details.insert("note".into(), json!(clip(&note, 500)));
+    details.insert("requested_by".into(), r["created_by_name"].clone());
+    audit_critical(c, &caller, "posture.compliance.decide", "compliance", &db::s(&r, "framework"), Value::Object(details)).await?;
+    if approve {
+        end(&mut tx, &r, "active", &caller).await?;
+    }
+    let cols = [
+        ("state", Val::S(if approve { "active" } else { "rejected" }.into())),
+        ("decided_by", Val::S(caller.user_id.clone())),
+        ("decided_by_name", Val::S(caller.username.clone())),
+        ("decided_note", Val::S(note)),
+        ("decided_at", Val::T(now())),
+    ];
+    pol_db::update(&mut tx, "posture_compliance_records", id, &cols, &r, false).await.db()?;
+    let Some(r) = record_by_id(&mut tx, id).await? else { return Err(Fail::Unhandled) };
+    tx.commit().await.db()?;
+    Ok(json_response(200, &record_out(&r)))
+}
+
+/// It stops counting. It stays in the history of the control.
+async fn end_record(c: &Ctx, id: &str) -> Res<Response> {
+    let caller = deps::fleet_admin(c)?;
+    let mut tx = c.s.db.begin().await.db()?;
+    let r = open_record(&mut tx, id, &["pending", "active"]).await?;
+    audit_critical(c, &caller, "posture.compliance.end_record", "compliance", &db::s(&r, "framework"), Value::Object(audit_of(&r))).await?;
+    let cols = [("state", Val::S("ended".into())), ("ended_by_name", Val::S(caller.username.clone())), ("ended_at", Val::T(now()))];
+    pol_db::update(&mut tx, "posture_compliance_records", id, &cols, &r, false).await.db()?;
+    tx.commit().await.db()?;
+    Ok(crate::proxies::no_content())
+}
+
+// ── snapshots ────────────────────────────────────────────────────────────────
+
+fn snapshot_out(r: &Row) -> Row {
+    let mut o = Map::new();
+    for k in ["id", "framework", "label", "note", "created_by_name", "created_at"] {
+        o.insert(k.into(), r.get(k).cloned().unwrap_or(Value::Null));
+    }
+    for k in ["controls", "counts", "score", "hosts_in_scope"] {
+        o.insert(k.into(), r["summary"][k].clone());
+    }
+    o
+}
+
+/// For fleet admins: a snapshot names every host in scope.
+async fn list_snapshots(c: &Ctx, key: &str) -> Res<Response> {
+    let _ = deps::fleet_admin(c)?;
+    let q = sqlx::query(
+        "SELECT id,framework,label,note,summary,created_by_name,created_at FROM posture_compliance_snapshots \
+         WHERE framework=$1 ORDER BY created_at DESC, id DESC LIMIT 200",
+    );
+    let rows = db::rows(&q.bind(key).fetch_all(&c.s.db).await.db()?);
+    Ok(json_response(200, &json!({"items": rows.iter().map(snapshot_out).collect::<Vec<_>>()})))
+}
+
+async fn take_snapshot(c: &Ctx, key: &str, raw: &[u8]) -> Res<Response> {
+    let body = crate::bodyv::read(&c.headers, raw)?;
+    let caller = deps::fleet_admin(c)?;
+    let o = model_obj(body)?;
+    let mut f = Fields::new(&o);
+    let note = f.def_str("note", "", Some(1000));
+    let (Some(note), true) = (note, f.errs.is_empty()) else { return Err(Fail::Validation(f.errs)) };
+    let v = View::load(c, &caller, Some(key)).await?;
+    let mut d = detail(&v, key);
+    let items = d.remove("items").unwrap_or(Value::Null);
+    let hosts = &v.scopes[key].hosts;
+    d.insert("hosts".into(), json!(hosts.iter().map(|(h, n)| json!({"host_id": h, "hostname": n})).collect::<Vec<_>>()));
+    let used: Vec<&Row> = match v.cis.get(key) {
+        Some(idx) => idx.iter().map(|i| &v.runs[*i]).collect(),
+        None => v.runs.iter().collect(),
+    };
+    let scans: Vec<Value> = used
+        .into_iter()
+        .filter_map(|r| {
+            let name = hosts.get(&db::s(r, "host_id"))?;
+            Some(json!({"hostname": name, "profile": r["profile_title"], "evaluated_at": r["evaluated_at"], "sha256": r["sha256"], "fresh": fresh(r)}))
+        })
+        .collect();
+    d.insert("scans".into(), json!(scans));
+    let (id, note) = (uuid::Uuid::new_v4().to_string(), crate::bodyv::strip(&note).to_string());
+    let details = json!({"snapshot_id": id, "framework": key, "counts": d["counts"], "note": clip(&note, 500)});
+    let cols = [
+        ("id", Val::S(id)),
+        ("framework", Val::S(key.to_string())),
+        ("label", Val::S(clip(&db::s(&d, "label"), 300))),
+        ("note", Val::S(note)),
+        ("summary", Val::J(Value::Object(d))),
+        ("items", Val::J(items)),
+        ("created_by", Val::S(caller.user_id.clone())),
+        ("created_by_name", Val::S(caller.username.clone())),
+        ("created_at", Val::T(now())),
+    ];
+    audit_critical(c, &caller, "posture.compliance.snapshot", "compliance", key, details).await?;
+    let mut conn = c.s.db.acquire().await.db()?;
+    pol_db::insert(&mut conn, "posture_compliance_snapshots", &cols).await.db()?;
+    let row: Row = cols.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect();
+    Ok(json_response(201, &Value::Object(snapshot_out(&row))))
+}
+
+async fn get_snapshot(c: &Ctx, id: &str) -> Res<Response> {
+    let _ = deps::fleet_admin(c)?;
+    let mut conn = c.s.db.acquire().await.db()?;
+    let Some(r) = one(&mut conn, "SELECT * FROM posture_compliance_snapshots WHERE id=$1", &[id]).await? else {
+        return http(404, "snapshot not found");
+    };
+    let mut o = snapshot_out(&r);
+    for k in ["hosts", "scans"] {
+        o.insert(k.into(), r["summary"][k].clone());
+    }
+    o.insert("items".into(), r["items"].clone());
+    Ok(json_response(200, &Value::Object(o)))
+}
+
+// ── benchmark runs ───────────────────────────────────────────────────────────
 
 async fn list_runs(c: &Ctx) -> Res<Response> {
     let caller = deps::caller(c)?;
@@ -668,6 +1017,13 @@ pub async fn handle(c: &Ctx, m: &str, t: &str, cap: &[String], raw: &[u8]) -> Op
         ("GET", "/frameworks/{key}") => get_framework(c, &cap[0]).await,
         ("GET", "/frameworks/{key}/controls/{control_id}") => get_control(c, &cap[0], &cap[1]).await,
         ("PUT", "/frameworks/{key}/scope") => set_scope(c, &cap[0], raw).await,
+        ("POST", "/frameworks/{key}/controls/{control_id}/records") => add_record(c, &cap[0], &cap[1], raw).await,
+        ("GET", "/records") => list_records(c).await,
+        ("POST", "/records/{record_id}/decision") => decide_record(c, &cap[0], raw).await,
+        ("DELETE", "/records/{record_id}") => end_record(c, &cap[0]).await,
+        ("GET", "/frameworks/{key}/snapshots") => list_snapshots(c, &cap[0]).await,
+        ("POST", "/frameworks/{key}/snapshots") => take_snapshot(c, &cap[0], raw).await,
+        ("GET", "/snapshots/{snapshot_id}") => get_snapshot(c, &cap[0]).await,
         ("GET", "/benchmarks") => list_runs(c).await,
         ("POST", "/benchmarks/import") => import_run(c, raw).await,
         ("DELETE", "/benchmarks/{run_id}") => delete_run(c, &cap[0]).await,

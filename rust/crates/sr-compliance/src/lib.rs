@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 pub const MAX_AGE_DAYS: i64 = 90;
 pub const RESULTS: [&str; 7] = ["pass", "fail", "error", "unknown", "notapplicable", "notchecked", "informational"];
 /// Worst first.
-pub const STATUSES: [&str; 6] = ["failing", "incomplete", "not_assessed", "needs_review", "passing", "not_applicable"];
+pub const STATUSES: [&str; 7] = ["failing", "incomplete", "not_assessed", "needs_review", "accepted", "passing", "not_applicable"];
 
 pub struct Control {
     pub id: String,
@@ -205,6 +205,26 @@ pub fn control_status(coverage: &str, hosts: &[&str], in_scope: usize) -> &'stat
     }
 }
 
+/// What a person may record on a control. A scan proves a CIS rule, so nobody can attest one or
+/// declare it not applicable.
+pub const STANDARD_KINDS: [&str; 4] = ["owner", "not_applicable", "attestation", "exception"];
+pub const BENCHMARK_KINDS: [&str; 2] = ["owner", "exception"];
+/// Both can take a failing control off the list, so a second admin has to approve them.
+pub const NEEDS_APPROVAL: [&str; 2] = ["not_applicable", "exception"];
+pub const MAX_RECORD_DAYS: i64 = 366;
+
+/// The scan status after what people recorded. kinds: is a record of this kind in force?
+///
+/// An attestation never hides a failing or an incomplete scan; an exception shows as accepted, not as a pass.
+pub fn with_records(status: &'static str, kinds: impl Fn(&str) -> bool) -> &'static str {
+    match status {
+        _ if kinds("not_applicable") => "not_applicable",
+        "failing" | "incomplete" if kinds("exception") => "accepted",
+        "not_assessed" | "needs_review" if kinds("attestation") => "passing",
+        _ => status,
+    }
+}
+
 /// Passing out of applicable, in whole percent, rounded down. None without a control to score.
 pub fn score(statuses: &[&str]) -> Option<usize> {
     let n = statuses.iter().filter(|s| **s != "not_applicable").count();
@@ -214,6 +234,25 @@ pub fn score(statuses: &[&str]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_people_record() {
+        for (status, kinds, want) in [
+            ("failing", vec!["attestation", "owner"], "failing"),
+            ("incomplete", vec!["attestation"], "incomplete"),
+            ("needs_review", vec!["attestation"], "passing"),
+            ("not_assessed", vec!["attestation"], "passing"),
+            ("failing", vec!["exception", "attestation"], "accepted"),
+            ("incomplete", vec!["exception"], "accepted"),
+            ("needs_review", vec!["exception"], "needs_review"),
+            ("passing", vec!["exception"], "passing"),
+            ("failing", vec!["not_applicable"], "not_applicable"),
+            ("failing", vec![], "failing"),
+        ] {
+            assert_eq!(with_records(status, |k| kinds.contains(&k)), want, "{status} {kinds:?}");
+        }
+        assert_eq!(score(&["passing", "accepted"]), Some(50));
+    }
 
     const CIS: &str = "https://www.cisecurity.org/benchmark/ubuntu_linux/";
     const PCI: &str = "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0.pdf";
