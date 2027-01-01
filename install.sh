@@ -535,9 +535,12 @@ ok "superadmin ready"
 
 # ── Step 8: bring the full stack up ───────────────────────────────────────────
 info "[8/8] Starting all services..."
-# On an upgrade, live sessions end here, before recording-service is replaced: an older
-# terminal-service does not sign its recordings (4.3.1), and the new recorder refuses them.
-"${COMPOSE[@]}" stop terminal-service >/dev/null 2>&1 || true
+# On an upgrade, live sessions end here, before recording-service is replaced. From 4.3.1 on
+# terminal-service saves their recordings when it stops; an older one cannot.
+if "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx terminal-service; then
+  warn "Open terminal sessions end now. When upgrading from 4.3.0 or older, their recordings are not saved."
+  "${COMPOSE[@]}" stop terminal-service || warn "terminal-service did not stop cleanly; recordings of open sessions may be lost"
+fi
 "${COMPOSE[@]}" up -d
 info "Waiting for all services to be healthy..."
 for i in $(seq 1 30); do

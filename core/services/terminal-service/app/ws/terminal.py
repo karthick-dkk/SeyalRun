@@ -142,6 +142,27 @@ async def _inventory_get(path: str, settings, subject: str | None = None) -> Any
     return resp.json()
 
 
+# Recordings on their way to recording-service. The loop keeps only weak references to tasks,
+# and a stopping service must wait for them (main.lifespan).
+_recordings: set[asyncio.Task] = set()
+
+
+def _send_recording(*args) -> None:
+    task = asyncio.create_task(_post_recording(*args))
+    _recordings.add(task)
+    task.add_done_callback(_recordings.discard)
+
+
+async def drain_recordings(timeout: float = 20.0) -> int:
+    """Wait for the recordings being sent; how many were not in time."""
+    if not _recordings:
+        return 0
+    _, late = await asyncio.wait(set(_recordings), timeout=timeout)
+    if late:
+        logger.error("stopping with recordings not saved", extra={"count": len(late)})
+    return len(late)
+
+
 async def _post_recording(session_id: str, frames: list[dict], duration: float, settings,
                           session: dict | None = None) -> None:
     """`session` (owner, host, times) is stored on the recording row so reads can
@@ -969,7 +990,7 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
 
             # Post recording to recording-service (best-effort)
             if frames:
-                asyncio.create_task(_post_recording(session_id, frames, duration, settings, session_info(sess)))
+                _send_recording(session_id, frames, duration, settings, session_info(sess))
 
             # Guarded: this is inside `finally`, so anything escaping here would
             # mask whatever actually ended the session. log_action already swallows

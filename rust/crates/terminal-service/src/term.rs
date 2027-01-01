@@ -243,6 +243,23 @@ async fn handle(
 
 struct Abrupt;
 
+/// Counts a terminal handler from its start until it has ended AND its recording was sent;
+/// the service does not exit before that (main::save_and_end).
+struct Unsaved(S);
+
+impl Unsaved {
+    fn new(s: &S) -> Arc<Self> {
+        s.unsaved.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Arc::new(Unsaved(s.clone()))
+    }
+}
+
+impl Drop for Unsaved {
+    fn drop(&mut self) {
+        self.0.unsaved.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// `_claim_terminate_event` / `_release_terminate_event`: the handler's hold on its session's
 /// terminate event, taken BEFORE the session row is read and given back when the handler ends,
 /// however it ends. A second connection to the same session shares the first one's event rather
@@ -329,6 +346,7 @@ async fn session(
     // (DELETE, terminate-by-user on deactivation) that lands at any point of the connect finds an
     // event to set. Registered only once the shell was about to start, such a kill found nothing,
     // and the handler then wrote status back to "active" over it.
+    let unsaved = Unsaved::new(s);
     let mut hold = EventHold::claim(s, sid);
     let terminate_event = hold.event.clone();
     let mut sess: Sess = match db::get(&s.db, sid).await {
@@ -977,8 +995,10 @@ async fn session(
         let s2 = s.clone();
         let (sid2, info) = (sid.to_string(), sess.info());
         let rec = recorded.clone();
+        let unsaved = unsaved.clone();
         tokio::spawn(async move {
             post_recording(&s2, &sid2, &rec, duration, info).await;
+            drop(unsaved);
         });
     }
     let access_until = if sess.status == "expired" {

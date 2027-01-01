@@ -18,6 +18,7 @@ from .database import engine
 from .api.sessions import router as sessions_router
 from .api.internal import router as internal_router
 from .api.sftp import router as sftp_router
+from .ws.terminal import drain_recordings
 
 _settings = get_settings()
 configure_logging("terminal-service", _settings.log_level, _settings.log_path)
@@ -74,6 +75,8 @@ async def lifespan(app: FastAPI):
     app.state.session_brokers: dict[str, Any] = discover_plugins("app.plugins.brokers", SessionBroker)
     reaper = asyncio.create_task(_reap_pending_loop())
     yield
+    # uvicorn has closed the sockets by now, which ended the sessions.
+    await drain_recordings()
     reaper.cancel()
     try:
         await reaper

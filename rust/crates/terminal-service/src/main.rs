@@ -40,7 +40,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::{Duration, SystemTime},
@@ -112,6 +112,8 @@ pub struct AppState {
     /// session id -> supervision handles.
     pub controls: Mutex<HashMap<String, Arc<term::Control>>>,
     pub next_id: AtomicU64,
+    /// Terminal handlers that are running, or whose recording is still being sent (term::Unsaved).
+    pub unsaved: AtomicUsize,
 }
 pub type S = Arc<AppState>;
 
@@ -592,6 +594,7 @@ async fn async_main() {
         conns: Mutex::new(HashMap::new()),
         controls: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
+        unsaved: AtomicUsize::new(0),
     });
     if state.cfg.ssh_known_hosts_path.trim().is_empty() {
         tracing::warn!("SSH host-key verification disabled (SSH_KNOWN_HOSTS_PATH unset) — MITM risk");
@@ -600,12 +603,50 @@ async fn async_main() {
     let listener = tokio::net::TcpListener::bind(env("BIND", "0.0.0.0:8103"))
         .await
         .expect("bind");
-    axum::serve(
+    let stopping = stop_signal_then_save(state.clone());
+    let serving = axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
-    .expect("serve");
+    );
+    tokio::select! {
+        r = async { serving.await } => r.expect("serve"),
+        _ = stopping => {}
+    }
+}
+
+/// On SIGTERM (stop, restart, upgrade): end every live session as a termination does and
+/// wait until its recording is stored. Without this the process is killed with the
+/// recordings still in memory. Below the compose files' stop_grace_period.
+async fn stop_signal_then_save(s: S) {
+    use tokio::signal::unix::{signal, SignalKind};
+    match signal(SignalKind::terminate()) {
+        Ok(mut t) => {
+            tokio::select! { _ = t.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+    save_and_end(&s, std::time::Duration::from_secs(25)).await;
+}
+
+/// `true` when nothing was left unsaved within `limit`.
+async fn save_and_end(s: &S, limit: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + limit;
+    tracing::info!("stopping: {} terminal session(s) to end and save", s.unsaved.load(Ordering::SeqCst));
+    while s.unsaved.load(Ordering::SeqCst) > 0 {
+        if std::time::Instant::now() > until {
+            tracing::error!("stopping with {} recording(s) not saved", s.unsaved.load(Ordering::SeqCst));
+            return false;
+        }
+        // every turn: a session may have connected since the last one
+        let live: Vec<_> = s.terminate_events.lock().unwrap().values().cloned().collect();
+        for ev in live {
+            ev.set();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    true
 }
 
 pub fn value_u64(v: &Value) -> u64 {
