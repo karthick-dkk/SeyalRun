@@ -83,13 +83,12 @@ class Side:
 
     def uuid_list(self, m):
         """A JSON array of uuids: ids differ per side, so an array sorted by raw uuid is in a different
-        label order on each side. Keep whether it was sorted, then order it by label (when every id is
-        already known) so the comparison is about membership and sortedness."""
+        label order on each side. Keep whether it was sorted, then order it by label, ids not seen before
+        last, so the comparison is about membership and sortedness."""
         txt = m.group(0)
         items = UUID.findall(txt)
         flag = "" if items == sorted(items) else "/*unsorted*/"
-        if all(i in self.ids for i in items):
-            items = sorted(items, key=lambda i: int(self.ids[i][3:-1]))
+        items = sorted(items, key=lambda i: int(self.ids[i][3:-1]) if i in self.ids else float("inf"))
         sep = ", " if ", " in txt else ","
         return "[" + sep.join(f'"{i}"' for i in items) + "]" + flag
 
@@ -166,6 +165,7 @@ def by_name(text):
 
 
 S3_SECRETS = {"AKIA1": "s3-secret"}
+SIGNED = [0, 0]  # Zabbix settings calls signed by inventory-service, python / rust
 SIGS = [0, 0]  # S3 requests whose signature verified, python / rust
 
 
@@ -285,6 +285,10 @@ class H:
                     bad = sigv4_problem(e)
                     SIGS[i] += 0 if bad else 1
                     self.ok(f"{label} S3 SigV4 {s.tag} {e['method']} {e['path'][:40]}", not bad, bad)
+                if e["path"] == "/api/v1/internal/settings/integration":  # identity refuses it unsigned
+                    want = {"iss": "inventory-service", "aud": "identity-service/read"}
+                    SIGNED[i] += e["caller_claims"] == want
+                    self.ok(f"{label} zabbix settings call is signed {s.tag}", e["caller_claims"] == want, str(e["caller_claims"]))
                 if not_shipper(e) is False or (keep and not keep(e)):
                     continue
                 body = e["body"]
@@ -429,6 +433,8 @@ def cov_note(side, method, path, kw, status):
 
 def coverage(h):
     h.ok("S3 signatures verified on both sides", SIGS[0] > 0 and SIGS[1] > 0, f"python {SIGS[0]}, rust {SIGS[1]}")
+    h.ok("signed Zabbix settings calls on both sides", min(SIGNED) > 0, str(SIGNED))
+    print(f"signed Zabbix settings calls: python {SIGNED[0]}, rust {SIGNED[1]}")
     print(f"S3 signatures verified: python {SIGS[0]}, rust {SIGS[1]}")
     for r in ROUTES:
         seen = COVERED.get(r, set())

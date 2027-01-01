@@ -537,6 +537,15 @@ def main():
         if not sent:
             fails += 1
             print(f"FAIL no X-Caller-Token reached the stub on {side}: the signed-caller comparison is vacuous")
+    for side in res:  # identity refuses the Zabbix settings call without this signature
+        calls = [json.loads(e) for k in res[side] if k.startswith("stub log") for e in res[side][k]["body"]
+                 if "/internal/settings/integration" in e]
+        good = [c for c in calls if (c["headers"].get("x-caller-token") or {}) ==
+                {"iss": "zabbix-integration-service", "aud": "identity-service/read"}]
+        print(f"[{side}] signed Zabbix settings calls: {len(good)} of {len(calls)}")
+        if not calls or len(good) != len(calls):
+            fails += 1
+            print(f"FAIL Zabbix settings call unsigned or never made on {side}")
     print("metrics deltas py/rs:", res["py"]["metrics deltas over the whole scenario"]["body"], res["rs"]["metrics deltas over the whole scenario"]["body"])
     for k in res["py"]:
         a, b = res["py"][k], res["rs"].get(k)

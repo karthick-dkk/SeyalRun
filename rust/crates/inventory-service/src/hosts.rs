@@ -843,14 +843,16 @@ fn or_empty_strip(v: Option<&Value>) -> Res<String> {
 
 async fn resolve_zabbix_creds(c: &Ctx) -> Res<(String, String)> {
     let (mut db_url, mut db_token) = (String::new(), String::new());
-    let r = c
+    let mut req = c
         .s
         .http
         .get(format!("{}/api/v1/internal/settings/integration", c.s.cfg.identity_service_url))
         .header("X-Service-Token", c.s.token("identity-service"))
-        .timeout(Duration::from_secs(4))
-        .send()
-        .await;
+        .timeout(Duration::from_secs(4));
+    if let Some((k, v)) = c.s.read_header("identity-service")? {
+        req = req.header(k, v);
+    }
+    let r = req.send().await;
     if let Ok(resp) = r {
         if resp.status() == 200 {
             let bytes = resp.bytes().await.map_err(|_| Fail::Unhandled)?;

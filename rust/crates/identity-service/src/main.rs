@@ -69,6 +69,8 @@ pub struct Cfg {
     pub session_idle_minutes: i64,
     pub service_jwt_secret: String,
     pub gateway_signing_pub: String,
+    /// Public keys of `authdeps::ZABBIX_SETTINGS_CALLERS`.
+    pub zabbix_settings_keys: std::collections::BTreeMap<String, String>,
     pub identity_signing_key: String,
     pub vault_field_secret: String,
     pub api_token_pepper: String,
@@ -579,6 +581,7 @@ fn load_cfg() -> (Cfg, PgConnectOptions) {
         session_idle_minutes: env_int("SESSION_IDLE_MINUTES", 30),
         service_jwt_secret: env_raw("SERVICE_JWT_SECRET", ""),
         gateway_signing_pub: env_raw("GATEWAY_SIGNING_PUB", ""),
+        zabbix_settings_keys: sr_servicetoken::signed::public_keys_from_env(authdeps::ZABBIX_SETTINGS_CALLERS),
         identity_signing_key: env_raw("IDENTITY_SIGNING_KEY", ""),
         vault_field_secret: env_raw("VAULT_FIELD_SECRET", ""),
         api_token_pepper: env_raw("API_TOKEN_PEPPER", ""),

@@ -195,16 +195,18 @@ impl AppState {
     /// Only transport errors are swallowed; a malformed answer is an unhandled error, as in Python.
     pub async fn zabbix_creds(&self) -> Res<(String, String)> {
         let (mut db_url, mut db_token) = (String::new(), String::new());
-        let r = self
+        let mut req = self
             .http
             .get(format!(
                 "{}/api/v1/internal/settings/integration",
                 self.cfg.identity_service_url
             ))
             .header("X-Service-Token", self.token("identity-service"))
-            .timeout(Duration::from_secs(4))
-            .send()
-            .await;
+            .timeout(Duration::from_secs(4));
+        if let Some((k, v)) = self.read_header("identity-service") {
+            req = req.header(k, v);
+        }
+        let r = req.send().await;
         if let Ok(resp) = r {
             if resp.status() == 200 {
                 if let Ok(body) = resp.bytes().await {

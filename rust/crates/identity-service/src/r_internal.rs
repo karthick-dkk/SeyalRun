@@ -901,6 +901,7 @@ async fn user_roles(s: S, r: Req) -> HResult {
 
 async fn settings_integration(s: S, r: Req) -> HResult {
     authdeps::require_service_token(&s, &r)?;
+    authdeps::zabbix_settings_caller(&s, &r)?;
     let v = store::setting_value(&s, "integration").await?;
     let g = |k: &str| v.get(k).cloned().unwrap_or_else(|| json!(""));
     util::ok(

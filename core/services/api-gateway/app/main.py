@@ -58,6 +58,7 @@ async def _platform_settings_refresh_loop() -> None:
 
 
 from libs.servicetoken.gateway import gateway_identity_header  # noqa: E402
+from libs.servicetoken.reader import read_header  # noqa: E402
 
 
 async def _load_role_perms() -> None:
@@ -389,7 +390,8 @@ async def _integration_settings() -> tuple[str, str, str]:
         tok = mint("api-gateway", "identity-service", settings.service_jwt_secret)
         r = await _http.client.get(
             f"{settings.identity_service_url}/api/v1/internal/settings/integration",
-            headers={"X-Service-Token": tok}, timeout=4.0,
+            headers={"X-Service-Token": tok,
+                     **read_header("api-gateway", "identity-service", settings.gateway_signing_key)}, timeout=4.0,
         )
         if r.status_code == 200:
             d = r.json()

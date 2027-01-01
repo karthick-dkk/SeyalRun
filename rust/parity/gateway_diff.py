@@ -832,6 +832,12 @@ def s_metrics(users, tokens):
 
 
 def s_admin(users, tokens):
+    # both gateways fall back silently when identity refuses them, so equal answers are not enough
+    for side, base in (("py", PY), ("rs", RS)):
+        r = req(base, "GET", "/api/v1/integration/info", bearer(users["superadmin"][1]))
+        j = r.json() or {}
+        note(f"Zabbix settings read with a signed call ({side})",
+             j.get("token_configured") is True and j.get("zabbix_url") == "http://zbx-from-db.example", str(j)[:300])
     sec("admin / integration endpoints")
     for role in ("superadmin", "admin", "support", "user"):
         tok = users[role][1]

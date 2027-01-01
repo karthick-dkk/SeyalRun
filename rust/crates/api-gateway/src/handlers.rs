@@ -349,16 +349,23 @@ pub async fn auth_touch(ctx: &Ctx) -> Result<Response, Fail> {
 async fn integration_settings(app: &App) -> (String, String, String) {
     let (mut console, mut api, mut token) = (String::new(), String::new(), String::new());
     if let Some(tok) = app.mint("identity-service") {
-        let r = app
+        let mut req = app
             .http
             .get(format!(
                 "{}/api/v1/internal/settings/integration",
                 app.cfg.identity_url
             ))
             .header("X-Service-Token", tok)
-            .timeout(Duration::from_secs(4))
-            .send()
-            .await;
+            .timeout(Duration::from_secs(4));
+        if let Ok(Some((k, v))) = sr_servicetoken::reader::read_header(
+            "api-gateway",
+            "identity-service",
+            &app.cfg.gateway_signing_key,
+            None,
+        ) {
+            req = req.header(k, v);
+        }
+        let r = req.send().await;
         if let Ok(r) = r {
             if r.status().as_u16() == 200 {
                 if let Ok(d) = r.json::<Value>().await {

@@ -1,7 +1,7 @@
 //! Helpers private to the settings group (settings.py, mail_settings.py, modules.py, integrations.py).
 
 use crate::{audit, fapi::Res, pyval, util, S};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use sqlx::{Postgres, Transaction};
 
 /// Time-zone keys Python's `zoneinfo.ZoneInfo` accepts in the reference image (generated).
@@ -582,27 +582,19 @@ pub fn clamp(v: i128, lo: i128, hi: i128) -> i128 {
     lo.max(hi.min(v))
 }
 
-/// integrations.py `_redact`.
-pub fn redact(config: &Value) -> Value {
+/// integrations.py `_clean`: the config without its retired fields (the Galaxy API key, until 4.2.2).
+pub fn clean_config(config: &Value) -> Value {
     let mut out = Map::new();
     if let Value::Object(m) = config {
         for (kind, values) in m {
-            let secrets: &[&str] = if kind == "galaxy" { &["api_key"] } else { &[] };
-            let vals = match values {
-                Value::Object(o) => o.clone(),
-                _ => Map::new(),
-            };
-            let mut clean: Map<String, Value> = vals
-                .iter()
-                .filter(|(k, _)| !secrets.contains(&k.as_str()))
+            let retired: &[&str] = if kind == "galaxy" { &["api_key"] } else { &[] };
+            let clean: Map<String, Value> = values
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| !retired.contains(&k.as_str()))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            for sct in secrets {
-                clean.insert(
-                    format!("{sct}_configured"),
-                    json!(vals.get(*sct).is_some_and(pyval::truthy)),
-                );
-            }
             out.insert(kind.clone(), Value::Object(clean));
         }
     }

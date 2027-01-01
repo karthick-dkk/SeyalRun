@@ -472,7 +472,7 @@ async fn internal_modules(s: S, r: Req) -> HResult {
 async fn get_state(s: S, r: Req) -> HResult {
     gate(&s, &r, false)?;
     let v = store::integration_state(&s).await?;
-    util::ok(200, &json!({"disabled": v["disabled"], "config": x::redact(&v["config"])}))
+    util::ok(200, &json!({"disabled": v["disabled"], "config": x::clean_config(&v["config"])}))
 }
 
 async fn toggle_plugin(s: S, r: Req) -> HResult {
@@ -538,17 +538,12 @@ async fn put_config(s: S, r: Req) -> HResult {
     if kind != "galaxy" {
         return fapi::http(404, format!("unknown integration: {kind}"));
     }
-    let secrets = ["api_key"];
     let mut value = store::integration_state(&s).await?;
     let mut config = match value.get("config") {
         Some(Value::Object(c)) => c.clone(),
         _ => Map::new(),
     };
-    let current = match config.get(&kind) {
-        Some(Value::Object(c)) => c.clone(),
-        _ => Map::new(),
-    };
-    let mut incoming: Map<String, Value> = values
+    let incoming: Map<String, Value> = values
         .unwrap()
         .into_iter()
         .map(|(k, v)| match v {
@@ -556,18 +551,11 @@ async fn put_config(s: S, r: Req) -> HResult {
             o => (k, o),
         })
         .collect();
-    for sct in secrets {
-        if !truthy(incoming.get(sct)) {
-            incoming.shift_remove(sct);
-            if truthy(current.get(sct)) {
-                incoming.insert(sct.to_string(), current[sct].clone());
-            }
-        }
-    }
-    config.insert(kind.clone(), Value::Object(incoming.clone()));
-    value["config"] = Value::Object(config.clone());
+    config.insert(kind.clone(), Value::Object(incoming));
+    let config = x::clean_config(&Value::Object(config));
+    value["config"] = config.clone();
     x::upsert(&s, "integrations", &value).await?;
-    let mut fields: Vec<&String> = incoming.keys().filter(|k| !secrets.contains(&k.as_str())).collect();
+    let mut fields: Vec<&String> = config[&kind].as_object().map(|m| m.keys().collect()).unwrap_or_default();
     fields.sort();
     let (aid, aname) = actor(&r);
     audit::log_action(
@@ -584,10 +572,10 @@ async fn put_config(s: S, r: Req) -> HResult {
         },
     )
     .await?;
-    util::ok(200, &x::redact(&Value::Object(config))[&kind])
+    util::ok(200, &config[&kind])
 }
 
-/// Redacted like the admin view: every service polls this with the shared service token.
+/// Never add a secret here: every service polls this with the shared service token.
 async fn internal_integration_state(s: S, r: Req) -> HResult {
     authdeps::require_service_token(&s, &r)?;
     let v = store::integration_state(&s).await?;
@@ -597,7 +585,7 @@ async fn internal_integration_state(s: S, r: Req) -> HResult {
         Err(e) => return merr(e),
     };
     off.sort();
-    util::ok(200, &json!({"disabled": v["disabled"], "config": x::redact(&v["config"]), "modules_disabled": off}))
+    util::ok(200, &json!({"disabled": v["disabled"], "config": x::clean_config(&v["config"]), "modules_disabled": off}))
 }
 
 #[allow(dead_code)]

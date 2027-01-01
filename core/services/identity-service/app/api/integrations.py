@@ -12,9 +12,9 @@ off the key provider or a credential kind is not a configuration change but an
 outage, so ``disable`` refuses them rather than offering a switch that bricks the
 vault.
 
-Secrets (the Galaxy API key) follow the same rule as the Zabbix API token in
-settings.py: stored, never returned, and a blank value on write means "keep the
-existing one" so a UI round-trip cannot silently erase it.
+No integration config holds a secret. The Galaxy API key was one until 4.2.2, but
+nothing ever used it; it is dropped on write, never returned, and migration 029
+deletes the stored value.
 """
 
 from __future__ import annotations
@@ -35,7 +35,8 @@ internal_router = APIRouter(prefix="/internal", tags=["internal"], dependencies=
 
 STATE_KEY = "integrations"
 
-# config blocks this API accepts, and which of their fields are secret
+# config blocks this API accepts, and fields an older client may still send that
+# must be neither stored nor returned
 _CONFIG_KINDS: dict[str, tuple[str, ...]] = {
     "galaxy": ("api_key",),
 }
@@ -101,22 +102,17 @@ async def _save(session: AsyncSession, value: dict) -> None:
     await session.commit()
 
 
-def _redact(config: dict) -> dict:
-    out = {}
-    for kind, values in (config or {}).items():
-        secrets = _CONFIG_KINDS.get(kind, ())
-        clean = {k: v for k, v in (values or {}).items() if k not in secrets}
-        for s in secrets:
-            clean[f"{s}_configured"] = bool((values or {}).get(s))
-        out[kind] = clean
-    return out
+def _clean(config: dict) -> dict:
+    """The config without its retired fields."""
+    return {kind: {k: v for k, v in (values or {}).items() if k not in _CONFIG_KINDS.get(kind, ())}
+            for kind, values in (config or {}).items()}
 
 
 @router.get("/state", dependencies=[Depends(require_admin)])
 async def get_state(session: AsyncSession = Depends(get_session)):
-    """Admin view: what's switched off, and the (redacted) integration config."""
+    """Admin view: what's switched off, and the integration config."""
     value = await _load(session)
-    return {"disabled": value["disabled"], "config": _redact(value["config"])}
+    return {"disabled": value["disabled"], "config": _clean(value["config"])}
 
 
 @router.put("/plugins/{axis}/{name}", dependencies=[Depends(require_superadmin)])
@@ -158,33 +154,26 @@ async def put_config(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown integration: {kind}")
     value = await _load(session)
     config = dict(value["config"])
-    current = dict(config.get(kind) or {})
     incoming = {k: (v.strip() if isinstance(v, str) else v) for k, v in (payload.values or {}).items()}
-    for secret in _CONFIG_KINDS[kind]:
-        # blank = keep: a form that never renders the secret must not be able to
-        # clear it just by being submitted
-        if not incoming.get(secret):
-            incoming.pop(secret, None)
-            if current.get(secret):
-                incoming[secret] = current[secret]
     config[kind] = incoming
+    config = _clean(config)
     value["config"] = config
     await _save(session, value)
 
     await log_action(
         session, user_id=actor_id, username=actor_name or "", action="integration.config_update",
         resource_type="integration", resource_id=kind,
-        details={"integration": kind, "fields": sorted(k for k in incoming if k not in _CONFIG_KINDS[kind])},
+        details={"integration": kind, "fields": sorted(config[kind])},
         result="success",
     )
-    return _redact(config)[kind]
+    return config[kind]
 
 
 @internal_router.get("/integration-state")
 async def internal_integration_state(session: AsyncSession = Depends(get_session)):
-    """Service-to-service view: what is switched off, and the integration config with
-    its secrets redacted. Every service polls this with the shared service token, so
-    a secret here would be readable by all of them. Nothing at runtime uses one.
+    """Service-to-service view: what is switched off, and the integration config.
+    Every service polls this with the shared service token, so never add a secret
+    here: all of them could read it.
     Never reachable from the browser: api-gateway does not route /internal.
     """
     value = await _load(session)
@@ -194,5 +183,5 @@ async def internal_integration_state(session: AsyncSession = Depends(get_session
 
     from .modules import load_state as _module_state
 
-    return {"disabled": value["disabled"], "config": _redact(value["config"]),
+    return {"disabled": value["disabled"], "config": _clean(value["config"]),
             "modules_disabled": sorted(_modules.disabled_keys(await _module_state(session)))}

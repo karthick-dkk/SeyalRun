@@ -680,13 +680,15 @@ async def _resolve_zabbix_creds(settings) -> tuple[str, str]:
     UI saves) WINS over .env, so a token entered in the console actually drives the sync.
     Mirrors the gateway's _integration_settings resolution."""
     from libs.servicetoken import mint
+    from libs.servicetoken.reader import read_header
     db_url, db_token = "", ""
     try:
         tok = mint("inventory-service", "identity-service", settings.service_jwt_secret)
         async with httpx.AsyncClient(timeout=4.0) as client:
             r = await client.get(
                 f"{settings.identity_service_url}/api/v1/internal/settings/integration",
-                headers={"X-Service-Token": tok},
+                headers={"X-Service-Token": tok,
+                         **read_header("inventory-service", "identity-service", settings.inventory_signing_key)},
             )
             if r.status_code == 200:
                 d = r.json()

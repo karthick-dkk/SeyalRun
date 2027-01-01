@@ -33,6 +33,35 @@ pub fn require_service_token(s: &S, r: &Req) -> Res<()> {
     }
 }
 
+/// The services that talk to the Zabbix API with the token saved in the UI.
+pub const ZABBIX_SETTINGS_CALLERS: &[&str] = &["api-gateway", "inventory-service", "zabbix-integration-service"];
+
+/// `zabbix_settings_caller`: the route returns the live Zabbix API token, so the caller signs with
+/// its own Ed25519 key; neither the shared service token nor a user identity is enough.
+pub fn zabbix_settings_caller(s: &S, r: &Req) -> Res<()> {
+    let keys = &s.cfg.zabbix_settings_keys;
+    if keys.is_empty() {
+        return http(503, "caller keys are not configured");
+    }
+    let Some(tok) = r.header("x-caller-token").filter(|t| !t.is_empty()) else {
+        return http(403, "missing X-Caller-Token");
+    };
+    let aud = sr_servicetoken::reader::read_audience(crate::SERVICE);
+    match sr_servicetoken::signed::verify_signed(&tok, &[aud.as_str()], keys, ZABBIX_SETTINGS_CALLERS) {
+        Ok(_) => Ok(()),
+        Err(e) => http(403, format!("caller not accepted: {}", py_issuer_repr(&e.to_string()))),
+    }
+}
+
+/// The shared crate renders a refused issuer as JSON (`"x" may not call this route`), Python as repr.
+fn py_issuer_repr(msg: &str) -> String {
+    const POST: &str = " may not call this route";
+    match msg.strip_suffix(POST).and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) {
+        Some(v) => format!("{}{POST}", crate::pyval::py_repr(&v)),
+        None => msg.to_string(),
+    }
+}
+
 /// `current_user_id`: X-User-Id (set only from a verified gateway identity).
 pub fn current_user_id(r: &Req) -> Res<String> {
     match r.header("x-user-id").filter(|v| !v.is_empty()) {

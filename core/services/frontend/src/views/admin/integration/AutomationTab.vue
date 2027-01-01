@@ -26,13 +26,6 @@
             <input v-model="galaxy.server" class="fp-input" placeholder="https://galaxy.ansible.com" />
           </div>
           <div class="fp-field">
-            <label class="fp-label">
-              API key
-              <span class="hint">{{ cfg.galaxy?.api_key_configured ? '· currently configured — leave blank to keep' : '· not set' }}</span>
-            </label>
-            <input v-model="galaxy.api_key" type="password" autocomplete="new-password" class="fp-input" placeholder="leave blank to keep existing" />
-          </div>
-          <div class="fp-field">
             <label class="fp-label">Collections <span class="hint">(one per line, e.g. community.general:>=8.0.0)</span></label>
             <textarea v-model="galaxy.collections" class="fp-input" rows="4" placeholder="community.general&#10;ansible.posix"></textarea>
           </div>
@@ -64,7 +57,7 @@ defineEmits<{ (e: 'changed'): void }>()
 const auth = useAuthStore()
 
 const cfg = ref<any>({})
-const galaxy = reactive({ server: '', api_key: '', collections: '' })
+const galaxy = reactive({ server: '', collections: '' })
 
 const savingGalaxy = ref(false); const galaxyMsg = ref(''); const galaxyErr = ref(false)
 
@@ -74,7 +67,6 @@ async function loadState() {
     const { data } = await api.get('/integrations/state')
     cfg.value = data.config || {}
     galaxy.server = cfg.value.galaxy?.server || ''
-    galaxy.api_key = ''
     galaxy.collections = cfg.value.galaxy?.collections || ''
   } catch { cfg.value = {} }
 }
@@ -83,7 +75,6 @@ async function saveGalaxy() {
   savingGalaxy.value = true; galaxyMsg.value = ''; galaxyErr.value = false
   try {
     await api.put('/integrations/config/galaxy', { values: { ...galaxy } })
-    galaxy.api_key = ''
     galaxyMsg.value = 'Saved.'
     await loadState()
   } catch (e: any) {

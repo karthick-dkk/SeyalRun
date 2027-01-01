@@ -127,6 +127,8 @@ In both languages unless noted.
 - **Groups and sync:** renaming a group or changing its policies or alert recipients needs a rank above its roles and members. Only a real superadmin runs the Zabbix user sync.
 - **Feed uploads (4.2.0-rc.3):** the Rust service accepts full-size bundles (256 MiB) and scan files (64 MiB), and checks the caller before it reads more than 32 MiB. The per-advisory cap is 100,000 rows.
 - **Deleted hosts (4.2.1):** posture-service drops the facts and findings of hosts the inventory no longer has, every ten minutes and with an audit entry. An unreachable or empty inventory removes nothing.
+- **Zabbix API token (4.2.2):** identity's `GET /internal/settings/integration` answers only api-gateway, inventory-service and zabbix-integration-service, each signing with its own key (`X-Caller-Token`). The shared service token alone gets 403.
+- **Galaxy API key (4.2.2):** the field is gone. Nothing used the key; identity no longer stores or returns it, and migration 029 deletes a stored one for good.
 
 ## Documented differences kept on purpose
 `/docs`, `/redoc`, `/openapi.json` for identity, terminal and posture are frozen copies of the Python output (`rust/parity/refresh_docs.sh` regenerates them); change-request parity masks mailed tokens, event hashes and timestamps and compares rows per change request after the loop; posture patching masks the rollout `waiting` field.
