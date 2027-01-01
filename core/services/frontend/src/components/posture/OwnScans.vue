@@ -33,7 +33,7 @@
         </tr>
       </tbody>
     </table></div>
-    <div v-else class="empty-state"><b>SeyalRun has not scanned a host yet</b>{{ auth.isAdmin ? 'The host needs OpenSCAP and the SCAP Security Guide content for its distribution. If something is missing, the scan says what to install.' : 'An admin can start a scan.' }}
+    <div v-else class="empty-state"><b>SeyalRun has not scanned a host yet</b>{{ auth.isAdmin ? 'The host needs the OpenSCAP scanner. If something is missing, the scan says what to install.' : 'An admin can start a scan.' }}
       <div v-if="auth.isAdmin" style="margin-top:12px"><button class="btn" type="button" @click="open = true">Scan now</button></div></div>
 
     <div v-if="open" class="modal-overlay" @click.self="open = false">

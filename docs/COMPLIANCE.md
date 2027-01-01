@@ -1,6 +1,6 @@
 # Compliance (SeyalRun 4.3)
 
-Status: 4.3.0-alpha.2. Python and Rust, with pages in the console.
+Status: 4.3.0. Python and Rust, with pages in the console.
 
 One page, **Compliance → Frameworks**, shows where the fleet stands against CIS benchmarks
 (Level 1 and Level 2), PCI DSS 4.0.1, ISO/IEC 27001:2022 and SOC 2, and holds the management
@@ -68,14 +68,23 @@ Every control also carries `scan_status`: what the scans alone say, before the d
 **Scans → Scan now** scans the hosts and host groups you pick; **Set a schedule** does it every 1 to 90 days at a given
 hour. The schedule is off until an admin saves one, and it runs in the name of whoever saved it last.
 That name grants nothing: when that person is no longer an admin, the scans go on, but without an admin's approval waiver.
-SeyalRun installs nothing. Each host needs:
+SeyalRun installs nothing on the host. Each host needs:
 
 - an enabled Linux entry in the inventory with a credential that can become root;
-- OpenSCAP: `openscap-scanner` (`openscap-utils` on SLES);
+- OpenSCAP: `openscap-scanner` (`libopenscap8` on Ubuntu 22.04, `openscap-utils` on SLES);
 - the SCAP Security Guide file made for exactly its distribution and release, in `/usr/share/xml/scap/ssg/content`, where only
   root can change it (it decides what root runs). On RHEL, Rocky, Alma and Oracle Linux the package `scap-security-guide`
-  has it. **The packages of Ubuntu 24.04 and Debian do not have a CIS Level 2 profile for these releases**: copy, for
-  example, `ssg-ubuntu2404-ds.xml` from a [SCAP Security Guide release](https://github.com/ComplianceAsCode/content/releases).
+  has it. **Ubuntu 22.04 and 24.04, Debian 12 and 13 need no file**: their packages have no fitting CIS profile, so
+  SeyalRun ships the content and sends it with the scan.
+
+Shipped content is SCAP Security Guide 0.1.83 (BSD-3-Clause), unchanged, in `app/content/ssg` of automation-service with a
+manifest of its source and checksums. A file on the host that has the wanted profile is used first. Otherwise the shipped
+one is unpacked into the scan's own root-only folder, checked against its SHA-256 and removed after the scan. The job
+output says which content was used. New content comes with a SeyalRun release.
+
+The guide's checks run as root, and some of them are small shell scripts that OpenSCAP unpacks in `/tmp`. Where `/tmp` is
+mounted `noexec` (CIS asks for that), those few rules end as "error", so the host counts as incomplete and not as compliant:
+two rules on Ubuntu 24.04. Check them by hand.
 
 If something is missing, the scan ends without a result and says what. It never falls back to the content of a related
 distribution: on Rocky 9 the RHEL 9 file reports every rule as not applicable and looks like a clean run.
@@ -124,6 +133,6 @@ Every write records a critical audit row first and is refused when the audit log
 
 ## Plan
 - **alpha.1:** frameworks, decisions, snapshots and the import.
-- **alpha.2 (this one):** SeyalRun runs the scans itself, on demand and on a schedule.
-- **Before stable:** SeyalRun brings the content to hosts whose distribution does not package it (signed, like the vulnerability feeds).
+- **alpha.2:** SeyalRun runs the scans itself, on demand and on a schedule.
+- **rc.1:** SeyalRun ships the content for Ubuntu and Debian.
 - Later: SeyalRun's own evidence (server policy, open critical findings, MFA, audit chain), CIS-CAT import, custom benchmarks.

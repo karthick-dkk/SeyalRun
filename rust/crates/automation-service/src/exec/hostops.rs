@@ -560,6 +560,62 @@ impl Executor for ServerPolicyExecutor {
 const CODE_KEYS: [&str; 4] = ["script_content", "inline_script", "script_args", "run_local"];
 
 /// A CIS benchmark scan with the host's own OpenSCAP (app/plugins/executors/benchmark_scan.py).
+/// The SCAP Security Guide files SeyalRun ships for distributions that do not package a CIS profile.
+/// `content/ssg` is a copy of the Python service's `app/content/ssg` (a test checks it).
+const MANIFEST: &str = include_str!("../../content/ssg/manifest.json");
+const SHIPPED: [(&str, &[u8]); 4] = [
+    ("ubuntu2204", include_bytes!("../../content/ssg/ubuntu2204.xml.gz")),
+    ("ubuntu2404", include_bytes!("../../content/ssg/ubuntu2404.xml.gz")),
+    ("debian12", include_bytes!("../../content/ssg/debian12.xml.gz")),
+    ("debian13", include_bytes!("../../content/ssg/debian13.xml.gz")),
+];
+/// Runs without root. Its answer only picks one of our own files; the worker looks again for itself.
+const PROBE: &str = "ID=; VERSION_ID=; [ -r /etc/os-release ] && . /etc/os-release; printf \"SEYALRUN-OS %s %s\\n\" \"$ID\" \"$VERSION_ID\"\n";
+
+/// The script, with the content for that distribution when SeyalRun ships one.
+fn worker_for(os_name: &str) -> String {
+    let m: Value = serde_json::from_str(MANIFEST).expect("content/ssg/manifest.json");
+    let files = m["files"].as_object().expect("files");
+    let hit = files.iter().find(|(_, f)| f["os"] == os_name).and_then(|(n, f)| {
+        let (_, gz) = SHIPPED.iter().find(|(x, _)| x == n)?;
+        Some((format!("{n} {} {}", f["sha256"].as_str()?, m["version"].as_str()?), *gz))
+    });
+    let (head, blob) = match hit {
+        Some((head, gz)) => (head, base64::engine::general_purpose::STANDARD.encode(gz)),
+        None => Default::default(),
+    };
+    BENCHMARK_WORKER.replace("@@SHIPPED@@", &head).replace("@@CONTENT@@", &blob)
+}
+
+/// "ubuntu 24.04", or "" when the host does not say.
+async fn os_of(session: &HostSession, label: &str, publish: &Publisher) -> Result<String, OpErr> {
+    let found = Arc::new(Mutex::new(String::new()));
+    for attempt in 0..=MAX_RECONNECTS {
+        let f = found.clone();
+        let on_line = move |line: String| {
+            if let Some(x) = line.strip_prefix("SEYALRUN-OS ") {
+                *f.lock().unwrap_or_else(|e| e.into_inner()) = x.trim().to_string();
+            }
+            std::future::ready(())
+        };
+        match session.run(PROBE, &[], on_line, false).await {
+            Ok(Some(_)) => return Ok(found.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+            Ok(None) => {}
+            Err(SessionError::Ssh(e)) if e.is_lost() => {
+                if !e.is_connection_or_timeout() {
+                    return Err(OpErr::Refused(format!("cannot connect: {}: {}", e.type_name(), e.msg)));
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+        if attempt < MAX_RECONNECTS {
+            publish.line(format!("[host:{label}] no connection, trying again ({}/{MAX_RECONNECTS})", attempt + 1)).await;
+            tokio::time::sleep(RECONNECT_DELAY).await;
+        }
+    }
+    Err(OpErr::Refused("could not connect".into()))
+}
+
 pub struct BenchmarkScanExecutor;
 
 #[async_trait]
@@ -589,7 +645,8 @@ impl Executor for BenchmarkScanExecutor {
             hid = host_id.clone();
             let argv = host_ops::argv_for(BENCHMARK_ACTION, &op, &args)?;
             let session = HostSession::resolve(s, &host_id, req, publish).await?;
-            let (rc, _) = run_detached(&session, BENCHMARK_WORKER, &token, &argv, &host_id, publish, "").await?;
+            let worker = worker_for(&os_of(&session, &host_id, publish).await?);
+            let (rc, _) = run_detached(&session, &worker, &token, &argv, &host_id, publish, "").await?;
             Ok(RunResult::new(rc == 0, "", Some(rc as i64)))
         }
         .await;
@@ -634,6 +691,28 @@ impl Executor for PostureFactsExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_carries_the_content_for_that_distribution_only() {
+        let m: Value = serde_json::from_str(MANIFEST).unwrap();
+        let files = m["files"].as_object().unwrap();
+        assert_eq!(files.len(), SHIPPED.len());
+        for (name, f) in files {
+            let w = worker_for(f["os"].as_str().unwrap());
+            assert!(w.contains(&format!("SHIPPED='{name} {} {}'", f["sha256"].as_str().unwrap(), m["version"].as_str().unwrap())));
+            let blob = w.split("<<'SEYALRUN_CONTENT_EOF'\n").nth(1).unwrap().split('\n').next().unwrap();
+            let gz = base64::engine::general_purpose::STANDARD.decode(blob).unwrap();
+            let mut raw = Vec::new();
+            flate2::bufread::GzDecoder::new(&gz[..]).read_to_end(&mut raw).unwrap();
+            use sha2::Digest;
+            assert_eq!(hex::encode(sha2::Sha256::digest(&raw)), f["sha256"].as_str().unwrap());
+        }
+        for other in ["", "ubuntu 20.04", "rocky 9.5", "ubuntu 24.04 x", "ubuntu2404"] {
+            let w = worker_for(other);
+            assert!(w.contains("SHIPPED=''") && !w.contains("@@SHIPPED@@") && !w.contains("@@CONTENT@@"), "{other}");
+        }
+    }
+
 
     #[test]
     fn launcher_substitution() {

@@ -1,7 +1,9 @@
 # SeyalRun CIS benchmark scan (4.3), fixed in the image. Run by host_op_launcher.sh as
 # bash run.sh DIR, arguments in DIR/args: cis_scan LEVEL. Read-only for the host: oscap
-# evaluates and never remediates or fetches anything. It uses the scanner and the SCAP
-# Security Guide content that are installed on the host; SeyalRun sends neither.
+# evaluates and never remediates or fetches anything; some of the guide's checks are small
+# shell scripts that it runs. The scanner is the host's. So is the
+# SCAP Security Guide content, unless it lacks the profile and SeyalRun ships a file for
+# exactly this distribution: benchmark_scan.py then put that file at the end of this script.
 #
 # Output: SEYALRUN-SCAN-BEGIN v1 gz SHA256 SIZE / base64 lines / SEYALRUN-SCAN-END, or
 # SEYALRUN-SCAN-ERROR CODE TEXT. Read by posture-service (app/scan_result.py).
@@ -11,8 +13,8 @@ echo "$$" > "$dir/pid"
 printf '%s.%s' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" "$(sed 's/.*) //' /proc/1/stat 2>/dev/null | cut -d' ' -f20)" > "$dir/marker"
 exec >>"$dir/log" 2>&1 </dev/null
 W="$dir/w"
-finish() { rm -rf -- "$W"; echo "$1" > "$dir/rc.tmp"; mv -f "$dir/rc.tmp" "$dir/rc"; exit "$1"; }
-trap 'rc=$?; rm -rf -- "$W"; [ -f "$dir/rc" ] || { echo "${rc:-70}" > "$dir/rc"; }' EXIT
+finish() { rm -rf -- "$W" "$dir/run.sh"; echo "$1" > "$dir/rc.tmp"; mv -f "$dir/rc.tmp" "$dir/rc"; exit "$1"; }
+trap 'rc=$?; rm -rf -- "$W" "$dir/run.sh"; [ -f "$dir/rc" ] || { echo "${rc:-70}" > "$dir/rc"; }' EXIT
 fail() { echo "SEYALRUN-SCAN-ERROR $1 $2"; finish 69; }
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
@@ -21,6 +23,13 @@ op="${A[0]}"; level="${A[1]}"
 case "$op:$level" in cis_scan:1|cis_scan:2) ;; *) fail internal "unknown scan" ;; esac
 LIMIT=5400; MAX_RAW=67108864; MAX_GZ=8388608
 CONTENT=/usr/share/xml/scap/ssg/content
+SHIPPED='@@SHIPPED@@'       # NAME SHA256 VERSION
+case "$SHIPPED" in @@*) SHIPPED="" ;; esac
+shipped() {
+  base64 -d <<'SEYALRUN_CONTENT_EOF'
+@@CONTENT@@
+SEYALRUN_CONTENT_EOF
+}
 
 # The log of an earlier scan holds its whole result, and posture-service has it by now.
 find "$base" -mindepth 1 -maxdepth 1 -type d -name 'scan-*' ! -path "$dir" -mmin +180 -exec rm -rf {} + 2>/dev/null
@@ -51,13 +60,38 @@ case "$ID" in
 esac
 [[ "$name" =~ ^[a-z]+[0-9]+$ ]] || fail unsupported "no CIS content is known for ${PRETTY_NAME:-this distribution}"
 case "$ID" in
-  ubuntu|debian) scanner=openscap-scanner; guide="" ;;      # their packages often lack the newer releases, or CIS
-  sles|sled) scanner=openscap-utils; guide=scap-security-guide ;;
-  *) scanner=openscap-scanner; guide=scap-security-guide ;;
+  ubuntu|debian) scanner=openscap-scanner; guide="SeyalRun has none for this release" ;;
+  sles|sled) scanner=openscap-utils; guide="install scap-security-guide" ;;
+  *) scanner=openscap-scanner; guide="install scap-security-guide" ;;
 esac
+[ "$name" = ubuntu2204 ] && scanner=libopenscap8
 command -v oscap >/dev/null 2>&1 || fail no_scanner "oscap is not installed: install the package $scanner"
 file="$CONTENT/ssg-$name-ds.xml"
-[ -f "$file" ] || fail no_content "ssg-$name-ds.xml is not in $CONTENT: ${guide:+install $guide, or }copy that file there from a SCAP Security Guide release, owned by root"
+profile=""
+if [ "$level" = 1 ]; then want="cis_level1_server cis_server_l1"; else want="cis_level2_server cis"; fi
+find_profile() {
+  local x
+  for x in $want; do
+    if grep -qF "Profile id=\"xccdf_org.ssgproject.content_profile_$x\"" "$1"; then profile="xccdf_org.ssgproject.content_profile_$x"; return 0; fi
+  done
+  return 1
+}
+mkdir -p "$W" || fail internal "cannot create $W"
+free="$(df -Pk "$W" 2>/dev/null | tail -1 | while read -r _ _ _ a _; do echo "$a"; done)"
+[ "${free:-999999}" -ge 204800 ] 2>/dev/null || fail no_space "less than 200 MB free in $base"
+
+read -r s_name s_sha s_version <<<"$SHIPPED"
+if [ -f "$file" ] && find_profile "$file"; then
+  from="$(readlink -f "$file")"
+elif [ -n "$s_name" ] && [ "$s_name" = "$name" ]; then
+  # $W is below a folder that only root can enter.
+  file="$W/ssg-$name-ds.xml"; from="SCAP Security Guide $s_version, sent by SeyalRun"
+  shipped | gzip -dc > "$file" 2>/dev/null
+  [ "$(sha256sum < "$file" | cut -d' ' -f1)" = "$s_sha" ] || fail internal "the scan content arrived damaged"
+  find_profile "$file"
+elif [ ! -f "$file" ]; then
+  fail no_content "ssg-$name-ds.xml is not in $CONTENT: $guide"
+fi
 
 # The content decides what root runs: nobody but root may be able to change it.
 real="$(readlink -f "$file")"; p="$real"
@@ -68,19 +102,11 @@ while :; do
   p="$(dirname "$p")"
 done
 
-profile=""
-if [ "$level" = 1 ]; then want="cis_level1_server cis_server_l1"; else want="cis_level2_server cis"; fi
-for x in $want; do
-  if grep -qF "Profile id=\"xccdf_org.ssgproject.content_profile_$x\"" "$real"; then profile="xccdf_org.ssgproject.content_profile_$x"; break; fi
-done
 [ -n "$profile" ] || fail no_profile "ssg-$name-ds.xml on this host has no CIS Level $level server profile: a newer SCAP Security Guide may have one"
 
 # ── scan ─────────────────────────────────────────────────────────────────────
-mkdir -p "$W" || fail internal "cannot create $W"
-free="$(df -Pk "$W" 2>/dev/null | tail -1 | while read -r _ _ _ a _; do echo "$a"; done)"
-[ "${free:-999999}" -ge 204800 ] 2>/dev/null || fail no_space "less than 200 MB free in $base"
 echo "scanner: $(oscap --version 2>/dev/null | grep -m1 -i 'command line tool')"
-echo "content: $real"
+echo "content: $from"
 echo "profile: $profile"
 run=(nice -n 19); command -v ionice >/dev/null 2>&1 && ionice -c3 true 2>/dev/null && run+=(ionice -c3)
 "${run[@]}" timeout -k 30 "$LIMIT" oscap xccdf eval --profile "$profile" --results "$W/results.xml" "$real" >"$W/out" 2>"$W/err" 9>&-
