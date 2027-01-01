@@ -167,6 +167,7 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("PUT", re.compile(r"^/api/v1/posture/compliance/frameworks/([^/]+)/scope/?$"), "posture.compliance.scope", "compliance"),
     ("GET", re.compile(r"^/api/v1/posture/compliance/benchmarks/?$"), "posture.compliance.benchmarks", "compliance"),
     ("POST", re.compile(r"^/api/v1/posture/compliance/benchmarks/import/?$"), "posture.compliance.import", "compliance"),
+    ("DELETE", re.compile(r"^/api/v1/posture/compliance/benchmarks/([^/]+)/?$"), "posture.compliance.delete_scan", "compliance"),
     # 3.0 change requests. Fixed paths before {id}: the first match wins.
     ("GET", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.view", "change_request"),
     ("POST", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.use", "change_request"),

@@ -18,9 +18,6 @@ MAX_AGE_DAYS = 90
 RESULTS = ("pass", "fail", "error", "unknown", "notapplicable", "notchecked", "informational")
 # worst first
 STATUSES = ("failing", "incomplete", "not_assessed", "needs_review", "passing", "not_applicable")
-_CIS = re.compile(r"(^|[/.])cisecurity\.org/(benchmark/|tools2/)", re.I)
-_PCI4 = re.compile(r"pcisecuritystandards\.org/.*PCI-DSS-v4", re.I)
-_ISO13 = re.compile(r"iso\.org/.*54534", re.I)
 _SECTION = re.compile(r"\d{1,3}(?:\.\d{1,3}){1,7}\Z")
 _ISO_ID = re.compile(r"A\.\d{1,2}(?:\.\d{1,2}){1,2}\Z")
 _LEVEL = re.compile(r"\blevel\s*([12])\b", re.I)
@@ -51,25 +48,48 @@ def short_rule(rule_id: str) -> str:
     return rule_id.split("content_rule_", 1)[-1]
 
 
-def map_rule(rule_id: str, refs: list[tuple[str, str]]) -> list[tuple[str, str, str]]:
-    """[(framework, control id, the reference as written)], sorted, without duplicates.
+def ref_kind(href: str) -> str | None:
+    """Which numbering a reference URL belongs to. Plain string tests: the URL comes from an uploaded file."""
+    host, _, path = (href or "")[:2048].lower().split("//", 1)[-1].partition("/")
+
+    def on(domain: str) -> bool:
+        return host == domain or host.endswith("." + domain)
+    if on("cisecurity.org") and path.startswith(("benchmark/", "tools2/")):     # not /controls/: another standard
+        return "cis"
+    if on("pcisecuritystandards.org") and "pci-dss-v4" in path:
+        return "pci4"
+    if on("iso.org") and "54534" in path:
+        return "iso13"
+    return None
+
+
+def keep_refs(refs: list[tuple[str, str]]) -> list[list[str]]:
+    """(URL, text) pairs -> sorted [kind, number], what is stored with a rule. Nothing is mapped yet,
+    so a corrected catalog applies to scans that are already stored."""
+    out = set()
+    for href, text in refs:
+        kind, text = ref_kind(href), (text or "").strip()
+        if kind and (_ISO_ID if kind == "iso13" else _SECTION).match(text):
+            out.add((kind, text))
+    return [list(x) for x in sorted(out)]
+
+
+def map_rule(rule_id: str, refs: list) -> list[tuple[str, str, str]]:
+    """keep_refs() output -> [(framework, control id, the reference as written)], sorted, without duplicates.
 
     "cis" rows hold the benchmark section. PCI requirements roll up to x.y. A
     reference that is not in the catalog is dropped, never guessed."""
     fw = frameworks()
     iso = catalog()["iso27001_2013_to_2022"]
     out: set[tuple[str, str, str]] = set()
-    for href, text in refs:
-        text = (text or "").strip()
-        if _CIS.search(href or ""):
-            if _SECTION.match(text):
-                out.add(("cis", text, text))
-        elif _PCI4.search(href or ""):
-            if _SECTION.match(text):
-                top = ".".join(text.split(".")[:2])
-                if top in fw["pci_dss"]["controls"]:
-                    out.add(("pci_dss", top, text))
-        elif _ISO13.search(href or "") and _ISO_ID.match(text) and text in iso:
+    for kind, text in refs:
+        if kind == "cis":
+            out.add(("cis", text, text))
+        elif kind == "pci4":
+            top = ".".join(text.split(".")[:2])
+            if top in fw["pci_dss"]["controls"]:
+                out.add(("pci_dss", top, text))
+        elif kind == "iso13" and text in iso:
             out.add(("iso27001", iso[text], text))
     name = short_rule(rule_id)
     for rx, control in _soc2_rules():
@@ -106,7 +126,8 @@ def control_status(coverage: str, hosts: dict[str, str], in_scope: int) -> str:
     if len(seen) < in_scope or "incomplete" in seen:
         return "incomplete"
     if all(s == "not_applicable" for s in seen):
-        return "not_applicable"
+        # no mapped rule applies; whether the requirement itself applies is a person's call
+        return "not_applicable" if coverage == "full" else "needs_review"
     return "passing" if coverage == "full" else "needs_review"
 
 

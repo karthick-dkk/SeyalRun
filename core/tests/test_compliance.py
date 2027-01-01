@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -48,7 +49,15 @@ def test_catalog_is_consistent():
     (R + "x", [(ISO, "A.12.4.1")], [("iso27001", "8.15", "A.12.4.1")]),             # ISO never leads to SOC 2
 ])
 def test_rule_mapping(rule, refs, want):
-    assert c.map_rule(rule, refs) == want
+    assert c.map_rule(rule, c.keep_refs(refs)) == want
+
+
+def test_hostile_reference_urls_are_cheap_and_not_matched():
+    t = time.monotonic()
+    assert c.ref_kind("iso.org/" * 500_000) is None
+    assert time.monotonic() - t < 0.5
+    assert c.ref_kind("https://evil.example/iso.org/54534") is None and c.ref_kind("https://notiso.org/54534") is None
+    assert c.ref_kind("https://www.iso.org/standard/54534.html") == "iso13"
 
 
 @pytest.mark.parametrize("results,fresh,want", [
@@ -70,6 +79,7 @@ def test_host_status(results, fresh, want):
     ("manual", {"a": "passing"}, 1, "needs_review"),
     ("full", {}, 3, "not_assessed"), ("full", {}, 0, "not_assessed"),
     ("full", {"a": "not_applicable"}, 1, "not_applicable"),
+    ("partial", {"a": "not_applicable"}, 1, "needs_review"),     # the rules do not apply; the requirement may
     ("full", {"a": "not_applicable", "b": "passing"}, 2, "passing"),
 ])
 def test_control_status(coverage, hosts, in_scope, want):
@@ -95,7 +105,7 @@ def test_real_cis_level_2_scan():
     assert (rep.target, rep.benchmark_version) == ("fixture-host", "0.1.83")
     by = {c.short_rule(r.rule_id): r for r in rep.rules}
     assert by["use_pam_wheel_group_for_su"].result == "fail"
-    assert ("cis", "5.2.7", "5.2.7") in by["use_pam_wheel_group_for_su"].controls
+    assert ("cis", "5.2.7", "5.2.7") in c.map_rule("x", by["use_pam_wheel_group_for_su"].refs)
     assert by["file_permissions_etc_shadow"].result == "pass"
     assert rep.counts["pass"] and rep.counts["fail"] == 4 and rep.counts["notapplicable"]
     assert sum(rep.counts.values()) == len(rep.rules)            # notselected rules are gone

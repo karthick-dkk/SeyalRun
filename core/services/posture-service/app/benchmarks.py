@@ -36,7 +36,7 @@ class Rule:
     title: str = ""
     severity: str = "unknown"
     result: str = ""
-    controls: list[tuple[str, str, str]] = field(default_factory=list)
+    refs: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -89,6 +89,7 @@ class _Reader:
         ns, _, tag = name.rpartition(" ")
         if not ns.endswith(_XCCDF):
             return
+        attrs = {k: v[:MAX_TEXT] for k, v in attrs.items()}
         parent = self.stack[-1] if self.stack else ""
         self.stack.append(tag)
         if tag == "Benchmark":
@@ -204,7 +205,7 @@ def parse(stream, now: datetime | None = None) -> Report:
         sev = (rr["severity"] or meta["severity"]).lower()
         rules.append(Rule(rule_id=rid[:255], title=(meta["title"] or compliance.short_rule(rid))[:500],
                           severity=sev if sev in _SEVERITIES else "unknown", result=_norm(rr["result"]),
-                          controls=compliance.map_rule(rid, meta["refs"])))
+                          refs=compliance.keep_refs(meta["refs"])))
     return Report(benchmark_id=(rd.benchmark["id"] or t["benchmark"])[:255],
                   benchmark_version=(t["version"] or rd.benchmark["version"])[:64], profile_id=t["profile"][:255],
                   profile_title=title[:300], level=compliance.level_of(title), tool=t["tool"][:128], target=t["target"][:255],

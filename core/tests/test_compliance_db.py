@@ -1,6 +1,7 @@
-"""posture 4.3 compliance on a REAL PostgreSQL, over ASGI. Only sibling services are faked.
+"""posture 4.3 compliance on a REAL PostgreSQL or MySQL, over ASGI. Only sibling services are faked.
 
-Opt-in, same variables as test_posture_m5_db.py (POSTURE_TEST_DB_HOST ...)."""
+Opt-in, same variables as test_posture_m5_db.py (POSTURE_TEST_DB_HOST ...);
+POSTURE_TEST_DB_ENGINE=mysql for MySQL."""
 
 from __future__ import annotations
 
@@ -54,18 +55,25 @@ def scan(name="l2", when: datetime | None = None, all_pass=False, tag="") -> byt
 
 
 def test_compliance_end_to_end(tmp_path):
-    env = {"DB_ENGINE": "postgres", "DB_HOST": os.environ["POSTURE_TEST_DB_HOST"], "DB_PORT": os.environ.get("POSTURE_TEST_DB_PORT", "5432"),
+    env = {"DB_ENGINE": os.environ.get("POSTURE_TEST_DB_ENGINE", "postgres"), "DB_HOST": os.environ["POSTURE_TEST_DB_HOST"], "DB_PORT": os.environ.get("POSTURE_TEST_DB_PORT", "5432"),
            "DB_USER": os.environ.get("POSTURE_TEST_DB_USER", "postgres"), "DB_PASSWORD": os.environ.get("POSTURE_TEST_DB_PASSWORD", "postgres"),
            "POSTURE_DB_NAME": DB, "DB_SSLMODE": "disable", "SERVICE_JWT_SECRET": SECRET, "POSTURE_DATA_DIR": str(tmp_path / "d"),
            "LOG_PATH": str(tmp_path / "p.jsonl")}
     mp = pytest.MonkeyPatch()
     for k, v in env.items():
         mp.setenv(k, v)
-    import asyncpg
     import httpx
     from libs.servicetoken import mint
 
     async def reset():
+        if env["DB_ENGINE"] == "mysql":
+            import aiomysql
+            conn = await aiomysql.connect(host=env["DB_HOST"], port=int(env["DB_PORT"]), user=env["DB_USER"], password=env["DB_PASSWORD"])
+            async with conn.cursor() as cur:
+                await cur.execute(f"DROP DATABASE IF EXISTS `{DB}`")
+            conn.close()
+            return
+        import asyncpg
         conn = await asyncpg.connect(host=env["DB_HOST"], port=int(env["DB_PORT"]), user=env["DB_USER"], password=env["DB_PASSWORD"], database="postgres")
         await conn.execute(f'DROP DATABASE IF EXISTS "{DB}"')
         await conn.close()
@@ -187,6 +195,28 @@ def test_compliance_end_to_end(tmp_path):
             assert (await control("pci_dss", "2.2"))["status"] == "failing"
             assert {f["key"] for f in (await get("frameworks"))["items"]} == {L1, L2, "pci_dss", "iso27001", "soc2"}
 
+            # taking a scan back: the one before it counts again
+            r = (await c.get(f"benchmarks?host_id={H[0]}", headers=hdr())).json()["items"]
+            l1 = next(x for x in r if x["framework"] == L1)
+            assert (await c.delete(f"benchmarks/{l1['id']}", headers=hdr("support"))).status_code == 403
+            assert (await c.delete("benchmarks/nope", headers=hdr())).status_code == 404
+            assert (await c.delete(f"benchmarks/{l1['id']}", headers=hdr())).status_code == 204
+            assert log[-1]["action"] == "posture.compliance.delete_scan" and log[-1]["critical"]
+            assert (await control("pci_dss", "2.2"))["status"] == "needs_review"
+            await up(H[0], scan("l1", when=now - timedelta(hours=1)))
+
+            # a corrected catalog applies to scans that are already stored
+            lib = engine.compliance
+            fw = lib.catalog()["iso27001_2013_to_2022"]
+            hit = next(x for x in (await get("frameworks/iso27001"))["items"] if x["hosts_assessed"])
+            moved = {k: v for k, v in fw.items() if v == hit["id"]}
+            for k in moved:
+                del fw[k]
+            engine._contents.clear()            # what a restart with the new catalog does
+            assert (await control("iso27001", hit["id"]))["status"] == "not_assessed"
+            fw.update(moved)
+            engine._contents.clear()
+
             # a stale scan is neither a pass nor a fail
             await up(H[1], scan(when=now - timedelta(days=200)))
             assert (await get("frameworks/soc2/controls/CC6.1", role="user"))["status"] == "incomplete"
@@ -206,7 +236,7 @@ def test_compliance_end_to_end(tmp_path):
             assert not (await get(f"benchmarks?host_id={H[2]}"))["items"]
             inventory[:] = [inventory[2]]                                                        # only the Windows host is left
             await collector.forget_deleted_hosts()
-            for m in (models.BenchmarkRun, models.BenchmarkResult, models.BenchmarkContent, models.BenchmarkRule, models.BenchmarkRuleControl):
+            for m in (models.BenchmarkRun, models.BenchmarkContent):
                 assert await count(m) == 0, m.__tablename__
 
     async def whole():

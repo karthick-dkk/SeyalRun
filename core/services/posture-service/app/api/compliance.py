@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from libs import compliance
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import audit, benchmarks, clients, compliance_engine as engine, feedbundle, feeds
@@ -77,6 +78,8 @@ class _View:
         self.runs: list[BenchmarkRun] = []
         self.cis: dict[str, list[BenchmarkRun]] = {}
         self.scopes: dict[str, engine.Scope] = {}
+        self.contents: dict[str, list[engine.RuleInfo]] = {}
+        self.found: engine.Facts | None = None
 
     async def load(self) -> _View:
         self.runs = await engine.current_runs(self.session, self.allowed)
@@ -89,18 +92,19 @@ class _View:
             s = self.scopes[key]
             if not s.group_ids:     # a benchmark fits one distribution: without groups, only the hosts scanned with it
                 s.hosts = {h: n for h, n in s.hosts.items() if h in {r.host_id for r in runs}}
+        self.contents = await engine.contents_of(self.session, self.runs)
         return self
 
-    async def rows(self, key: str, controls: list[str] | None = None) -> list[dict]:
+    def evaluate(self, key: str) -> tuple[dict, dict[str, dict]]:
+        """(control -> host -> hits, control -> status). Pure computing: call it in a thread."""
+        scope = self.scopes[key]
         if key in self.cis:
-            return await engine.rule_results(self.session, self.cis[key])
-        return await engine.rule_results(self.session, self.runs, key, controls)
-
-    def evaluate(self, key: str, rows: list[dict]) -> dict[str, dict]:
-        if key in self.cis:
-            return engine.statuses(rows, self.scopes[key], dict.fromkeys(sorted({r["rule_id"] for r in rows}), "full"), "rule_id")
-        controls = {c["id"]: c["coverage"] for c in compliance.frameworks()[key]["controls"].values()}
-        return engine.statuses(rows, self.scopes[key], controls)
+            per = engine.by_control(engine.facts(self.cis[key], self.contents), scope, None)
+            return per, engine.evaluate(per, scope, dict.fromkeys(sorted(per), "full"))
+        if self.found is None:
+            self.found = engine.facts(self.runs, self.contents)
+        per = engine.by_control(self.found, scope, key)
+        return per, engine.evaluate(per, scope, {c["id"]: c["coverage"] for c in compliance.frameworks()[key]["controls"].values()})
 
     def label(self, key: str) -> str:
         return self.cis[key][-1].profile_title if key in self.cis else compliance.frameworks()[key]["label"]
@@ -109,6 +113,11 @@ class _View:
         cis = key in self.cis
         return _summary(key, self.label(key), "benchmark" if cis else "standard", self.scopes[key], per,
                         self.cis[key][-1].level if cis else None)
+
+
+def _rule_of(hosts: dict[str, list[engine.Hit]]) -> engine.RuleInfo:
+    """Hosts may have been scanned with different versions of the content: the first host's wording is shown."""
+    return hosts[min(hosts)][0].rule
 
 
 async def _view(caller: Caller, session: AsyncSession, key: str | None = None) -> _View:
@@ -122,24 +131,21 @@ async def _view(caller: Caller, session: AsyncSession, key: str | None = None) -
 async def list_frameworks(caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
     """Every framework with its status counts. Each scanned CIS profile is one of its own."""
     v = await _view(caller, session)
-    items = []
-    for key in [*sorted(v.cis), *compliance.frameworks()]:
-        items.append(v.summary(key, v.evaluate(key, await v.rows(key))))
+    keys = [*sorted(v.cis), *compliance.frameworks()]
+    items = await asyncio.to_thread(lambda: [v.summary(k, v.evaluate(k)[1]) for k in keys])
     return {"items": items, "max_age_days": compliance.MAX_AGE_DAYS}
 
 
 @router.get("/frameworks/{key}")
 async def get_framework(key: str, caller: Caller = Depends(get_caller), session: AsyncSession = Depends(get_session)):
     v = await _view(caller, session, key)
-    rows = await v.rows(key)
-    per = v.evaluate(key, rows)
+    hits, per = await asyncio.to_thread(v.evaluate, key)
     if key in v.cis:
-        meta = {r["rule_id"]: r for r in rows}
-        sections: dict[str, str] = {}
-        for r in await engine.rule_results(session, v.cis[key], "cis"):
-            sections.setdefault(r["rule_id"], r["control_id"])
-        controls = [{"id": i, "title": meta[i]["title"], "group": sections.get(i, ""), "coverage": "full",
-                     "severity": meta[i]["severity"], **per[i]} for i in per]
+        controls = []
+        for i in per:
+            rule = _rule_of(hits[i])
+            controls.append({"id": i, "title": rule.title, "group": rule.links.get("cis", [("", "")])[0][0], "coverage": "full",
+                             "severity": rule.severity, **per[i]})
         controls.sort(key=lambda c: ([int(x) for x in c["group"].split(".")] if c["group"] else [999], c["id"]))
     else:
         controls = [{**{k: c[k] for k in ("id", "title", "group", "coverage")}, "severity": None, **per[c["id"]]}
@@ -153,30 +159,30 @@ async def get_control(key: str, control_id: str, caller: Caller = Depends(get_ca
     """The rules behind one control, host by host, and the hosts in scope without a result."""
     v = await _view(caller, session, key)
     scope = v.scopes[key]
+    hits, per = await asyncio.to_thread(v.evaluate, key)
+    hosts = hits.get(control_id, {})
     if key in v.cis:
-        rows = [r for r in await v.rows(key) if r["rule_id"] == control_id]
-        if not rows:
+        if not hosts:
             raise HTTPException(status_code=404, detail="control not found")
-        title, coverage = rows[0]["title"], "full"
+        title, coverage = _rule_of(hosts).title, "full"
     else:
         c = compliance.frameworks()[key]["controls"].get(control_id)
         if c is None:
             raise HTTPException(status_code=404, detail="control not found")
-        title, coverage, rows = c["title"], c["coverage"], await v.rows(key, [control_id])
-    rows = [r for r in rows if r["host_id"] in scope.hosts]
-    per = engine.statuses(rows, scope, {control_id: coverage}, "rule_id" if key in v.cis else "control_id")[control_id]
+        title, coverage = c["title"], c["coverage"]
     rules: dict[str, dict] = {}
-    for r in rows:
-        rule = rules.setdefault(r["rule_id"], {"rule_id": r["rule_id"], "title": r["title"], "severity": r["severity"],
-                                               "refs": [], "hosts": {}})
-        if r["ref"] and r["ref"] not in rule["refs"]:
-            rule["refs"].append(r["ref"])
-        rule["hosts"][r["host_id"]] = {"host_id": r["host_id"], "hostname": scope.hosts[r["host_id"]], "result": r["result"],
-                                       "fresh": r["fresh"], "run_id": r["run_id"]}
-    seen = {r["host_id"] for r in rows}
-    return {"framework": key, "id": control_id, "title": title, "coverage": coverage, **per, "hosts_in_scope": len(scope.hosts),
-            "rules": [{**r, "hosts": list(r["hosts"].values())} for r in rules.values()],
-            "hosts_without_result": [{"host_id": h, "hostname": n} for h, n in scope.hosts.items() if h not in seen][:500]}
+    for host_id in sorted(hosts):
+        for hit in hosts[host_id]:
+            rule = rules.setdefault(hit.rule.rule_id, {"rule_id": hit.rule.rule_id, "title": hit.rule.title,
+                                                       "severity": hit.rule.severity, "refs": [], "hosts": []})
+            for cid, ref in hit.rule.links.get(key, ()):
+                if cid == control_id and ref and ref not in rule["refs"]:
+                    rule["refs"].append(ref)
+            rule["hosts"].append({"host_id": host_id, "hostname": scope.hosts[host_id], "result": hit.result, "fresh": hit.fresh,
+                                  "run_id": hit.run_id})
+    return {"framework": key, "id": control_id, "title": title, "coverage": coverage, **per[control_id],
+            "hosts_in_scope": len(scope.hosts), "rules": [rules[r] for r in sorted(rules)],
+            "hosts_without_result": [{"host_id": h, "hostname": n} for h, n in scope.hosts.items() if h not in hosts][:500]}
 
 
 class ScopeIn(BaseModel):
@@ -242,8 +248,11 @@ async def import_run(request: Request, file: UploadFile = File(...), host_id: st
                          {"filename": (file.filename or "")[:200], "sha256": sha, "size": size, "benchmark": rep.benchmark_id[:200],
                           "profile": rep.profile_id[:200], "reported_host": rep.target, "evaluated_at": rep.evaluated_at.isoformat(),
                           "counts": rep.counts})
-        run = await engine.store(session, rep, host, sha, caller.user_id, caller.username)
-        await session.commit()
+        try:
+            run = await engine.store(session, rep, host, sha, caller.user_id, caller.username)
+            await session.commit()
+        except IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="the same content is being imported by another request; try again") from exc
         current = any(r.id == run.id for r in await engine.current_runs(session, {host_id}))
         name = (host.get("name") or "").split(".")[0].lower()
         return {**_run_out(run, current), "duplicate": dup is not None,
@@ -251,3 +260,17 @@ async def import_run(request: Request, file: UploadFile = File(...), host_id: st
     finally:
         upload.unlink(missing_ok=True)
         feedbundle.remove_tree(work)
+
+
+@router.delete("/benchmarks/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(run_id: str, request: Request, caller: Caller = Depends(require_fleet_admin),
+                     session: AsyncSession = Depends(get_session)):
+    """Takes back a scan that was imported for the wrong host, or whose profile no longer matters."""
+    run = await session.get(BenchmarkRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="scan not found")
+    await _audit(request, caller, "posture.compliance.delete_scan", "host", run.host_id,
+                 {"run_id": run.id, "hostname": run.hostname, "sha256": run.sha256, "benchmark": run.benchmark_id[:200],
+                  "profile": run.profile_id[:200], "evaluated_at": _iso(run.evaluated_at), "counts": run.counts})
+    await engine.drop_runs(session, [run.id])
+    await session.commit()

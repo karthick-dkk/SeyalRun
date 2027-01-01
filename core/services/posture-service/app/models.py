@@ -635,39 +635,17 @@ class PolicyEvent(Base):
 # ── 4.3: compliance ──────────────────────────────────────────────────────────
 
 class BenchmarkContent(Base):
-    """The rules of one benchmark + profile as a scan file described them. Shared by
-    every run with the same content, so rule texts are stored once, not per host."""
+    """The rules of one benchmark + profile as a scan file described them, in rule-id order:
+    [[rule id, title, severity, [[kind, number], ...]], ...]. Shared by every run with the
+    same content. Mapped to controls when read (libs/compliance.map_rule)."""
 
     __tablename__ = "posture_benchmark_contents"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     benchmark_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    rules: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class BenchmarkRule(Base):
-    __tablename__ = "posture_benchmark_rules"
-    __table_args__ = (UniqueConstraint("content_id", "rule_id", name="uq_posture_benchmark_rule"),)
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    content_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    rule_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
-    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
-
-
-class BenchmarkRuleControl(Base):
-    """rule ↔ control (libs/compliance.map_rule). framework "cis" holds the section number."""
-
-    __tablename__ = "posture_benchmark_rule_controls"
-    __table_args__ = (Index("ix_posture_benchmark_rule_controls_rule", "rule_pk"),)
-
-    id: Mapped[int] = mapped_column(_BigId, primary_key=True, autoincrement=True)
-    rule_pk: Mapped[str] = mapped_column(String(36), nullable=False)
-    framework: Mapped[str] = mapped_column(String(32), nullable=False)
-    control_id: Mapped[str] = mapped_column(String(32), nullable=False)
-    ref: Mapped[str] = mapped_column(String(32), nullable=False, default="")
 
 
 class BenchmarkRun(Base):
@@ -692,17 +670,11 @@ class BenchmarkRun(Base):
     evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     counts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # one letter per rule of the content, in its order (compliance_engine.LETTERS)
+    results: Mapped[str] = mapped_column(Text, nullable=False)
     imported_by: Mapped[str] = mapped_column(String(36), nullable=False)
     imported_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class BenchmarkResult(Base):
-    __tablename__ = "posture_benchmark_results"
-
-    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    rule_pk: Mapped[str] = mapped_column(String(36), primary_key=True)
-    result: Mapped[str] = mapped_column(String(16), nullable=False)
 
 
 class ComplianceScope(Base):

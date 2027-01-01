@@ -4,44 +4,45 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from libs import compliance
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import clients
 from .benchmarks import Report
-from .models import BenchmarkContent, BenchmarkResult, BenchmarkRule, BenchmarkRuleControl, BenchmarkRun, ComplianceScope
+from .models import BenchmarkContent, BenchmarkRun, ComplianceScope
 
 KEEP_RUNS = 5           # per host + benchmark + profile
-_BATCH = 1000
+MAX_CACHED = 64         # mapped contents kept in memory
+LETTERS = {"pass": "p", "fail": "f", "error": "e", "unknown": "u", "notapplicable": "n", "notchecked": "c", "informational": "i"}
+_RESULT = {v: k for k, v in LETTERS.items()}
 
 
 def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
-def content_sha(rep: Report) -> str:
-    body = [rep.benchmark_id, [[r.rule_id, r.title, r.severity, [list(c) for c in r.controls]] for r in rep.rules]]
-    return hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+def content_rules(rep: Report) -> list:
+    return [[r.rule_id, r.title, r.severity, r.refs] for r in rep.rules]
+
+
+def content_sha(benchmark_id: str, rules: list) -> str:
+    return hashlib.sha256(json.dumps([benchmark_id, rules], ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
 async def _content(session: AsyncSession, rep: Report) -> str:
-    sha = content_sha(rep)
+    rules = content_rules(rep)
+    sha = content_sha(rep.benchmark_id, rules)
     found = (await session.execute(select(BenchmarkContent.id).where(BenchmarkContent.sha256 == sha))).scalar_one_or_none()
     if found:
         return found
-    row = BenchmarkContent(sha256=sha, benchmark_id=rep.benchmark_id)
+    row = BenchmarkContent(sha256=sha, benchmark_id=rep.benchmark_id, rules=rules)
     session.add(row)
     await session.flush()
-    rules = [BenchmarkRule(content_id=row.id, rule_id=r.rule_id, title=r.title, severity=r.severity) for r in rep.rules]
-    session.add_all(rules)
-    await session.flush()
-    links = [{"rule_pk": pk.id, "framework": fw, "control_id": cid, "ref": ref}
-             for pk, r in zip(rules, rep.rules, strict=True) for fw, cid, ref in r.controls]
-    for i in range(0, len(links), _BATCH):
-        await session.execute(insert(BenchmarkRuleControl), links[i:i + _BATCH])
     return row.id
 
 
@@ -51,7 +52,8 @@ async def find_run(session: AsyncSession, host_id: str, sha: str) -> BenchmarkRu
 
 
 async def store(session: AsyncSession, rep: Report, host: dict, sha: str, user_id: str, username: str) -> BenchmarkRun:
-    """Adds the run; the caller commits. Serialised, so two imports cannot both create one content row."""
+    """Adds the run; the caller commits. Serialised on PostgreSQL, so two imports
+    cannot both create one content row; on MySQL the second one fails on the unique key (409)."""
     if session.bind.dialect.name == "postgresql":
         await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": 7_430_001})
     dup = await find_run(session, host["id"], sha)
@@ -61,14 +63,9 @@ async def store(session: AsyncSession, rep: Report, host: dict, sha: str, user_i
     run = BenchmarkRun(host_id=host["id"], hostname=(host.get("name") or "")[:255], content_id=cid, benchmark_id=rep.benchmark_id,
                        benchmark_version=rep.benchmark_version, profile_id=rep.profile_id, profile_title=rep.profile_title,
                        level=rep.level, tool=rep.tool, target=rep.target, evaluated_at=rep.evaluated_at, sha256=sha,
-                       counts=rep.counts, imported_by=user_id, imported_by_name=username)
+                       counts=rep.counts, results="".join(LETTERS[r.result] for r in rep.rules), imported_by=user_id, imported_by_name=username)
     session.add(run)
     await session.flush()
-    pks = dict((await session.execute(select(BenchmarkRule.rule_id, BenchmarkRule.id)
-                                      .where(BenchmarkRule.content_id == cid))).tuples().all())
-    rows = [{"run_id": run.id, "rule_pk": pks[r.rule_id], "result": r.result} for r in rep.rules]
-    for i in range(0, len(rows), _BATCH):
-        await session.execute(insert(BenchmarkResult), rows[i:i + _BATCH])
     old = (await session.execute(select(BenchmarkRun.id).where(
         BenchmarkRun.host_id == run.host_id, BenchmarkRun.benchmark_id == run.benchmark_id, BenchmarkRun.profile_id == run.profile_id)
         .order_by(BenchmarkRun.evaluated_at.desc(), BenchmarkRun.id).offset(KEEP_RUNS))).scalars().all()
@@ -80,14 +77,10 @@ async def drop_runs(session: AsyncSession, ids: list[str]) -> None:
     """The runs, and any rule content no other run uses."""
     if not ids:
         return
-    await session.execute(delete(BenchmarkResult).where(BenchmarkResult.run_id.in_(ids)))
     await session.execute(delete(BenchmarkRun).where(BenchmarkRun.id.in_(ids)))
     unused = (await session.execute(select(BenchmarkContent.id).where(
         BenchmarkContent.id.not_in(select(BenchmarkRun.content_id))))).scalars().all()
     if unused:
-        rules = select(BenchmarkRule.id).where(BenchmarkRule.content_id.in_(unused))
-        await session.execute(delete(BenchmarkRuleControl).where(BenchmarkRuleControl.rule_pk.in_(rules)))
-        await session.execute(delete(BenchmarkRule).where(BenchmarkRule.content_id.in_(unused)))
         await session.execute(delete(BenchmarkContent).where(BenchmarkContent.id.in_(unused)))
 
 
@@ -133,46 +126,78 @@ async def scopes(session: AsyncSession, keys: list[str], allowed: set[str] | Non
     return out
 
 
-async def rule_results(session: AsyncSession, runs: list[BenchmarkRun], framework: str | None = None,
-                       controls: list[str] | None = None) -> list[dict]:
-    """One row per host + rule (+ control when a framework is given): a rule that two
-    current runs of a host both report counts once, from the newer scan."""
-    by_id = {r.id: (n, r) for n, r in enumerate(runs)}
-    if not by_id:
-        return []
-    q = select(BenchmarkResult.run_id, BenchmarkRule.rule_id, BenchmarkRule.title, BenchmarkRule.severity, BenchmarkResult.result,
-               *((BenchmarkRuleControl.control_id, BenchmarkRuleControl.ref) if framework else ())).join(
-                   BenchmarkRule, BenchmarkRule.id == BenchmarkResult.rule_pk).where(BenchmarkResult.run_id.in_(list(by_id)))
-    if framework:
-        q = q.join(BenchmarkRuleControl, BenchmarkRuleControl.rule_pk == BenchmarkRule.id).where(
-            BenchmarkRuleControl.framework == framework)
-        if controls is not None:
-            q = q.where(BenchmarkRuleControl.control_id.in_(controls))
-    best: dict[tuple, tuple[int, dict]] = {}
-    for row in (await session.execute(q)).mappings():
-        n, run = by_id[row["run_id"]]
-        cid, ref = (row["control_id"], row["ref"]) if framework else ("", "")
-        key = (run.host_id, row["rule_id"], cid, ref)
-        if key not in best or best[key][0] < n:
-            best[key] = (n, {"host_id": run.host_id, "run_id": run.id, "rule_id": row["rule_id"], "title": row["title"],
-                             "severity": row["severity"], "result": row["result"], "control_id": cid, "ref": ref,
-                             "fresh": fresh(run)})
-    return [v for _, v in sorted(best.values(), key=lambda x: (x[1]["rule_id"], x[1]["host_id"], x[1]["control_id"], x[1]["ref"]))]
+@dataclass(frozen=True)
+class RuleInfo:
+    rule_id: str
+    title: str
+    severity: str
+    links: dict[str, list[tuple[str, str]]]     # framework -> [(control id, reference)]; "cis" -> sections
 
 
-def statuses(rows: list[dict], scope: Scope, controls: dict[str, str], key: str = "control_id") -> dict[str, dict]:
-    """control id -> {status, hosts_assessed, hosts_failing}. controls: id -> coverage."""
-    per: dict[str, dict[str, list[dict]]] = {}
-    for r in rows:
-        if r["host_id"] in scope.hosts:
-            per.setdefault(r[key], {}).setdefault(r["host_id"], []).append(r)
-    out = {}
-    for cid, coverage in controls.items():
-        hosts = {h: compliance.host_status([r["result"] for r in rs], all(r["fresh"] for r in rs)) for h, rs in per.get(cid, {}).items()}
-        out[cid] = {"status": compliance.control_status(coverage, hosts, len(scope.hosts)),
-                    "hosts_assessed": len(hosts), "hosts_failing": list(hosts.values()).count("failing")}
+class Hit(NamedTuple):
+    """The result of one rule on one host."""
+
+    rule: RuleInfo
+    result: str
+    run_id: str
+    fresh: bool
+
+
+Facts = dict[str, dict[str, Hit]]       # host id -> rule id -> Hit
+_contents: dict[str, list[RuleInfo]] = {}      # a content row never changes, so its mapping is kept
+
+
+def rule_info(rules: list) -> list[RuleInfo]:
+    out = []
+    for rule_id, title, severity, refs in rules:
+        links: dict[str, list[tuple[str, str]]] = {}
+        for fw, control, ref in compliance.map_rule(rule_id, refs):
+            links.setdefault(fw, []).append((control, ref))
+        out.append(RuleInfo(rule_id, title, severity, links))
     return out
 
 
-async def run_total(session: AsyncSession) -> int:
-    return (await session.execute(select(func.count()).select_from(BenchmarkRun))).scalar_one()
+async def contents_of(session: AsyncSession, runs: list[BenchmarkRun]) -> dict[str, list[RuleInfo]]:
+    need = {r.content_id for r in runs}
+    have = {k: _contents[k] for k in need if k in _contents}
+    missing = sorted(need - have.keys())
+    if missing:
+        for cid, rules in (await session.execute(select(BenchmarkContent.id, BenchmarkContent.rules).where(
+                BenchmarkContent.id.in_(missing)))).tuples().all():
+            have[cid] = _contents[cid] = rule_info(rules)
+        while len(_contents) > MAX_CACHED:
+            _contents.pop(next(iter(_contents)))
+    return have
+
+
+def facts(runs: list[BenchmarkRun], have: dict[str, list[RuleInfo]]) -> Facts:
+    """runs: oldest first. A rule that two current runs of a host both report counts once,
+    from the newer scan."""
+    now = datetime.now(UTC)
+    out: Facts = {}
+    for run in runs:
+        ok, host = fresh(run, now), out.setdefault(run.host_id, {})
+        for rule, letter in zip(have.get(run.content_id, []), run.results, strict=False):
+            host[rule.rule_id] = Hit(rule, _RESULT.get(letter, "unknown"), run.id, ok)
+    return out
+
+
+def by_control(found: Facts, scope: Scope, framework: str | None) -> dict[str, dict[str, list[Hit]]]:
+    """control id -> host id -> hits, for the hosts in scope. framework None: every rule is its own control."""
+    per: dict[str, dict[str, list[Hit]]] = {}
+    for host in scope.hosts:
+        for rule_id, hit in found.get(host, {}).items():
+            ids = [rule_id] if framework is None else dict.fromkeys(c for c, _ in hit.rule.links.get(framework, ()))
+            for cid in ids:
+                per.setdefault(cid, {}).setdefault(host, []).append(hit)
+    return per
+
+
+def evaluate(per: dict[str, dict[str, list[Hit]]], scope: Scope, controls: dict[str, str]) -> dict[str, dict]:
+    """control id -> {status, hosts_assessed, hosts_failing}. controls: id -> coverage."""
+    out = {}
+    for cid, coverage in controls.items():
+        hosts = {h: compliance.host_status([x.result for x in hits], all(x.fresh for x in hits)) for h, hits in per.get(cid, {}).items()}
+        out[cid] = {"status": compliance.control_status(coverage, hosts, len(scope.hosts)),
+                    "hosts_assessed": len(hosts), "hosts_failing": list(hosts.values()).count("failing")}
+    return out
