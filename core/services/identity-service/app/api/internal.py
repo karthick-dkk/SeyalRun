@@ -18,7 +18,7 @@ from libs.servicetoken import mint
 from ..audit import log_action
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_service_token
+from ..deps import require_service_token, zabbix_settings_caller
 from ..models import (
     ZAApiToken,
     ZAAuditLog,
@@ -852,10 +852,11 @@ async def internal_user_roles(user_id: str, session: AsyncSession = Depends(get_
     return {"roles": await effective_roles(session, user_id), "known": True, "is_active": bool(user.is_active)}
 
 
-@router.get("/settings/integration")
+@router.get("/settings/integration", dependencies=[Depends(zabbix_settings_caller)])
 async def internal_get_integration(session: AsyncSession = Depends(get_session)):
-    """Full Zabbix integration settings INCLUDING the api token — for the gateway
-    to consume server-side (never returned to the browser). Service-token gated."""
+    """Full Zabbix integration settings INCLUDING the api token, for the services that
+    call Zabbix (never returned to the browser). Only those may read it, each
+    signing with its own key (deps.zabbix_settings_caller)."""
     from ..models import ZASetting
 
     row = await session.get(ZASetting, "integration")

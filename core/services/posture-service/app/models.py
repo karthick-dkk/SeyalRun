@@ -632,6 +632,109 @@ class PolicyEvent(Base):
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
+# ── 4.3: compliance ──────────────────────────────────────────────────────────
+
+class BenchmarkContent(Base):
+    """The rules of one benchmark + profile as a scan file described them, in rule-id order:
+    [[rule id, title, severity, [[kind, number], ...]], ...]. Shared by every run with the
+    same content. Mapped to controls when read (libs/compliance.map_rule)."""
+
+    __tablename__ = "posture_benchmark_contents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    benchmark_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    rules: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class BenchmarkRun(Base):
+    """One imported scan of one host. The newest evaluated_at per host + benchmark +
+    profile is the current one; importing an older file never replaces it."""
+
+    __tablename__ = "posture_benchmark_runs"
+    __table_args__ = (UniqueConstraint("host_id", "sha256", name="uq_posture_benchmark_run_file"),
+                      Index("ix_posture_benchmark_runs_host", "host_id", "evaluated_at"))
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    host_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    content_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    benchmark_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    benchmark_version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    profile_id: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    profile_title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tool: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    target: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    counts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # one letter per rule of the content, in its order (compliance_engine.LETTERS)
+    results: Mapped[str] = mapped_column(Text, nullable=False)
+    imported_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    imported_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ComplianceScope(Base):
+    """framework ↔ host group: the hosts a framework applies to. No row = every Linux host."""
+
+    __tablename__ = "posture_compliance_scopes"
+    __table_args__ = (UniqueConstraint("framework", "group_id", name="uq_posture_compliance_scope"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    framework: Mapped[str] = mapped_column(String(300), nullable=False)
+    group_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ComplianceRecord(Base):
+    """What a person recorded on one control: its owner, that it does not apply, an attestation
+    or an exception. Never deleted: a replaced or withdrawn one is ended and stays as history."""
+
+    __tablename__ = "posture_compliance_records"
+    __table_args__ = (Index("ix_posture_compliance_records_framework", "framework"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    framework: Mapped[str] = mapped_column(String(300), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")     # of the control, as it was
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)       # libs/compliance.RECORD_KINDS
+    state: Mapped[str] = mapped_column(String(16), nullable=False)      # pending | active | rejected | ended
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    valid_until: Mapped[str | None] = mapped_column(String(10), nullable=True)      # YYYY-MM-DD, UTC, inclusive
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    decided_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    decided_by_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decided_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_by_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ComplianceSnapshot(Base):
+    """One framework as it stood at one moment, for an auditor. Never changed."""
+
+    __tablename__ = "posture_compliance_snapshots"
+    __table_args__ = (Index("ix_posture_compliance_snapshots_framework", "framework"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    framework: Mapped[str] = mapped_column(String(300), nullable=False)
+    label: Mapped[str] = mapped_column(String(300), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[dict] = mapped_column(JSON, nullable=False)     # the counts, the hosts in scope, the scans used
+    items: Mapped[list] = mapped_column(JSON, nullable=False)       # the controls, as GET /frameworks/{key} gave them
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 # ── 3.0: change requests ─────────────────────────────────────────────────────
 
 class ChangePolicy(Base):
@@ -802,3 +905,46 @@ class ChangeMail(Base):
     failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ComplianceScan(Base):
+    """One CIS scan of one host that SeyalRun runs itself (scan_engine)."""
+
+    __tablename__ = "posture_compliance_scans"
+    __table_args__ = (Index("ix_posture_compliance_scans_status", "status", "not_before"),
+                      Index("ix_posture_compliance_scans_host", "host_id", "created_at"))
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    host_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)        # manual | schedule
+    # scheduled | queued | awaiting_approval | running | done | failed | cancelled
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    job_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # the stored result (BenchmarkRun)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requested_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    requested_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ComplianceSchedule(Base):
+    """When SeyalRun scans by itself. One row, id "default"."""
+
+    __tablename__ = "posture_compliance_schedule"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    group_ids: Mapped[list] = mapped_column(JSON, nullable=False)           # empty = every enabled Linux host
+    every_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    hour: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    updated_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -1,6 +1,6 @@
 """identity-service parity: settings.py, mail_settings.py, modules.py, integrations.py + mailer.
 Run inside the Python service container by identity_diff.py (section `settings`)."""
-import base64, json, os, re, socket, ssl, tempfile, threading, uuid
+import base64, json, os, re, socket, ssl, tempfile, threading, time, uuid
 from urllib.parse import urlparse
 
 from identity_lib import identity_headers, pg, service_token, stub, rds
@@ -13,6 +13,7 @@ ROLES = ("user", "admin", "superadmin")
 class Sink:
     """Behaviour per port: ok (EHLO advertises STARTTLS+AUTH PLAIN LOGIN), badauth, badrcpt, badfrom, greet554, drop."""
     CAPTURE = []
+    BUSY = set()  # connections whose record is not stored yet
     CERTS = {}   # mode -> (cert, key); every other mode serves CERTS["ok"]
 
     def __init__(self, port, mode, host):
@@ -25,9 +26,11 @@ class Sink:
     def loop(self):
         while True:
             c, _ = self.srv.accept()
+            Sink.BUSY.add(id(c))
             threading.Thread(target=self.handle, args=(c,), daemon=True).start()
 
     def handle(self, c):
+        conn = id(c)
         rec = {"port": self.port, "cmds": [], "data": ""}
         f = c.makefile("rwb", buffering=0)
         def w(s):
@@ -87,6 +90,7 @@ class Sink:
             rec["cmds"].append("EXC " + type(e).__name__)
         finally:
             Sink.CAPTURE.append(rec)
+            Sink.BUSY.discard(conn)
             try: c.close()
             except Exception: pass
 
@@ -140,6 +144,10 @@ def sink_host():
 
 
 def drain():
+    """What the sink saw. The service may answer before the sink thread has stored its record: wait for it."""
+    end = time.monotonic() + 3
+    while Sink.BUSY and time.monotonic() < end:
+        time.sleep(0.01)
     out = list(Sink.CAPTURE); Sink.CAPTURE.clear(); return out
 
 
@@ -477,12 +485,33 @@ def run(h):
                 C("galaxy", {"values": {"url": "http://g2"}}), get_row("integrations"), C("galaxy", {"values": {"api_key": "", "x": [1]}}), get_row("integrations"),
                 C("galaxy", {}), C("galaxy", {"values": None}), C("galaxy", {"values": [1]}), C("nope", {"values": {}}), C("nope", {"values": 1}),
                 h.obs(side, side.req("GET", "/api/v1/internal/integration-state"), n), S_()]
+        # equal answers are not enough: both sides used to hand the key to every service
+        C("galaxy", {"values": {"api_key": "sekret", "url": "http://g"}})
+        r = side.req("GET", "/api/v1/internal/integration-state")
+        h.check(f"integration-state carries no secret ({side.tag})",
+                r.status == 200 and "sekret" not in r.text and r.json()["config"]["galaxy"] == {"url": "http://g"} and "sekret" not in json.dumps(get_row("integrations")), r.text[:200])
         # stored extras survive a toggle
         set_settings_row("integrations", {"other": 1, "disabled": {"idp": ["b", "a"], "kms": ["z"]}})
         out += [T("idp", "c", {"enabled": False}), get_row("integrations")]
         set_settings_row("integrations", {})
         return out
     h.scenario("integrations flow", integ_flow)
+
+    # ---------------------------------------------------------------- the live Zabbix token: named, signed callers only
+    from libs.servicetoken.signed import mint_signed
+    gw, zbx, rd = os.environ["GATEWAY_TEST_PRIV"], os.environ["PARITY_ZABBIX_PRIV"], "identity-service/read"
+    callers = [("gateway", ("api-gateway", rd, gw), 200), ("zabbix", ("zabbix-integration-service", rd, zbx), 200),
+               ("none", None, 403), ("garbage", "garbage", 403), ("unlisted", ("metrics-service", rd, gw), 403),
+               ("unlisted, odd name", ("it's \"x\"", rd, gw), 403), ("other service's key", ("zabbix-integration-service", rd, gw), 403),
+               ("other audience", ("api-gateway", "inventory-service/read", gw), 403)]
+    for label, c, want in callers:
+        def zbx_settings(side, n, c=c, want=want, label=label):
+            set_settings_row("integration", {"zabbix_api_url": "http://z", "zabbix_api_token": "zbx-sekret"})
+            hh = {} if c is None else {"X-Caller-Token": c if isinstance(c, str) else mint_signed(*c)}
+            r = side.req("GET", "/api/v1/internal/settings/integration", headers=hh, user=U(side), role="superadmin")
+            h.check(f"zabbix token, caller {label} ({side.tag})", r.status == want and ("zbx-sekret" in r.text) == (want == 200), f"{r.status} {r.text[:200]}")
+            return [h.obs(side, r, n)]
+        h.scenario(f"zabbix token, caller {label}", zbx_settings)
 
     # tolerance: redirect / method handling on these paths
     for m, p in (("DELETE", "/api/v1/settings/platform"), ("POST", "/api/v1/settings/mcp"), ("GET", "/api/v1/settings/platform/"), ("GET", "/api/v1/integrations/modules/")):

@@ -1,12 +1,18 @@
-# Rust migration (spike)
+# Rust services
 
-Strangler migration: Rust services replace Python ones behind the existing
-gateway, one at a time. Same routes, headers, JSON shapes and database;
-Alembic keeps owning the schema until the last Python service is gone.
+Since 4.2.0 every SeyalRun backend service is a Rust binary. This file describes the
+state of 4.3.0. The Rust services keep the routes, headers, JSON shapes and database of the
+Python ones they replaced, which stay in `core/services` as the reference for the parity suites.
+
+- **Docker:** `docker-compose.yml`, `docker-compose.prod.yml` and the published images run Rust.
+  `docker-compose.python.yml` brings the Python services back from source.
+- **.deb / .rpm packages:** still ship the Python services.
+- **PostgreSQL only:** the Rust services refuse to start with `DB_ENGINE=mysql`, and since 4.2.1
+  `install.sh` stops before it touches a MySQL install. The packages still support MySQL.
+- **Schema:** Alembic owns it. Migrations run from the Python `migrate` image.
 
 | Crate | Replaces | Status |
 |---|---|---|
-| `sr-servicetoken` | `core/libs/servicetoken` | done; verifies Python-minted tokens |
 | `sr-pyjson` | Python-identical canonical JSON (moved out of recording-service) | done |
 | `sr-audithash` | `core/libs/audithash` | gate passes (459 recorded cases, 1 known diff) |
 | `sr-adminapproval` | `core/libs/adminapproval` | gate passes |
@@ -17,21 +23,45 @@ Alembic keeps owning the schema until the last Python service is gone.
 | `sr-mcpsettings` | `core/libs/mcpsettings` | gate passes (658 cases) |
 | `sr-apiscopes` | `core/libs/apiscopes` | gate passes (4,313 cases) |
 | `sr-modules` | `core/libs/modules` (pure logic; async client stays Python) | gate passes (2,469 cases) |
+| `sr-compliance` | `core/libs/compliance` | unit tests, and the compliance phase of the posture suite; `catalog.json` is a copy, checked by a test |
 | `sr-secrets` | `core/libs/dbcore/crypto.py` + `libs/secrets` scope map | AES-GCM/scrypt text format; cross-checked with Python both ways (`parity/vault_cross.py`); tool loop not usable here |
 | `sr-vaultkeys` | `core/libs/vaultkeys` (kp1 envelope, HKDF, sealed vault, rewrap rules) | cross-checked both ways; Vault Transit HTTP client and the unseal API live in `inventory-service/src/vault.rs` |
 | `sr-servicetoken` | `core/libs/servicetoken` | HS256, Ed25519 signed callers, gateway identity, `user_or_caller`; 210 cross-checks (`parity/servicetoken_cross.py`) |
-| `api-gateway` | `core/services/api-gateway` (port 8000) | drop-in; Python-vs-Rust parity `run_gateway_parity.sh` 1,841 checks + 16 (Redis outage), 0 fail; docs/openapi routes and `rediss://` not ported |
-| `metrics-service` | `core/services/metrics-service` (8107) | drop-in; parity `run_metrics_parity.sh` 88 checks, 0 fail |
-| `mcp-server` | `core/services/mcp-server` (8110) | drop-in; parity `run_mcp_parity.sh` 587 checks, 0 fail; deep-nesting DoS found and fixed |
-| `zabbix-integration-service` | `core/services/zabbix-integration-service` (8106) | drop-in; parity `run_zabbix_parity.sh` 362 entries, 0 fail, 5 documented differences; plugin discovery is a static (empty) registry |
-| `recording-service` | `core/services/recording-service` | ported incl. S3 tiering, retention, owner on the row (4.1) and the JSONL file log; Dockerfile and `docker-compose.rust.yml` (opt-in) |
-| `identity-service` | `core/services/identity-service` (8101) | ported, 124/124 routes; parity (agent-run) 1,526 checks, 0 fail, 8 documented differences (docs/openapi, Graph mail untested, no SMTP CRAM-MD5, JSON nesting >900 and NaN/Infinity edge cases); security findings below |
-| `inventory-service` | `core/services/inventory-service` (8102) | ported, 69/69 routes incl. Vault Transit client and unseal API; parity (agent-run) 1,000 checks, 0 fail, signed S3 verified |
-| `terminal-service` | `core/services/terminal-service` (8103) | ported, 18 HTTP + 2 WS routes; parity (agent-run) 336 checks, 0 fail, 5 documented differences |
-| `posture-service` | `core/services/posture-service` (8108) | ported, 94/94 routes; slice phases pass (policies 180, feeds/findings/scan 258, change requests 218, patching 403, proxies 78, rollout 6); the full all-phase run still had 1 open rollout-engine divergence at last report |
-| `automation-service` | `core/services/automation-service` (8105) | executors (ansible-playbook, salt-ssh, ssh, bash) are Rust wrappers around the same toolchain; final parity report pending |
+
+Services. "Last parity run" names the release whose binary was compared with the Python service. A service
+without a run on 4.3.0 has no source changes since the release named.
+
+| Crate | Port | Last parity run | Notes |
+|---|---|---|---|
+| `api-gateway` | 8000 | 4.2.2-rc.1, 0 failures | 7 known differences, mostly Rust being stricter; docs/openapi routes and `rediss://` not ported |
+| `metrics-service` | 8107 | 4.2.0: 0 failures (`run_metrics_parity.sh`) | |
+| `mcp-server` | 8110 | **4.2.1: 587 checks, 0 failures** | deep-nesting DoS found and fixed |
+| `zabbix-integration-service` | 8106 | 4.2.2-rc.1: 0 failures (`run_zabbix_parity.sh`) | 5 documented differences; plugin discovery is a static (empty) registry |
+| `recording-service` | 8104 | 4.2.0: 0 failures (`run_recording_parity.sh`) | incl. S3 tiering, retention, owner on the row and the JSONL file log |
+| `identity-service` | 8101 | 4.2.2-rc.1, 0 failures | 124 routes; documented differences: Graph mail untested, no SMTP CRAM-MD5, JSON nesting >900 and NaN/Infinity edge cases |
+| `inventory-service` | 8102 | 4.2.2-rc.1: 0 failures (`run_inventory_parity.sh`) | 69 routes incl. Vault Transit client and unseal API; signed S3 verified |
+| `terminal-service` | 8103 | 4.2.0: 0 failures (`run_terminal_parity.sh`) | 18 HTTP + 2 WebSocket routes; 5 documented differences; run it on a quiet machine, some cases are timing-dependent |
+| `posture-service` | 8108 | **4.3.0: 2,311 checks, 0 failures**, all phases in one run | route table identical; 1 known difference (rollout `waiting`, masked). The rollout-engine divergence reported during the port no longer occurs |
+| `automation-service` | 8105 | **4.3.0: 0 failures**, see below | the executors (ansible-playbook, salt-ssh, ssh, bash) drive the same toolchain as Python |
+
+### automation-service on 4.3.0 (2027-01-01)
+| Suite | Covers | Result |
+|---|---|---|
+| `run_automation_routes.sh` | route table | 46 of 46 routes |
+| `run_automation_a1.sh` | user-facing routes, runner, chains | 319 cases, 0 differences |
+| `run_automation_c1.sh` | `/internal/*`, `/test-connection` | 331 cases, 4 known differences |
+| `run_automation_c2.sh` | notifications, WebSockets, scheduler, housekeeping | 140 passes, 1 known difference |
+| `run_automation_exec_b1.sh` | SSH, bash, account and host executors | 59 of 60 identical, 1 known difference; live SSH replay 49 of 51, 2 timing-dependent |
+| `run_automation_exec_b2.sh` | ansible and salt-ssh executors | 34 of 34 identical |
+
+All ran binaries built from the release source, not the published image. The known differences are deliberate: Rust percent-encodes ids in
+upstream paths where Python resolves `..`, and it sends log keepalives every 15 s.
 
 ## Parity gate (Docker only)
+CI does not run the parity suites: run them before a release. They need the local stack's Python images
+with the current `core/` source and `rust/parity/gwbind.py`, and a service binary in a volume or a directory
+of the Docker host (`*_VOL`, `*_BIN`, `TARGET_VOL`, `RS_BIN`).
+
 `parity/run_recording_parity.sh` runs the Python and the Rust recording-service side by side on one
 Postgres (the local stack) with gateway-signed identities: 41 checks incl. unsigned/forged identity.
 `parity/servicetoken_cross.py` and `parity/vault_cross.py` cross-check the shared libraries.
@@ -42,12 +72,13 @@ Postgres and checks: identical digest/size on write, cross-verification of each
 other's rows, tamper detection, error bodies, and response key sets.
 `parity/recording_s3_diff.py` does the same for S3 tiering with a local S3 stand-in: each service tiers, the other reads. Both need the Python service on 8104 and the Rust one on 8204. `parity/recording_retention.py` checks the S3 purge (`TARGET=http://127.0.0.1:8104` runs it against Python).
 
-Run the Rust one in Docker: `docker compose -f docker-compose.yml -f docker-compose.rust.yml up -d --build recording-service`. The image is 56 MB (distroless, non-root, read-only root filesystem).
+## Images
+Nine of the ten images are distroless (`cc-debian12:nonroot`), 11 to 15 MB compressed. automation-service is
+about 110 MB because it carries Python, Ansible and salt-ssh for its executors. `docker-publish` builds
+amd64 and arm64 on native runners. Build one from source with
+`docker compose up -d --build <service>`.
 
-## Spike measurements (debug build, Mac, 500 sequential verify calls)
-Python p50 10.7 ms / p99 46.6 ms / 23 MB RSS; Rust p50 1.9 ms / p99 3.7 ms / 13 MB RSS.
-
-## Known gaps
+## Known gaps (recording-service)
 - S3 request signing is not verified by the test stand-in (moto does not check signatures); try it once against real S3 or MinIO before relying on it.
 - Logs: stdout and `LOG_PATH` (default `/var/log/seyalrun/recording-service.jsonl`) in libs/securelog's shape. Unlike Python it starts without the file if it cannot open it, and it does not run securelog's redaction filter.
 - Canonical JSON matches Python for floats, ASCII escapes and key order.
@@ -64,12 +95,6 @@ It bridges the Python unit with rust-anything 5.2.0 on a copy of `core/`, record
 saved to `rust/parity/units/<name>/cases.jsonl`, the gate output to `gate.txt`.
 `COUNT=0` drops the tool's generated junk-type inputs (they only test Python's TypeError text);
 time-based units skip `--from-tests` because test values are relative to "now".
-
-Known: clippy (new toolchain) flags three `map_or` in the spike's recording-service; not fixed here.
-
-## Status of the five big services
-"agent-run" parity means a Rust-vs-Python parity script run by the porting agent and not yet re-run by the lead; earlier harness runs of posture compared two 401s (no signing keys) and used stale binaries, so only results marked above on rebuilt binaries count.
-The Rust services are the default in `docker-compose.yml`, `docker-compose.prod.yml` and the `docker-publish` workflow (same image names and tags, so installs upgrade by pulling); `docker-compose.python.yml` brings the Python services back, and earlier tagged Python images stay on Docker Hub. All five big-service images (identity, inventory, terminal, posture, automation) were built and start (they refuse to run without their secrets). The multi-arch publish builds arm64 under QEMU: untested, may be slow. Lead re-runs on the final automation code: identity 1654 checks, a1 236, c1 272, c2 136, b1 59/60, b2 33/33, routes 45/45, 0 failures; later identity/gateway/terminal rounds are agent-run.
 
 ## Security findings
 Fixed in both Python and Rust (4.2): disabled accounts are refused on SSO/JumpServer login; TOTP failures are counted and lock for 15 min, and a reused time step is rejected; SMTP STARTTLS verifies the certificate by default (`smtp_tls_verify` setting, migration 028, opt-out for private CAs); accounts created by the Zabbix sync get a random password returned once in `new_accounts[].default_password`.
@@ -94,6 +119,16 @@ Known limits: the gateway role cache can pass a disabled user for up to 30 s on 
 4.2 security review, third round (alpha.12), fixed in both languages. **Internal runs**: `POST /internal/job-runs` (and the hook and host-operation callers that share it) asks `authorize_people` for the person `triggered_by` names (`user:<id>`, `manual_trigger:<binding>:<id>`, a bare id; `run_authz::trigger_people`) before the row is inserted, with the resolved targets, the template's pinned credential, the merged params and the chain legs: 403, or 503 when identity or inventory cannot be asked. A machine trigger is checked for `accountable_user_ids` when the caller sends any and runs unchecked when it sends none. **Template authors**: `create_template`/`update_template` run `authorize_run` for a non-admin (real role) when the targets, credential, script, playbook, action, chain steps or default params change (`template_changed`); the scheduler and the chain executor add `template_people` (created_by and editor_ids, of the template and of each step) to `authorize_people`. **Host's own credential**: `inventory_linked` reads `/credentials?host_id=` with the caller's headers and the first credential joins the pairs checked in default mode (`linked_credential`; a non-list answer is 503). **Controller check**: a connection whose last dotted component is `local` is local, and a trailing `[...]` subscript is stripped from a host pattern before it is compared (`tests/controller_cases.json`, 64 cases). **Identity**: `display_name` is rank-guarded like email. **M-2**: list, detail and the job-log WebSocket of job runs go through `visible_runs` (own runs, or every target host granted; 404 otherwise; 503 when identity cannot be asked). **L-1** edge logs `/ws/` without the query. **L-2** `PAT_MAX_LIFETIME_DAYS` (default 90; default expiry and upper bound), `non_expiring` in token output, `tokens/verify` takes `client_ip` and applies `ip_login_allowed`. **L-3** `clientip.rs`/`clientip.py`: rate key from `X-Real-IP` only for peers in `RATE_LIMIT_TRUSTED_PROXIES` (`tests/client_ip_cases.json`). **L-4** `downstream_role` returns the real role for `auth`/`notifications`. **L-5** a changed `zabbix_api_url` without a token clears the token. **L-6** `sr-servicetoken::gateway`: claims `m` (upper-case method) and `p` (percent-decoded path) are signed and compared by every service (`bound_to`); a token without them is refused.
 
 Known limits of the third round: a run started directly (`/run`, `/rerun`, an internal trigger) is checked for whoever starts it, not again for the template's authors (they were checked at save; a template saved before alpha.12 was not, until its next schedule fire or chain step); a template with a disabled or deleted author or editor no longer runs from a schedule or as a chain step; template detail is not filtered by M-2, and cancel/approve/rerun keep their role rules only; a machine trigger with nobody on record runs unchecked (bindings are superadmin-only); the L-6 token has no nonce, so the same request can be replayed for its 60 s life by someone who can read internal traffic (internal TLS closes that); nginx's error log can still carry a `/ws/` query string when the upstream fails; PAT creation does not ask for MFA again; gateway and services must be upgraded together for L-6; the parity scenarios mint identity tokens per request through `rust/parity/gwbind.py`.
+
+## Changes after alpha.12
+In both languages unless noted.
+- **Run visibility:** a non-admin sees a run only for the hosts recorded with it. A run with none recorded is visible to its starter and admins. Only an admin may change a template's approval settings.
+- **Sessions:** changing your own password ends your other web sessions; an admin reset ends the account's web and SSH sessions. A session that needs a password change and MFA is taken through them in that order.
+- **Groups and sync:** renaming a group or changing its policies or alert recipients needs a rank above its roles and members. Only a real superadmin runs the Zabbix user sync.
+- **Feed uploads (4.2.0-rc.3):** the Rust service accepts full-size bundles (256 MiB) and scan files (64 MiB), and checks the caller before it reads more than 32 MiB. The per-advisory cap is 100,000 rows.
+- **Deleted hosts (4.2.1):** posture-service drops the facts and findings of hosts the inventory no longer has, every ten minutes and with an audit entry. An unreachable or empty inventory removes nothing.
+- **Zabbix API token (4.2.2):** identity's `GET /internal/settings/integration` answers only api-gateway, inventory-service and zabbix-integration-service, each signing with its own key (`X-Caller-Token`). The shared service token alone gets 403.
+- **Galaxy API key (4.2.2):** the field is gone. Nothing used the key; identity no longer stores or returns it, and migration 029 deletes a stored one for good.
 
 ## Documented differences kept on purpose
 `/docs`, `/redoc`, `/openapi.json` for identity, terminal and posture are frozen copies of the Python output (`rust/parity/refresh_docs.sh` regenerates them); change-request parity masks mailed tokens, event hashes and timestamps and compares rows per change request after the loop; posture patching masks the rollout `waiting` field.

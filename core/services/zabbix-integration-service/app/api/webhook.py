@@ -317,11 +317,14 @@ async def _resolve_zabbix_creds(settings) -> tuple[str, str]:
     same resolution the gateway + inventory host-sync use, so the acknowledge post-back
     authenticates with the token entered in the console instead of a blank env var."""
     from libs.servicetoken import mint
+    from libs.servicetoken.reader import read_header
     db_url, db_token = "", ""
     try:
         tok = mint("zabbix-integration-service", "identity-service", settings.service_jwt_secret)
         async with httpx.AsyncClient(base_url=settings.identity_service_url, timeout=4.0) as client:
-            r = await client.get("/api/v1/internal/settings/integration", headers={"X-Service-Token": tok})
+            r = await client.get("/api/v1/internal/settings/integration", headers={
+                "X-Service-Token": tok,
+                **read_header("zabbix-integration-service", "identity-service", settings.zabbix_signing_key)})
             if r.status_code == 200:
                 d = r.json()
                 db_url = (d.get("zabbix_api_url") or "").strip()

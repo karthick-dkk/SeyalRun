@@ -1,0 +1,296 @@
+{
+ "output": [
+  {
+   "name": "plain",
+   "lines": [
+    "[host:h-1] SEYALRUN-LOG",
+    "[host:h-1] scanner: x",
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 3a0d5a1835974562f6ca583727efc6e9e6fb64a02b4f465c4c97d43e2f73a2e3 8",
+    "[host:h-1] H4sIAAAAAAAC/7NJtDu8",
+    "[host:h-1] 0kY/0Q4ANskxFAkAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-END",
+    "[host:h-1] SEYALRUN-RC 0"
+   ],
+   "read": {
+    "raw": "<a>é</a>"
+   },
+   "error_of": null
+  },
+  {
+   "name": "connection lost in the middle",
+   "lines": [
+    "[host:h-1] SEYALRUN-LOG",
+    "[host:h-1] scanner: x",
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 3a0d5a1835974562f6ca583727efc6e9e6fb64a02b4f465c4c97d43e2f73a2e3 8",
+    "[host:h-1] H4sIAAAAAAAC/7NJtDu8",
+    "[host:h-1] connection lost; the operation continues on the host, reconnecting (1/40)",
+    "[host:h-1] 0kY/0Q4ANskxFAkAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-END",
+    "[host:h-1] SEYALRUN-RC 0"
+   ],
+   "read": {
+    "raw": "<a>é</a>"
+   },
+   "error_of": null
+  },
+  {
+   "name": "no prefix, CR",
+   "lines": [
+    "SEYALRUN-SCAN-BEGIN v1 gz 29114363f749a0226b6988dda3ca2492a954117ab6b5f382706c20300dabc079 4\r",
+    "H4sIAAAAAAAC/7NJ1LcD\r",
+    "ANQc0QEEAAAA\r",
+    "SEYALRUN-SCAN-END\r"
+   ],
+   "read": {
+    "raw": "<a/>"
+   },
+   "error_of": null
+  },
+  {
+   "name": "twice: the last one",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz e4b90b5280cb1cb8a3784cb35a7811e6bf221cf3c0a16aa81e8a1be237618efc 6",
+    "[host:h-1] H4sIAAAAAAAC/7PJz0vV",
+    "[host:h-1] twMA1CqAnwYAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-END",
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 0a2874a21b92644a9707f6cca0f8b3e1ad2fc3b269c7a482572a39fc76319264 6",
+    "[host:h-1] H4sIAAAAAAAC/7MpKc/X",
+    "[host:h-1] twMAhBE2qAYAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "raw": "<two/>"
+   },
+   "error_of": null
+  },
+  {
+   "name": "cut off, then complete",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz e4b90b5280cb1cb8a3784cb35a7811e6bf221cf3c0a16aa81e8a1be237618efc 6",
+    "[host:h-1] H4sIAAAAAAAC/7PJz0vV",
+    "[host:h-1] twMA1CqAnwYAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 0a2874a21b92644a9707f6cca0f8b3e1ad2fc3b269c7a482572a39fc76319264 6",
+    "[host:h-1] H4sIAAAAAAAC/7MpKc/X",
+    "[host:h-1] twMAhBE2qAYAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "raw": "<two/>"
+   },
+   "error_of": null
+  },
+  {
+   "name": "complete, then cut off",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz e4b90b5280cb1cb8a3784cb35a7811e6bf221cf3c0a16aa81e8a1be237618efc 6",
+    "[host:h-1] H4sIAAAAAAAC/7PJz0vV",
+    "[host:h-1] twMA1CqAnwYAAAA=",
+    "[host:h-1] SEYALRUN-SCAN-END",
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 0a2874a21b92644a9707f6cca0f8b3e1ad2fc3b269c7a482572a39fc76319264 6",
+    "[host:h-1] H4sIAAAAAAAC/7MpKc/X",
+    "[host:h-1] twMAhBE2qAYAAAA="
+   ],
+   "read": {
+    "raw": "<one/>"
+   },
+   "error_of": null
+  },
+  {
+   "name": "no end",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 29114363f749a0226b6988dda3ca2492a954117ab6b5f382706c20300dabc079 4",
+    "[host:h-1] H4sIAAAAAAAC/7NJ1LcD",
+    "[host:h-1] ANQc0QEEAAAA"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": null
+  },
+  {
+   "name": "no begin",
+   "lines": [
+    "[host:h-1] H4sIAAAAAAAC/7NJ1LcD",
+    "[host:h-1] ANQc0QEEAAAA",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": null
+  },
+  {
+   "name": "empty",
+   "lines": [],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": null
+  },
+  {
+   "name": "not base64",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 29114363f749a0226b6988dda3ca2492a954117ab6b5f382706c20300dabc079 4",
+    "[host:h-1] !4sIAAAAAAAC/7NJ1LcD",
+    "[host:h-1] ANQc0QEEAAAA",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "error": "the scan result arrived damaged"
+   },
+   "error_of": null
+  },
+  {
+   "name": "wrong checksum",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 0000000000000000000000000000000000000000000000000000000000000000 4",
+    "[host:h-1] H4sIAAAAAAAC/7NJ1LcD",
+    "[host:h-1] ANQc0QEEAAAA",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "error": "the scan result arrived damaged"
+   },
+   "error_of": null
+  },
+  {
+   "name": "truncated gzip",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v1 gz 1d57fd38ca50731cd283c592faf76cbf815df6c762edb4bf0b091c4ec6b68a0b 36",
+    "[host:h-1] H4sIAAAAAAAC/7NJ1Lez",
+    "[host:h-1] IYABJaI=",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "error": "the scan result arrived damaged"
+   },
+   "error_of": null
+  },
+  {
+   "name": "odd header",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-BEGIN v2 gz x 1",
+    "[host:h-1] SEYALRUN-SCAN-END"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": null
+  },
+  {
+   "name": "reason",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-ERROR no_scanner oscap is not installed: install the package openscap-scanner",
+    "[host:h-1] SEYALRUN-RC 69"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": "oscap is not installed: install the package openscap-scanner"
+  },
+  {
+   "name": "reason with control characters",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-ERROR failed a\u001b[31mbc é"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": "a [31mb c é"
+  },
+  {
+   "name": "long reason",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-ERROR failed éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+  },
+  {
+   "name": "no such code",
+   "lines": [
+    "[host:h-1] SEYALRUN-SCAN-ERROR X y"
+   ],
+   "read": {
+    "error": "the scan returned no result"
+   },
+   "error_of": null
+  }
+ ],
+ "schedule": [
+  {
+   "tz": "UTC",
+   "hour": 3,
+   "at": "2027-01-01T02:59:59Z",
+   "next": "2027-01-01T03:00:00Z",
+   "due": "2026-12-31T03:00:00Z",
+   "every_days": 7,
+   "following": "2027-01-07T03:00:00Z"
+  },
+  {
+   "tz": "UTC",
+   "hour": 3,
+   "at": "2027-01-01T03:00:00Z",
+   "next": "2027-01-02T03:00:00Z",
+   "due": "2027-01-01T03:00:00Z",
+   "every_days": 1,
+   "following": "2027-01-02T03:00:00Z"
+  },
+  {
+   "tz": "UTC",
+   "hour": 3,
+   "at": "2027-02-01T12:00:00Z",
+   "next": "2027-02-02T03:00:00Z",
+   "due": "2027-01-01T03:00:00Z",
+   "every_days": 7,
+   "following": "2027-02-02T03:00:00Z"
+  },
+  {
+   "tz": "Asia/Kolkata",
+   "hour": 3,
+   "at": "2027-01-01T21:30:00Z",
+   "next": "2027-01-02T21:30:00Z",
+   "due": "2027-01-01T21:30:00Z",
+   "every_days": 30,
+   "following": "2027-01-31T21:30:00Z"
+  },
+  {
+   "tz": "Europe/Berlin",
+   "hour": 2,
+   "at": "2027-03-27T12:00:00Z",
+   "next": "2027-03-28T01:00:00Z",
+   "due": "2027-03-27T01:00:00Z",
+   "every_days": 1,
+   "following": "2027-03-28T01:00:00Z"
+  },
+  {
+   "tz": "Europe/Berlin",
+   "hour": 2,
+   "at": "2027-10-30T12:00:00Z",
+   "next": "2027-10-31T00:00:00Z",
+   "due": "2027-10-30T00:00:00Z",
+   "every_days": 1,
+   "following": "2027-10-31T00:00:00Z"
+  },
+  {
+   "tz": "America/New_York",
+   "hour": 0,
+   "at": "2027-07-01T03:59:00Z",
+   "next": "2027-07-01T04:00:00Z",
+   "due": "2027-06-30T04:00:00Z",
+   "every_days": 90,
+   "following": "2027-09-28T04:00:00Z"
+  },
+  {
+   "tz": "No/Such",
+   "hour": 5,
+   "at": "2027-01-01T00:00:00Z",
+   "next": "2027-01-01T05:00:00Z",
+   "due": "2026-12-31T05:00:00Z",
+   "every_days": 2,
+   "following": "2027-01-02T05:00:00Z"
+  }
+ ]
+}

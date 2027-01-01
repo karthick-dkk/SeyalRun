@@ -202,6 +202,16 @@ const router = createRouter({
       component: () => import('@/views/PatchRolloutView.vue'),
     },
     {
+      path: '/compliance',
+      name: 'compliance',
+      component: () => import('@/views/ComplianceView.vue'),
+    },
+    {
+      path: '/compliance/:key',
+      name: 'compliance-framework',
+      component: () => import('@/views/ComplianceFrameworkView.vue'),
+    },
+    {
       path: '/server-policy',
       name: 'server-policy',
       component: () => import('@/views/ServerPolicyView.vue'),
@@ -255,6 +265,7 @@ const router = createRouter({
 function moduleFor(p: string): string | null {
   if (p.startsWith('/patching')) return 'patching'
   if (p.startsWith('/server-policy')) return 'server_policy'
+  if (p.startsWith('/compliance')) return 'compliance'
   if (p.startsWith('/changes')) return 'changes'
   if (p.startsWith('/mcp')) return 'mcp'
   if (p.startsWith('/posture/hosts')) return null   // host facts: shared by three modules
@@ -278,6 +289,7 @@ function areaFor(to: any): string | null {
   if (p.startsWith('/posture')) return 'posture'
   if (p.startsWith('/patching')) return 'posture'   // same visibility as Posture
   if (p.startsWith('/server-policy')) return 'posture'
+  if (p.startsWith('/compliance')) return 'posture'
   if (p.startsWith('/changes')) return p === '/changes/new' || p.endsWith('/edit') ? 'changes.raise' : 'changes'
   if (p.startsWith('/zbx')) return 'jobs'   // 'Run from Zabbix' console page is gated with jobs
   if (p.startsWith('/admin/')) {

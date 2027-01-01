@@ -24,7 +24,7 @@ export DOCKER_CONTEXT=${DOCKER_CONTEXT:-colima}
 cd "$(dirname "$0")/../.."
 REPO=$PWD
 NET=stack_seyalrun_net
-PYIMG=stack-inventory-service
+PYIMG=${PYIMG:-stack-inventory-service}   # must hold the current Python source; override to use an overlay
 DEVIMG=seyalrun-rust-dev
 CACHE=${CACHE_VOL:-sr-inv-cache}
 BIN=/cache/target/debug/inventory-service

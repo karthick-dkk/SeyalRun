@@ -186,6 +186,7 @@ const P = {
   postureHosts: ['M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3', 'M8 8h8v3.5H8zM8 13h8v3.5H8z'],
   patching: ['M12 3v12m0 0l-4-4m4 4l4-4M5 19h14'],
   // checklist: baseline rules enforced on servers
+  frameworks: ['M6 3.5h12a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z', 'M8.5 8.5l1 1 2-2M8.5 14.5l1 1 2-2M14 8.5h2.5M14 14.5h2.5'],
   serverPolicy: ['M3.5 6.5l1.5 1.5 2.5-2.5M3.5 12.5l1.5 1.5 2.5-2.5M3.5 18.5l1.5 1.5 2.5-2.5', 'M11 7h9.5M11 13h9.5M11 19h9.5'],
   // clipboard + check: change approval
   changes: ['M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1z', 'M8 5H6a1 1 0 00-1 1v14a1 1 0 001 1h12a1 1 0 001-1V6a1 1 0 00-1-1h-2', 'M9 13l2 2 4-4'],
@@ -220,6 +221,7 @@ const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
       auth.can('sessions') && { key: 'sessions', label: 'Sessions', to: '/sessions', paths: P.sessions, match: ['/sessions'] },
     ]),
     g('Compliance', [
+      auth.can('posture') && auth.moduleOn('compliance') && { key: 'frameworks', label: 'Frameworks', to: '/compliance', paths: P.frameworks, match: ['/compliance'] },
       auth.can('posture') && auth.moduleOn('posture') && { key: 'posture', label: 'Posture', to: '/posture', paths: P.posture, match: ['/posture'], exclude: ['/posture/hosts'] },
       auth.can('posture') && (auth.moduleOn('posture') || auth.moduleOn('patching') || auth.moduleOn('server_policy')) && { key: 'posture-hosts', label: 'Posture hosts', to: '/posture/hosts', paths: P.postureHosts, match: ['/posture/hosts'] },
       auth.can('posture') && auth.moduleOn('patching') && { key: 'patching', label: 'Patching', to: '/patching', paths: P.patching, match: ['/patching'] },
@@ -276,6 +278,7 @@ const crumb = computed<[string, string]>(() => {
   if (p.startsWith('/sessions')) return ['Access', 'Sessions']
   if (p.startsWith('/posture/hosts')) return ['Compliance', 'Posture hosts']
   if (p.startsWith('/posture')) return ['Compliance', 'Posture']
+  if (p.startsWith('/compliance')) return ['Compliance', 'Frameworks']
   if (p.startsWith('/patching')) return ['Compliance', 'Patching']
   if (p.startsWith('/server-policy')) return ['Compliance', 'Server policy']
   if (p.startsWith('/changes')) return ['Compliance', 'Change requests']

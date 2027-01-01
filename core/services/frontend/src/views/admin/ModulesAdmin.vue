@@ -109,6 +109,12 @@ const EFFECTS: Record<string, { stops: string[]; alsoTitle?: string; also?: stri
     alsoTitle: 'Patching keeps working',
     also: 'Rollouts are planned from the package list instead of from findings.',
   },
+  compliance: {
+    stops: [
+      'Frameworks leaves the menu, and its pages show "This module is switched off".',
+      'CIS scan results are not imported. Results already imported are kept.',
+    ],
+  },
   changes: {
     stops: [
       'Change requests leaves the menu, and its pages show "This module is switched off".',

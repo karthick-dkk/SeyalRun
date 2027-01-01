@@ -23,7 +23,7 @@ pub fn register(r: &mut Registry) {
 }
 
 /// `app._host_ops.NO_RERUN_ACTIONS`.
-const NO_RERUN_ACTIONS: [&str; 3] = ["package_ops", "host_reboot", "server_policy"];
+const NO_RERUN_ACTIONS: [&str; 4] = ["package_ops", "host_reboot", "server_policy", "benchmark_scan"];
 
 /// A database / gateway failure that Python would raise from SQLAlchemy or httpx; its exact
 /// text is not reproducible (the integrator's helpers return `Fail::Unhandled`).

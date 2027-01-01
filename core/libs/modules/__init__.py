@@ -40,8 +40,10 @@ MODULES: tuple[Module, ...] = (
            "Patch rollouts in waves, maintenance windows, baselines, package mirrors and proxies, "
            "reboots with pre- and post-checks.", "module"),
     Module("posture", "Security posture",
-           "Vulnerability findings from scanners and feeds, CIS benchmark results, risk per host, exceptions.",
+           "Vulnerability findings from scanners and feeds, risk per host, exceptions.",
            "module"),
+    Module("compliance", "Compliance",
+           "CIS benchmark results, and where the hosts stand against PCI DSS, ISO 27001 and SOC 2.", "module"),
     Module("changes", "Change management",
            "Change requests with approval policies, approval by mailed link, and their own audit trail.",
            "module"),
@@ -64,6 +66,7 @@ _POSTURE_OWNER = {
     "patches": "patching", "patch-baselines": "patching", "patch-repos": "patching",
     "patch-windows": "patching", "patch-proxies": "patching", "package-ops": "patching",
     "policies": "server_policy", "policy-requests": "server_policy",
+    "compliance": "compliance",
     "feeds": "posture", "findings": "posture", "scanners": "posture", "scans": "posture", "unmatched": "posture",
 }
 # /api/v1/posture/hosts/<id>/<action>

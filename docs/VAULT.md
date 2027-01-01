@@ -213,6 +213,14 @@ Each of those services holds its own `<NAME>_SIGNING_KEY` (`IDENTITY`,
 `INVENTORY`, `ZABBIX`, `POSTURE`), and automation holds the `*_SIGNING_PUB`
 halves. The list of signers is `SIGNERS` in `core/libs/servicetoken/signed.py`.
 
+### Who may read the Zabbix API token
+
+identity-service's `GET /internal/settings/integration` returns the Zabbix API
+token saved in the UI. Since 4.2.2 it uses the same scheme, audience
+`identity-service/read`, and answers only api-gateway, inventory-service and
+zabbix-integration-service. Without a valid caller token it answers 403, also
+for a signed-in superadmin; with no public key configured, 503.
+
 ### Who may act as a user
 
 Services authorize people from `X-User-*` headers (id, role, scopes,

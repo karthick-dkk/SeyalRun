@@ -24,6 +24,7 @@ if not os.environ.get("POSTURE_TEST_DB_HOST"):
     pytest.skip("POSTURE_TEST_DB_HOST not set (opt-in DB test)", allow_module_level=True)
 for _mod in ("fastapi", "sqlalchemy", "asyncpg", "alembic", "multipart"):
     pytest.importorskip(_mod)
+from gwsign import SignedTransport  # noqa: E402
 
 CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/posture-service"
@@ -320,7 +321,7 @@ def run_case(env, monkeypatch, body):
             for h in H:
                 s.add(finding(models, h))
             await s.commit()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+        async with httpx.AsyncClient(transport=SignedTransport(app=main.app), base_url="http://t") as c:
             async def api(method, path, uid="alice", code=200, role="admin", real=None, kiosk="", **json):
                 r = await c.request(method, f"/api/v1/posture{path}", headers=_headers(uid, role, real, kiosk), json=json or None)
                 assert r.status_code == code, (method, path, r.status_code, r.text)

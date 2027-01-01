@@ -10,7 +10,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
 #     SEYALRUN_HOST=seyalrun.example.com \
-#     SEYALRUN_VERSION=4.2.1 \
+#     SEYALRUN_VERSION=4.3.0 \
 #     SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \
 #     FRAME_ANCESTORS=https://zabbix.example.com \
 #     bash

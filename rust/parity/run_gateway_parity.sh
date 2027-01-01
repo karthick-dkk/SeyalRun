@@ -4,10 +4,11 @@
 # binary in the sr-cache volume (cargo build -p api-gateway in seyalrun-rust-dev).
 # Everything it starts is named sr-gw-* and is removed on exit. It never touches stack-* containers.
 #   sr-gw-redis    own Redis (so a stopped/broken stack Redis is irrelevant, and the outage phase is safe)
-#   sr-gw-identity copy of the identity service pointed at sr-gw-redis, same Postgres
+#   sr-gw-identity identity-service from the working tree on sr-gw-redis and a clone of the stack's identity database
+#                  (sr_gw_parity, migrated to head, dropped on exit)
 #   sr-gw-py/rs    Python / Rust gateway in front of the REAL stack services
 #   sr-gw-pye/rse  Python / Rust gateway in front of a recording echo upstream (header/encoding/WS checks)
-# RESET_ADMIN=1 (with GW_ADMIN_PASSWORD) sets the seeded Admin's password on the LOCAL stack DB; otherwise
+# RESET_ADMIN=1 (with GW_ADMIN_PASSWORD) sets the seeded Admin's password in the clone only; otherwise
 # GW_ADMIN_PASSWORD must already be Admin's password.
 set -euo pipefail
 export DOCKER_CONTEXT=colima
@@ -15,7 +16,7 @@ cd "$(dirname "$0")/../.."
 : "${GW_ADMIN_PASSWORD:?set GW_ADMIN_PASSWORD (the local Admin password)}"
 T=$(mktemp -d); chmod 700 "$T"
 rm_all() { docker rm -f sr-gw-py sr-gw-rs sr-gw-pye sr-gw-rse sr-gw-echo sr-gw-identity sr-gw-redis >/dev/null 2>&1 || true; }
-trap '[ -n "${KEEP:-}" ] || rm_all; rm -rf "$T"' EXIT   # KEEP=1 leaves the sr-gw-* containers up for debugging
+trap '[ -n "${KEEP:-}" ] || rm_all; docker exec stack-postgres-1 psql -q -U seyalrun -d postgres -c "DROP DATABASE IF EXISTS sr_gw_parity WITH (FORCE)" >/dev/null 2>&1; rm -rf "$T"' EXIT   # KEEP=1 leaves the sr-gw-* containers up for debugging
 rm_all
 NET=stack_seyalrun_net
 envof() { docker inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -vE '^(PATH|LANG|GPG_KEY|PYTHON_[A-Z0-9_]*|REDIS_PASSWORD|HOME)=' ; }
@@ -25,9 +26,20 @@ RURL=$(grep '^REDIS_URL=' "$T/gw.env" | cut -d= -f2-)
 RPASS=$(printf '%s' "$RURL" | sed -E 's#^redis://[^:]*:([^@]*)@.*#\1#')
 NEWURL=$(printf '%s' "$RURL" | sed -E 's#@[^:/]+#@sr-gw-redis#')
 for f in gw id; do sed -i.bak "s#^REDIS_URL=.*#REDIS_URL=$NEWURL#" "$T/$f.env"; rm -f "$T/$f.env.bak"; done
+sed -i.bak '/^IDENTITY_DB_NAME=/d;/^DB_NAME=/d' "$T/id.env"; echo IDENTITY_DB_NAME=sr_gw_parity >> "$T/id.env"
+docker exec stack-postgres-1 psql -q -U seyalrun -d postgres -c "DROP DATABASE IF EXISTS sr_gw_parity" -c "CREATE DATABASE sr_gw_parity" >/dev/null
+docker exec stack-postgres-1 sh -c "pg_dump -U seyalrun seyalrun_identity | psql -q -U seyalrun -d sr_gw_parity" >/dev/null 2>&1
+IDSRC=(-v "$PWD/core/services/identity-service/app":/app/app:ro -v "$PWD/core/services/identity-service/migrations":/app/migrations:ro -v "$PWD/core/libs":/app/libs:ro)
+docker run --rm --network $NET --env-file "$T/id.env" -e LOG_PATH=/dev/null "${IDSRC[@]}" stack-identity-service python -m alembic upgrade head >/dev/null 2>&1
+# Zabbix settings that exist only in the clone: a gateway shows them only if identity accepted its signed call.
+docker exec -i stack-postgres-1 psql -q -v ON_ERROR_STOP=1 -U seyalrun -d sr_gw_parity >/dev/null <<'SQL'
+INSERT INTO za_settings (key, value) VALUES ('integration',
+  '{"zabbix_console_url": "http://zbx-from-db.example", "zabbix_api_url": "http://127.0.0.1:9", "zabbix_api_token": "parity-only"}')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+SQL
 docker run -d --name sr-gw-redis --network $NET redis:7-alpine redis-server --requirepass "$RPASS" >/dev/null
 docker run -d --name sr-gw-identity --network $NET --read-only --tmpfs /tmp --cap-drop ALL --env-file "$T/id.env" \
-  -v stack_seyalrun_logs:/var/log/seyalrun stack-identity-service >/dev/null
+  -e LOG_PATH=/tmp/id.jsonl "${IDSRC[@]}" stack-identity-service >/dev/null
 docker run -d --name sr-gw-echo --network $NET --read-only --cap-drop ALL stack-api-gateway \
   python -u -c "$(cat rust/parity/gateway_echo.py)" >/dev/null
 wait_ok() { for _ in $(seq 40); do docker exec sr-gw-echo python -c "import httpx,sys;httpx.get('$1',timeout=10).raise_for_status()" 2>/dev/null && return 0; sleep 2; done; echo "timeout waiting for $1" >&2; return 1; }

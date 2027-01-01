@@ -19,7 +19,7 @@ import { useAuthStore } from '@/stores/auth'
 import AppShell from '@/components/layout/AppShell.vue'
 
 const LABELS: Record<string, string> = {
-  patching: 'Patching', posture: 'Security posture', changes: 'Change management',
+  patching: 'Patching', posture: 'Security posture', compliance: 'Compliance', changes: 'Change management',
   server_policy: 'Server policy', zabbix: 'Zabbix integration', mcp: 'MCP server',
 }
 const route = useRoute()

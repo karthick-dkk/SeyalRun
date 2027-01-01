@@ -31,6 +31,7 @@ if not os.environ.get("POSTURE_TEST_DB_HOST"):
     pytest.skip("POSTURE_TEST_DB_HOST not set (opt-in DB test)", allow_module_level=True)
 for _mod in ("fastapi", "sqlalchemy", "asyncpg", "alembic", "multipart"):
     pytest.importorskip(_mod)
+from gwsign import SignedTransport  # noqa: E402
 
 CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/posture-service"
@@ -155,7 +156,7 @@ def test_m2_end_to_end(env, monkeypatch):
             await s.execute(insert(models.FeedKev), [{"snapshot_id": snap.id, "cve_id": "CVE-2024-0553"}])
             await s.commit()
 
-        transport = httpx.ASGITransport(app=main.app)
+        transport = SignedTransport(app=main.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://posture") as c:
             A = headers()
             # native run

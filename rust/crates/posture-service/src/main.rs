@@ -15,7 +15,9 @@ mod fapi;
 mod collector;
 mod db;
 mod facts;
+mod benchmarks;
 mod bodyv;
+mod compliance;
 mod hosts;
 mod patching;
 mod patchutil;
@@ -45,6 +47,8 @@ mod feeds;
 mod findings;
 mod policies;
 mod policy_engine;
+mod scan_api;
+mod scan_engine;
 mod rollout_engine;
 
 use axum::{
@@ -74,7 +78,7 @@ const FORM_OVERHEAD: usize = 1024 * 1024;
 fn body_limit(m: &str, t: &str, feed_max: i64, scan_max: i64) -> usize {
     let max = match (m, t) {
         ("POST", "/api/v1/posture/feeds/import") => feed_max,
-        ("POST", "/api/v1/posture/scans/import") => scan_max,
+        ("POST", "/api/v1/posture/scans/import" | "/api/v1/posture/compliance/benchmarks/import") => scan_max,
         _ => return MAX_BODY,
     };
     usize::try_from(max).unwrap_or(0).saturating_add(FORM_OVERHEAD)
@@ -84,7 +88,7 @@ fn body_limit(m: &str, t: &str, feed_max: i64, scan_max: i64) -> usize {
 /// only for callers the handler will accept; anyone else is held to MAX_BODY.
 fn upload_refusal(c: &Ctx, m: &str, t: &str) -> Option<Fail> {
     match (m, t) {
-        ("POST", "/api/v1/posture/feeds/import") => deps::fleet_admin(c).err(),
+        ("POST", "/api/v1/posture/feeds/import" | "/api/v1/posture/compliance/benchmarks/import") => deps::fleet_admin(c).err(),
         ("POST", "/api/v1/posture/scans/import") => deps::admin(c).err(),
         _ => None,
     }
@@ -223,6 +227,9 @@ async fn handle(c: &Ctx, m: &str, t: &str, cap: Vec<String>, raw: &[u8]) -> Res<
         return r;
     }
     if let Some(r) = policies::handle(c, m, t, &cap, raw).await {
+        return r;
+    }
+    if let Some(r) = compliance::handle(c, m, t, &cap, raw).await {
         return r;
     }
     if let Some(r) = changes::handle(c, m, t, &cap, raw).await {
@@ -442,6 +449,25 @@ fn audit_table() -> &'static Vec<(&'static str, Regex, &'static str, &'static st
             ("POST", format!("^{p}/policy-requests/([^/]+)/approve/?$"), "posture.policy.approve", "policy_request"),
             ("POST", format!("^{p}/policy-requests/([^/]+)/reject/?$"), "posture.policy.reject", "policy_request"),
             ("POST", format!("^{p}/policy-requests/([^/]+)/cancel/?$"), "posture.policy.cancel", "policy_request"),
+            ("GET", format!("^{p}/compliance/frameworks/?$"), "posture.compliance.list", "compliance"),
+            ("GET", format!("^{p}/compliance/frameworks/([^/]+)/?$"), "posture.compliance.view", "compliance"),
+            ("GET", format!("^{p}/compliance/frameworks/([^/]+)/controls/[^/]+/?$"), "posture.compliance.control", "compliance"),
+            ("PUT", format!("^{p}/compliance/frameworks/([^/]+)/scope/?$"), "posture.compliance.scope", "compliance"),
+            ("GET", format!("^{p}/compliance/benchmarks/?$"), "posture.compliance.benchmarks", "compliance"),
+            ("POST", format!("^{p}/compliance/benchmarks/import/?$"), "posture.compliance.import", "compliance"),
+            ("DELETE", format!("^{p}/compliance/benchmarks/([^/]+)/?$"), "posture.compliance.delete_scan", "compliance"),
+            ("POST", format!("^{p}/compliance/frameworks/([^/]+)/controls/[^/]+/records/?$"), "posture.compliance.record", "compliance"),
+            ("GET", format!("^{p}/compliance/records/?$"), "posture.compliance.records", "compliance"),
+            ("POST", format!("^{p}/compliance/records/([^/]+)/decision/?$"), "posture.compliance.decide", "compliance"),
+            ("DELETE", format!("^{p}/compliance/records/([^/]+)/?$"), "posture.compliance.end_record", "compliance"),
+            ("GET", format!("^{p}/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshots", "compliance"),
+            ("POST", format!("^{p}/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshot", "compliance"),
+            ("GET", format!("^{p}/compliance/snapshots/([^/]+)/?$"), "posture.compliance.view_snapshot", "compliance"),
+            ("GET", format!("^{p}/compliance/scans/?$"), "posture.compliance.scans", "compliance"),
+            ("POST", format!("^{p}/compliance/scans/?$"), "posture.compliance.scan", "compliance"),
+            ("DELETE", format!("^{p}/compliance/scans/([^/]+)/?$"), "posture.compliance.cancel_scan", "compliance"),
+            ("GET", format!("^{p}/compliance/schedule/?$"), "posture.compliance.view_schedule", "compliance"),
+            ("PUT", format!("^{p}/compliance/schedule/?$"), "posture.compliance.schedule", "compliance"),
             ("GET", "^/api/v1/changes/email-action/?$".into(), "changes.link.view", "change_request"),
             ("POST", "^/api/v1/changes/email-action/?$".into(), "changes.link.use", "change_request"),
             ("GET", "^/api/v1/changes/summary/?$".into(), "changes.summary", "change_request"),
@@ -671,6 +697,7 @@ async fn run() {
     rollout_engine::spawn(&state);
     policy_engine::spawn(&state);
     changes_engine::spawn(&state);
+    scan_engine::spawn(&state);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     axum::serve(listener, app(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {

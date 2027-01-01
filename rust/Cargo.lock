@@ -2853,6 +2853,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "sr-compliance",
  "sr-elevation",
  "sr-hosttags",
  "sr-pyjson",
@@ -4063,6 +4064,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sr-pyjson",
+]
+
+[[package]]
+name = "sr-compliance"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

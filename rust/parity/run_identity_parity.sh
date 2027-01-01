@@ -19,16 +19,17 @@ cleanup() { for d in "" _cli_py _cli_rs; do docker exec stack-postgres-1 psql -q
 trap cleanup EXIT
 cleanup; mkdir -p "$T"; trap cleanup EXIT
 docker inspect stack-identity-service-1 --format '{{range .Config.Env}}{{println .}}{{end}}' \
-  | grep -E '^[A-Z_]+=' | grep -vE '^(PATH|LANG|GPG_KEY|PYTHON_VERSION|PYTHON_SHA256|REDIS_URL|GATEWAY_SIGNING_PUB|IDENTITY_DB_NAME|INVENTORY_SERVICE_URL|AUTOMATION_SERVICE_URL|TERMINAL_SERVICE_URL|ZABBIX_API_URL|ZABBIX_API_TOKEN|JUMPSERVER_API_URL|KMS_PROVIDER|LOG_PATH|FRONTEND_ORIGIN)=' > "$T/base.env"
+  | grep -E '^[A-Z_]+=' | grep -vE '^(PATH|LANG|GPG_KEY|PYTHON_VERSION|PYTHON_SHA256|REDIS_URL|GATEWAY_SIGNING_PUB|ZABBIX_SIGNING_PUB|IDENTITY_DB_NAME|INVENTORY_SERVICE_URL|AUTOMATION_SERVICE_URL|TERMINAL_SERVICE_URL|ZABBIX_API_URL|ZABBIX_API_TOKEN|JUMPSERVER_API_URL|KMS_PROVIDER|LOG_PATH|FRONTEND_ORIGIN)=' > "$T/base.env"
 docker exec -i stack-identity-service-1 python - > "$T/gw.keys" <<'PY'
 import base64
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization as s
-k=Ed25519PrivateKey.generate()
-print(base64.b64encode(k.private_bytes(s.Encoding.DER,s.PrivateFormat.PKCS8,s.NoEncryption())).decode())
-print(base64.b64encode(k.public_key().public_bytes(s.Encoding.DER,s.PublicFormat.SubjectPublicKeyInfo)).decode())
+for _ in range(2):  # api-gateway's, then zabbix-integration-service's
+    k=Ed25519PrivateKey.generate()
+    print(base64.b64encode(k.private_bytes(s.Encoding.DER,s.PrivateFormat.PKCS8,s.NoEncryption())).decode())
+    print(base64.b64encode(k.public_key().public_bytes(s.Encoding.DER,s.PublicFormat.SubjectPublicKeyInfo)).decode())
 PY
-PRIV=$(sed -n 1p "$T/gw.keys"); PUB=$(sed -n 2p "$T/gw.keys")
+PRIV=$(sed -n 1p "$T/gw.keys"); PUB=$(sed -n 2p "$T/gw.keys"); ZPRIV=$(sed -n 3p "$T/gw.keys"); ZPUB=$(sed -n 4p "$T/gw.keys")
 # throw-away CA for the STARTTLS cases: certificate (both services trust it) and key (the harness signs with it)
 docker exec -i stack-identity-service-1 python - > "$T/ca.b64" <<'PY'
 import base64, datetime
@@ -54,7 +55,7 @@ docker exec stack-postgres-1 sh -c "pg_dump -U seyalrun seyalrun_identity | psql
 docker run -d --name sr-identity-redis$SUF --network $NET redis:7-alpine redis-server --requirepass parity >/dev/null
 docker run -d --name sr-identity-stub$SUF --network $NET -v "$PWD/rust/parity":/parity:ro stack-identity-service python /parity/identity_stub.py >/dev/null
 COMMON=(--env-file "$T/base.env" -e IDENTITY_DB_NAME=sr_identity_parity${SUF//-/_} -e REDIS_URL=redis://:parity@sr-identity-redis$SUF:6379/0
-  -e GATEWAY_SIGNING_PUB="$PUB" -e KMS_PROVIDER=env -e LOG_PATH=/tmp/identity.jsonl -e FRONTEND_ORIGIN=https://parity.example
+  -e GATEWAY_SIGNING_PUB="$PUB" -e ZABBIX_SIGNING_PUB="$ZPUB" -e KMS_PROVIDER=env -e LOG_PATH=/tmp/identity.jsonl -e FRONTEND_ORIGIN=https://parity.example
   -e INVENTORY_SERVICE_URL=http://sr-identity-stub$SUF:9000 -e AUTOMATION_SERVICE_URL=http://sr-identity-stub$SUF:9000
   -e TERMINAL_SERVICE_URL=http://sr-identity-stub$SUF:9000 -e JUMPSERVER_API_URL=http://sr-identity-stub$SUF:9000
   -e ZABBIX_API_URL=http://sr-identity-stub$SUF:9000 -e ZABBIX_API_TOKEN=stub-token -e ZABBIX_MODULE_SECRET=parity-module-secret
@@ -93,7 +94,7 @@ SSO_PY=$(docker exec -e TOK="$TOK" sr-identity-py$SUF python -c "import httpx,os
 SSO_RS=$(docker exec sr-identity-rs$SUF curl -s -w '\n%{http_code}' -X POST http://127.0.0.1:8201/api/v1/auth/sso-init -H 'content-type: application/json' -H "X-Service-Token: $TOK" -d '{"username":"pt-loop-rs","zabbix_user_type":3}' 2>/dev/null || true)
 docker exec -i -e PY_URL=http://sr-identity-py$SUF:8101 -e RS_URL=http://sr-identity-rs$SUF:8201 -e GATEWAY_TEST_PRIV="$PRIV" \
   -e STUB_URL=http://sr-identity-stub$SUF:9000 -e PYTHONPATH=/parity:/app \
-  -e SECTIONS="${SECTIONS:-$([ "${CLI_ONLY:-0}" = 1 ] && echo routes || echo routes,auth,users,internal,authz,tokens,settings,misc)}" -e VERBOSE="${VERBOSE:-}" -e PARITY_PRIV="$PRIV" -e SSO_INIT_PY="$SSO_PY" -e SSO_INIT_RS="$SSO_RS" -e PARITY_CA_KEY_B64="$CA_KEY" sr-identity-py$SUF python /parity/identity_diff.py 2>&1 | tee "$T/out.txt" | grep -vE '^(PASS|\{"ts")' || true
+  -e SECTIONS="${SECTIONS:-$([ "${CLI_ONLY:-0}" = 1 ] && echo routes || echo routes,auth,users,internal,authz,tokens,settings,misc)}" -e VERBOSE="${VERBOSE:-}" -e PARITY_PRIV="$PRIV" -e PARITY_ZABBIX_PRIV="$ZPRIV" -e SSO_INIT_PY="$SSO_PY" -e SSO_INIT_RS="$SSO_RS" -e PARITY_CA_KEY_B64="$CA_KEY" sr-identity-py$SUF python /parity/identity_diff.py 2>&1 | tee "$T/out.txt" | grep -vE '^(PASS|\{"ts")' || true
 # 3) console tools: python -m app.seed / app.modulesctl, the hasher of ops/reset-admin-password.sh and the chain
 #    check of ops/rebaseline-identity-db.sh, against `identity-service --seed | modulesctl | hash-password |
 #    audit-verify` (what install.sh, seyalrunctl and ops/*.sh run in the distroless image). One copy of the

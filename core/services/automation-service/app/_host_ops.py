@@ -18,6 +18,7 @@ from libs import serverpolicy
 PACKAGE_ACTION = "package_ops"
 REBOOT_ACTION = "host_reboot"
 POLICY_ACTION = "server_policy"
+BENCHMARK_ACTION = "benchmark_scan"
 HOST_OP_PARAM = "_host_op"      # "_"-prefixed: filter_caller_params refuses it from any caller
 OP_TOKEN_PARAM = "_op_token"
 
@@ -27,9 +28,9 @@ OP_TOKEN_PARAM = "_op_token"
 HOOK_TEMPLATE_PARAM = "_hook_template_updated_at"
 # Set on a run by the approve endpoint only; a continuation of the same operation keeps it.
 APPROVED_BY_PARAM = "_approved_by"
-NO_RERUN_ACTIONS = frozenset({PACKAGE_ACTION, REBOOT_ACTION, POLICY_ACTION})
+NO_RERUN_ACTIONS = frozenset({PACKAGE_ACTION, REBOOT_ACTION, POLICY_ACTION, BENCHMARK_ACTION})
 
-READ_ONLY_OPS = frozenset({"plan", "snapshot", "policy_check"})
+READ_ONLY_OPS = frozenset({"plan", "snapshot", "policy_check", "cis_scan"})
 PACKAGE_OPS = frozenset({"plan", "refresh", "install", "upgrade", "remove", "purge", "hold", "unhold",
                          "pin", "rollback", "repo_apply", "proxy_apply", "proxy_remove"})
 REBOOT_OPS = frozenset({"snapshot", "reboot"})
@@ -365,6 +366,18 @@ def policy_argv(op: str, args: dict) -> list[str]:
     return [op, encoded]
 
 
+def benchmark_argv(op: str, args: dict) -> list[str]:
+    """[cis_scan, 1|2]. Which content and profile that means is decided on the host, from what it has installed."""
+    if op != "cis_scan":
+        raise HostOpError(f"unknown benchmark operation {str(op)[:40]!r}")
+    if set(args) - {"level"}:
+        raise HostOpError("unknown argument(s): " + ", ".join(sorted(set(args) - {"level"})))
+    level = args.get("level")
+    if type(level) is not int or level not in (1, 2):
+        raise HostOpError("level must be 1 or 2")
+    return [op, str(level)]
+
+
 def argv_for(action: str, op: str, args: dict) -> list[str]:
     if action == PACKAGE_ACTION:
         return package_argv(op, args)
@@ -372,6 +385,8 @@ def argv_for(action: str, op: str, args: dict) -> list[str]:
         return reboot_argv(op, args)
     if action == POLICY_ACTION:
         return policy_argv(op, args)
+    if action == BENCHMARK_ACTION:
+        return benchmark_argv(op, args)
     raise HostOpError("unknown action")
 
 

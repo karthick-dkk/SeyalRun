@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # Public half of api-gateway's key: X-User-* headers are trusted only when
     # signed with it (libs/servicetoken/gateway.py). Empty = user requests refused.
     gateway_signing_pub: str = ""
+    # Public halves of the services that may read the Zabbix API token
+    # (deps.zabbix_settings_caller), besides api-gateway above.
+    inventory_signing_pub: str = ""
+    zabbix_signing_pub: str = ""
     # Ed25519 key that signs this service's calls to automation-service's /internal
     # endpoints (libs/servicetoken/signed.py). Only identity-service holds it.
     identity_signing_key: str = ""

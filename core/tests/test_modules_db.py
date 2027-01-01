@@ -8,8 +8,10 @@ Opt-in, same variables as test_host_tags_db.py (POSTURE_TEST_DB_HOST ...).
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -29,6 +31,15 @@ DB = "modules_identity_test"
 ALIAS = "modules_idsvc"
 
 
+def _pair():
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    k = Ed25519PrivateKey.generate()
+    return (base64.b64encode(k.private_bytes(ser.Encoding.DER, ser.PrivateFormat.PKCS8, ser.NoEncryption())).decode(),
+            base64.b64encode(k.public_key().public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo)).decode())
+
+
 def test_module_switches_end_to_end():
     env = {
         "DB_ENGINE": "postgres", "DB_SSLMODE": "disable", "DB_HOST": os.environ["POSTURE_TEST_DB_HOST"],
@@ -38,6 +49,9 @@ def test_module_switches_end_to_end():
         "IDENTITY_DB_NAME": DB, "SERVICE_JWT_SECRET": SECRET, "JWT_SECRET": SECRET, "API_TOKEN_PEPPER": SECRET,
         "ZA_VAULT_PASSWORD": SECRET, "ZA_VAULT_SALT": "0123456789abcdef0123456789abcdef", "LOG_PATH": os.devnull,
     }
+    KEYS = {"api-gateway": _pair(), "inventory-service": _pair(), "zabbix-integration-service": _pair()}
+    env |= {"GATEWAY_SIGNING_PUB": KEYS["api-gateway"][1], "INVENTORY_SIGNING_PUB": KEYS["inventory-service"][1],
+            "ZABBIX_SIGNING_PUB": KEYS["zabbix-integration-service"][1]}
     mp = pytest.MonkeyPatch()
     for k, v in env.items():
         mp.setenv(k, v)
@@ -50,9 +64,27 @@ def test_module_switches_end_to_end():
         await conn.execute(f'CREATE DATABASE "{DB}"')
         await conn.close()
     asyncio.run(recreate())
-    r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=SVC, capture_output=True, text=True,
-                       env={**os.environ, "PYTHONPATH": f"{CORE}:{SVC}"})
-    assert r.returncode == 0, r.stderr[-2000:]
+    def migrate(rev):
+        r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", rev], cwd=SVC, capture_output=True, text=True,
+                           env={**os.environ, "PYTHONPATH": f"{CORE}:{SVC}"})
+        assert r.returncode == 0, r.stderr[-2000:]
+
+    async def sql(q):
+        conn = await asyncpg.connect(host=env["DB_HOST"], port=int(env["DB_PORT"]), user=env["DB_USER"],
+                                     password=env["DB_PASSWORD"], database=DB)
+        try:
+            return await conn.fetchval(q)
+        finally:
+            await conn.close()
+
+    # 029 deletes a Galaxy key an earlier version stored, and nothing else in the row.
+    migrate("028")
+    asyncio.run(sql("""INSERT INTO za_settings (key, value) VALUES ('integrations', '{"other": 1, "disabled": {"idp": ["x"]},
+                       "config": {"galaxy": {"server": "s", "api_key": "old-secret"}}}')"""))
+    migrate("head")
+    assert json.loads(asyncio.run(sql("SELECT value FROM za_settings WHERE key = 'integrations'"))) == {
+        "other": 1, "disabled": {"idp": ["x"]}, "config": {"galaxy": {"server": "s"}}}
+    asyncio.run(sql("DELETE FROM za_settings WHERE key = 'integrations'"))
 
     from libs.dbcore import Base
 
@@ -69,11 +101,14 @@ def test_module_switches_end_to_end():
         from sqlalchemy import select
 
         from libs.servicetoken import mint
+        from libs.servicetoken.signed import mint_signed
 
         app = FastAPI()
         api = I("api.modules")
         app.include_router(api.router, prefix="/api/v1")
         app.include_router(api.internal_router, prefix="/api/v1")
+        app.include_router(I("api.internal").router, prefix="/api/v1")
+        app.include_router(I("api.integrations").router, prefix="/api/v1")
         app.include_router(I("api.integrations").internal_router, prefix="/api/v1")
         M, db = I("models"), I("database")
 
@@ -118,6 +153,34 @@ def test_module_switches_end_to_end():
                 assert (await c.get("/api/v1/internal/modules", headers=hdr())).json() == {"disabled": ["mcp", "server_policy"]}
                 state = (await c.get("/api/v1/internal/integration-state", headers=hdr())).json()
                 assert state["modules_disabled"] == ["mcp", "server_policy"]
+
+                # Every service can read this route with the shared token: no secret in it. An
+                # older UI may still send the retired Galaxy key: it is not stored either.
+                r = await c.put("/api/v1/integrations/config/galaxy", headers=hdr(),
+                                json={"values": {"server": "https://hub.example", "api_key": "galaxy-secret"}})
+                assert r.status_code == 200, r.text
+                r = await c.get("/api/v1/internal/integration-state", headers=hdr())
+                assert "galaxy-secret" not in r.text
+                assert r.json()["config"] == {"galaxy": {"server": "https://hub.example"}}
+                async with db.SessionLocal() as s:
+                    assert "galaxy-secret" not in str((await s.get(M.ZASetting, "integrations")).value)
+                    s.add(M.ZASetting(key="integration", value={"zabbix_api_token": "zbx-secret"}))
+                    await s.commit()
+
+                # The live Zabbix token: only the three services that use it, each with its own key.
+                url2 = "/api/v1/internal/settings/integration"
+
+                async def zbx(issuer, key, audience="identity-service/read"):
+                    extra = {"X-Caller-Token": mint_signed(issuer, audience, key)} if issuer else {}
+                    r = await c.get(url2, headers={**hdr(), **extra})
+                    assert ("zbx-secret" in r.text) == (r.status_code == 200), r.text
+                    return r.status_code
+                for svc in ("api-gateway", "inventory-service", "zabbix-integration-service"):
+                    assert await zbx(svc, KEYS[svc][0]) == 200
+                assert await zbx(None, None) == 403                                         # a superadmin is not enough
+                assert await zbx("metrics-service", KEYS["api-gateway"][0]) == 403           # not on the list
+                assert await zbx("zabbix-integration-service", KEYS["api-gateway"][0]) == 403  # someone else's key
+                assert await zbx("api-gateway", KEYS["api-gateway"][0], "inventory-service/read") == 403
 
                 # Back on: the reason is not carried over, the last change is.
                 r = await c.put(f"{url}/server_policy", headers=hdr(),

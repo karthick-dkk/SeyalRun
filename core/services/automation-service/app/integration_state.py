@@ -1,4 +1,4 @@
-"""Which executors an admin has switched off, and the integration config they set.
+"""Which executors an admin has switched off.
 
 Owned by identity-service (one row in za_settings) and read here, because the
 decision is platform-wide: a Salt executor disabled on the Integration page must
@@ -69,11 +69,6 @@ async def get_state() -> dict:
 async def executor_disabled(name: str) -> bool:
     state = await get_state()
     return name in ((state.get("disabled") or {}).get("executors") or [])
-
-
-async def config_for(kind: str) -> dict:
-    state = await get_state()
-    return dict(((state.get("config") or {}).get(kind)) or {})
 
 
 def _reset_cache_for_tests() -> None:

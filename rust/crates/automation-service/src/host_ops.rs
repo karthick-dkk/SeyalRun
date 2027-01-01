@@ -25,6 +25,7 @@ use std::sync::LazyLock;
 pub const PACKAGE_ACTION: &str = "package_ops";
 pub const REBOOT_ACTION: &str = "host_reboot";
 pub const POLICY_ACTION: &str = "server_policy";
+pub const BENCHMARK_ACTION: &str = "benchmark_scan";
 /// "_"-prefixed: filter_caller_params refuses it from any caller.
 pub const HOST_OP_PARAM: &str = "_host_op";
 pub const OP_TOKEN_PARAM: &str = "_op_token";
@@ -33,9 +34,9 @@ pub const HOOK_TEMPLATE_PARAM: &str = "_hook_template_updated_at";
 /// Set on a run by the approve endpoint only; a continuation of the same operation keeps it.
 pub const APPROVED_BY_PARAM: &str = "_approved_by";
 /// Runs of these are never replayed by the generic re-run button.
-pub const NO_RERUN_ACTIONS: [&str; 3] = [PACKAGE_ACTION, REBOOT_ACTION, POLICY_ACTION];
+pub const NO_RERUN_ACTIONS: [&str; 4] = [PACKAGE_ACTION, REBOOT_ACTION, POLICY_ACTION, BENCHMARK_ACTION];
 
-pub const READ_ONLY_OPS: [&str; 3] = ["plan", "snapshot", "policy_check"];
+pub const READ_ONLY_OPS: [&str; 4] = ["plan", "snapshot", "policy_check", "cis_scan"];
 pub const PACKAGE_OPS: [&str; 13] = [
     "plan",
     "refresh",
@@ -876,6 +877,24 @@ fn policy_argv(op: &str, args: &Map<String, Value>) -> R<Vec<String>> {
     Ok(vec![op.to_string(), encoded])
 }
 
+/// `benchmark_argv`: `[cis_scan, 1|2]`. Which content and profile that means is decided on the host.
+fn benchmark_argv(op: &str, args: &Map<String, Value>) -> R<Vec<String>> {
+    if op != "cis_scan" {
+        return Err(refused(format!(
+            "unknown benchmark operation {}",
+            py::repr_str(py::take_chars(op, 40))
+        )));
+    }
+    unknown_args(args, &["level"])?;
+    // "1.0" is a float in Python, so the number is compared as it was written.
+    match args.get("level") {
+        Some(Value::Number(n)) if ["1", "2"].contains(&n.to_string().as_str()) => {
+            Ok(vec![op.to_string(), n.to_string()])
+        }
+        _ => Err(refused("level must be 1 or 2")),
+    }
+}
+
 /// `argv_for(action, op, args)`. `args` is the request's `args` object (pydantic
 /// guarantees a dict; anything else is refused as a TypeError here).
 pub fn argv_for(action: &str, op: &str, args: &Value) -> R<Vec<String>> {
@@ -886,6 +905,7 @@ pub fn argv_for(action: &str, op: &str, args: &Value) -> R<Vec<String>> {
         PACKAGE_ACTION => package_argv(op, a),
         REBOOT_ACTION => reboot_argv(op, a),
         POLICY_ACTION => policy_argv(op, a),
+        BENCHMARK_ACTION => benchmark_argv(op, a),
         _ => Err(refused("unknown action")),
     }
 }

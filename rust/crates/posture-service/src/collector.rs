@@ -287,7 +287,7 @@ pub async fn poll_once(s: &S) -> Res<usize> {
 /// an inventory error ends the pass.
 pub async fn forget_deleted_hosts(s: &S) -> Res<Vec<String>> {
     let ours: Vec<String> =
-        sqlx::query_scalar("SELECT host_id FROM posture_hosts UNION SELECT host_id FROM posture_findings ORDER BY 1")
+        sqlx::query_scalar("SELECT host_id FROM posture_hosts UNION SELECT host_id FROM posture_findings UNION SELECT host_id FROM posture_benchmark_runs UNION SELECT host_id FROM posture_compliance_scans ORDER BY 1")
             .fetch_all(&s.db)
             .await
             .db()?;
@@ -317,6 +317,8 @@ pub async fn forget_deleted_hosts(s: &S) -> Res<Vec<String>> {
         sqlx::query("DELETE FROM posture_installed_packages WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
         sqlx::query("DELETE FROM posture_pending_updates WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
         sqlx::query("DELETE FROM posture_hosts WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
+        let scans = crate::compliance::forget_host(&mut tx, host_id).await.db()?;
+        sqlx::query("DELETE FROM posture_compliance_scans WHERE host_id=$1").bind(host_id).execute(&mut *tx).await.db()?;
         tx.commit().await.db()?;
         let _ = crate::audit::log_action(
             s,
@@ -325,7 +327,7 @@ pub async fn forget_deleted_hosts(s: &S) -> Res<Vec<String>> {
             "posture.host.forget",
             "host",
             host_id,
-            json!({"hostname": name.flatten().unwrap_or_default(), "findings": removed, "reason": "deleted from the inventory"}),
+            json!({"hostname": name.flatten().unwrap_or_default(), "findings": removed, "benchmark_runs": scans, "reason": "deleted from the inventory"}),
             "",
             Some("success"),
             false,

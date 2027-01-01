@@ -29,6 +29,8 @@ RUN useradd -r -u 10001 -m appuser
 COPY --from=tools /deps /usr/local/lib/python3.12/site-packages
 COPY --from=tools /deps/bin /usr/local/bin
 COPY --from=build /out/bin/automation-service /usr/local/bin/automation-service
+# The binary carries SCAP Security Guide content (BSD-3-Clause).
+COPY crates/automation-service/content/ssg/LICENSE /usr/share/doc/scap-security-guide/LICENSE
 RUN mkdir -p /var/log/seyalrun && chown appuser:appuser /var/log/seyalrun
 USER 10001:10001
 WORKDIR /home/appuser

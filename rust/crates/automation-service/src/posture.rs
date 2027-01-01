@@ -14,7 +14,7 @@ pub const POSTURE_PROJECT: &str = "Posture";
 pub const POSTURE_TEMPLATE_NAME: &str = "System · Collect Posture Facts";
 
 /// HOST_OP_TEMPLATES in dict order: (action, name, description).
-pub const HOST_OP_TEMPLATES: [(&str, &str, &str); 3] = [
+pub const HOST_OP_TEMPLATES: [(&str, &str, &str); 4] = [
     (
         "package_ops",
         "System · Package Operations",
@@ -29,6 +29,11 @@ pub const HOST_OP_TEMPLATES: [(&str, &str, &str); 3] = [
         "server_policy",
         "System · Server Policy",
         "Checks a host against its server policy (users, groups, sudoers, sshd, password rules, file permissions) and applies it. Started from Posture → Server policy only; the script is fixed in the image.",
+    ),
+    (
+        "benchmark_scan",
+        "System · CIS Benchmark Scan",
+        "Read-only: runs the OpenSCAP scanner installed on a host against the CIS benchmark of its distribution. Started from Compliance → Frameworks only; the script is fixed in the image.",
     ),
 ];
 pub const POSTURE_DESCRIPTION: &str = "Read-only: OS, kernel, installed and pending packages, reboot flag. Triggered by posture-service; the script is fixed in the image.";

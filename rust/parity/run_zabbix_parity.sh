@@ -10,6 +10,8 @@
 set -euo pipefail
 export DOCKER_CONTEXT=colima
 cd "$(dirname "$0")/../.."
+IMG=${IMG:-stack-zabbix-integration-service}   # must hold the current Python source; override to use an overlay
+CACHE=${CACHE_VOL:-sr-cache}
 T=$(mktemp -d)
 TMPDIR_REPO=rust/parity/.zbx-tmp
 cleanup() {
@@ -51,22 +53,22 @@ JSON
 done
 for s in py rs; do
   docker run -d --name sr-zbx-stub-$s --network stack_seyalrun_net -e STUB_SELF_URL=http://sr-zbx-stub-$s:8000 \
-    -v "$PWD/rust/parity":/parity:ro stack-zabbix-integration-service python -u /parity/zabbix_stub.py >/dev/null
+    -v "$PWD/rust/parity":/parity:ro "$IMG" python -u /parity/zabbix_stub.py >/dev/null
 done
 UP="-e GATEWAY_SIGNING_PUB=$PUB -e LOG_PATH=/dev/null"
 upstream() { echo "-e AUTOMATION_SERVICE_URL=http://sr-zbx-stub-$1:8000 -e INVENTORY_SERVICE_URL=http://sr-zbx-stub-$1:8000 -e IDENTITY_SERVICE_URL=http://sr-zbx-stub-$1:8000"; }
 B="-e ZABBIX_WEBHOOK_IP_ALLOWLIST=10.0.0.1,10.0.0.2 -e WEBHOOK_RATE_LIMIT_PER_MINUTE=3"
 # Python pair: services.json of the stub, mounted over the image's
 docker run -d --name sr-zbx-py --network stack_seyalrun_net --env-file "$T/py.env" $UP $(upstream py) \
-  -v "$PWD/$TMPDIR_REPO/services-py.json":/app/monitoring/services.json:ro stack-zabbix-integration-service >/dev/null
+  -v "$PWD/$TMPDIR_REPO/services-py.json":/app/monitoring/services.json:ro "$IMG" >/dev/null
 docker run -d --name sr-zbx-py-b --network stack_seyalrun_net --env-file "$T/pyb.env" $UP $B $(upstream py) \
-  -v "$PWD/$TMPDIR_REPO/services-py.json":/app/monitoring/services.json:ro stack-zabbix-integration-service >/dev/null
+  -v "$PWD/$TMPDIR_REPO/services-py.json":/app/monitoring/services.json:ro "$IMG" >/dev/null
 docker run -d --name sr-zbx-rs --network stack_seyalrun_net --env-file "$T/rs.env" $UP $(upstream rs) -e BIND=0.0.0.0:8106 \
   -e MONITORING_SERVICES_JSON=/mon/services.json -v "$PWD/$TMPDIR_REPO/services-rs.json":/mon/services.json:ro \
-  -v sr-cache:/cache seyalrun-rust-dev /cache/target/debug/zabbix-integration-service >/dev/null
+  -v "$CACHE":/cache seyalrun-rust-dev /cache/target/debug/zabbix-integration-service >/dev/null
 docker run -d --name sr-zbx-rs-b --network stack_seyalrun_net --env-file "$T/rsb.env" $UP $B $(upstream rs) -e BIND=0.0.0.0:8106 \
   -e MONITORING_SERVICES_JSON=/mon/services.json -v "$PWD/$TMPDIR_REPO/services-rs.json":/mon/services.json:ro \
-  -v sr-cache:/cache seyalrun-rust-dev /cache/target/debug/zabbix-integration-service >/dev/null
+  -v "$CACHE":/cache seyalrun-rust-dev /cache/target/debug/zabbix-integration-service >/dev/null
 for i in $(seq 40); do
   docker exec sr-zbx-py python -c "import httpx
 for h in ('sr-zbx-py','sr-zbx-py-b','sr-zbx-rs','sr-zbx-rs-b'): httpx.get('http://%s:8106/health'%h).raise_for_status()

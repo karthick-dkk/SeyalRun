@@ -1,0 +1,29 @@
+{
+ "name": "SCAP Security Guide",
+ "version": "0.1.83",
+ "source": "https://github.com/ComplianceAsCode/content/releases/download/v0.1.83/scap-security-guide-0.1.83.zip",
+ "source_sha256": "9537dee6d6a8e64d4869a5d6b3acb2ed0a2748230ac671c9800bc9304621fd03",
+ "license": "BSD-3-Clause",
+ "files": {
+  "ubuntu2204": {
+   "os": "ubuntu 22.04",
+   "sha256": "a05cf0130823a0b5a6f20057e56c056e470ed64168702a43aedeabe9f9eea24d",
+   "gz_sha256": "4c0c5999466c1b04f00e4b4d623e231c1b91518074a6aea09010be7b1a0216e7"
+  },
+  "ubuntu2404": {
+   "os": "ubuntu 24.04",
+   "sha256": "a194696d464e7a8c3249e1e16c27245a2a5b91a8922e1190c787aed59cfff346",
+   "gz_sha256": "cd3302572460d2baca7e0294d1ca102d885b8e46e266a238e14a75497217b3c1"
+  },
+  "debian12": {
+   "os": "debian 12",
+   "sha256": "784361b26e99c0ddcabbb53d254140f71240d4894c210947e009d058c00c5a45",
+   "gz_sha256": "ca28bc178c1022b1996800a5776b0272c922f017c714d9c7b7ce9474e830813a"
+  },
+  "debian13": {
+   "os": "debian 13",
+   "sha256": "2d00cd5e44f105379b402ef5f1088959a14909140687dbb017d8f6ea294af2c3",
+   "gz_sha256": "343639f9e5c4fb5f30f26e6c792c0c857e6335b09904ea94f132bd122e93f68f"
+  }
+ }
+}
