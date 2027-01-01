@@ -241,6 +241,10 @@ async def set_scope(key: str, payload: ScopeIn, request: Request, caller: Caller
         raise HTTPException(status_code=400, detail="group_ids must be host group ids")
     await _lock(session)
     before = sorted((await session.execute(select(ComplianceScope.group_id).where(ComplianceScope.framework == key))).scalars().all())
+    # A group already saved may have been deleted since; only a new id must exist.
+    if new := set(ids) - set(before):
+        if new - {str(g.get("id")) for g in await clients.host_groups()}:
+            raise HTTPException(status_code=400, detail="group_ids must be host group ids")
     await _audit(request, caller, "posture.compliance.scope", "compliance", key, {"framework": key, "before": before, "after": ids})
     await session.execute(delete(ComplianceScope).where(ComplianceScope.framework == key))
     session.add_all(ComplianceScope(framework=key, group_id=i, created_by=caller.user_id, created_by_name=caller.username) for i in ids)

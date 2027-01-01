@@ -613,6 +613,14 @@ async fn set_scope(c: &Ctx, key: &str, raw: &[u8]) -> Res<Response> {
     let mut before: Vec<String> =
         sqlx::query_scalar("SELECT group_id FROM posture_compliance_scopes WHERE framework=$1").bind(key).fetch_all(&mut *tx).await.db()?;
     before.sort();
+    // A group already saved may have been deleted since; only a new id must exist.
+    if ids.iter().any(|i| !before.contains(i)) {
+        let known = crate::clients::host_groups(&c.s).await?;
+        let known: BTreeSet<&str> = known.iter().filter_map(|g| g["id"].as_str()).collect();
+        if ids.iter().any(|i| !before.contains(i) && !known.contains(i.as_str())) {
+            return http(400, "group_ids must be host group ids");
+        }
+    }
     audit_critical(c, &caller, "posture.compliance.scope", "compliance", key, json!({"framework": key, "before": before, "after": ids})).await?;
     sqlx::query("DELETE FROM posture_compliance_scopes WHERE framework=$1").bind(key).execute(&mut *tx).await.db()?;
     for g in &ids {

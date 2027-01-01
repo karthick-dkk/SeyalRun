@@ -100,6 +100,7 @@ def test_module_switches_end_to_end():
         from fastapi import FastAPI
         from sqlalchemy import select
 
+        from libs.modules import MODULES
         from libs.servicetoken import mint
         from libs.servicetoken.signed import mint_signed
 
@@ -126,7 +127,7 @@ def test_module_switches_end_to_end():
                 url = "/api/v1/integrations/modules"
                 r = await c.get(url, headers=hdr())
                 rows = {m["key"]: m for m in r.json()["modules"]}
-                assert r.status_code == 200 and len(rows) == 8 and all(m["enabled"] for m in rows.values())
+                assert r.status_code == 200 and len(rows) == len(MODULES) and all(m["enabled"] for m in rows.values())
                 assert (await c.get("/api/v1/internal/modules", headers=hdr())).json() == {"disabled": []}
 
                 # Only a super admin; never without a service token.

@@ -60,7 +60,7 @@
             <li class="dim">Right-click host → Connect as user</li>
             <li class="dim">Ctrl+C/D sends signal to SSH</li>
             <li class="m-sep" />
-            <li class="dim">SeyalRun v2.0</li>
+            <li v-if="appVersion" class="dim">SeyalRun v{{ appVersion }}</li>
           </ul>
         </div>
       </nav>
@@ -113,7 +113,7 @@
 
           <li v-if="hostsError" class="hp-error">{{ hostsError }}</li>
           <li v-else-if="!hostsLoading && !filteredSeyalRunHosts.length" class="hp-empty">
-            {{ hostFilter ? 'No match' : 'No active hosts' }}
+            {{ hostFilter ? 'No match' : 'No hosts you can log in to. An access rule with a login is needed, for admins too.' }}
           </li>
         </ul>
       </aside>
@@ -334,6 +334,7 @@ import { useTerminalPanes, type Pane } from '@/composables/useTerminalPanes'
 import { useTerminalSession } from '@/composables/useTerminalSession'
 
 const auth = useAuthStore()
+const appVersion = import.meta.env.VITE_APP_VERSION as string | undefined
 
 // ── Types ────────────────────────────────────────────────────────────────
 

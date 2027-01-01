@@ -231,3 +231,13 @@ def test_everything_the_package_build_copies_is_tracked_by_git():
         if f.is_file() and "__pycache__" not in f.parts:
             rel = f.relative_to(ROOT).as_posix()
             assert rel in files, f"{rel} exists locally but is not tracked (ignored?)"
+
+
+def test_terminal_service_stops_before_the_recorder():
+    """Its last recordings are sent while it stops. systemd stops in the reverse of After=."""
+    text = (PKG / "gen-units.py").read_text()
+    gen = _load(PKG / "gen-units.py", "za_gen_units_after")
+    assert "{after}" in text
+    after = next(x for x in gen.render("terminal-service", 8103, "seyalrun").splitlines() if x.startswith("After="))
+    assert "seyalrun-recording-service.service" in after.split()
+    assert "terminal" not in gen.render("recording-service", 8104, "seyalrun").split("[Service]")[0].split("After=")[1].split("\n")[0]

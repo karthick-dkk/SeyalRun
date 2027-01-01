@@ -56,7 +56,7 @@ function remove(k: string) {
 .tag-editor-chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 22px; align-items: center; }
 .tag-chip {
   display: inline-flex; align-items: center; gap: 1px; padding: 1px 4px 1px 8px; border-radius: 999px;
-  font-size: 11.5px; font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px; font-family: var(--font-mono);
   background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info);
 }
 .tag-k { font-weight: 600; }

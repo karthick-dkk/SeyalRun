@@ -10,7 +10,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
 #     SEYALRUN_HOST=seyalrun.example.com \
-#     SEYALRUN_VERSION=4.3.0 \
+#     SEYALRUN_VERSION=4.3.1 \
 #     SEYALRUN_HTTP_PORT=8081 SEYALRUN_HTTPS_PORT=8443 \
 #     FRAME_ANCESTORS=https://zabbix.example.com \
 #     bash
@@ -535,6 +535,12 @@ ok "superadmin ready"
 
 # ── Step 8: bring the full stack up ───────────────────────────────────────────
 info "[8/8] Starting all services..."
+# On an upgrade, live sessions end here, before recording-service is replaced. From 4.3.1 on
+# terminal-service saves their recordings when it stops; an older one cannot.
+if "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx terminal-service; then
+  warn "Open terminal sessions end now. When upgrading from 4.3.0 or older, their recordings are not saved."
+  "${COMPOSE[@]}" stop terminal-service || warn "terminal-service did not stop cleanly; recordings of open sessions may be lost"
+fi
 "${COMPOSE[@]}" up -d
 info "Waiting for all services to be healthy..."
 for i in $(seq 1 30); do
@@ -589,7 +595,8 @@ case "\$cmd" in
   modules) shift; "\${COMPOSE[@]}" exec -T identity-service /identity-service modulesctl "\$@" ;;
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
-  update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;
+  # terminal-service first, so sessions that end are stored by the recorder of the same version.
+  update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" stop terminal-service && "\${COMPOSE[@]}" up -d ;;
   backup)  shift; exec bash ops/backup-db.sh "\$@" ;;
   # Without --yes this only checks the backup. The services are stopped for the
   # restore and started again whatever its outcome.

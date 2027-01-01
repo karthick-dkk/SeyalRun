@@ -96,16 +96,21 @@ let ws: WebSocket | null = null
 
 function focusTerm() { term?.focus() }
 
+// Set when the page is left. Loading goes on after that, and must not build a terminal or open a
+// connection that nothing would ever close.
+let gone = false
+
 onMounted(async () => {
   try {
     const { data } = await api.get(`/ssh/sessions/${sessionId}`)
     meta.value = data
   } catch { /* header just shows placeholders */ }
+  if (gone || !hostEl.value) return
 
   term = new Terminal({ fontSize: 13, theme: currentTheme.value, cursorBlink: false, scrollback: 5000 })
   fit = new FitAddon()
   term.loadAddon(fit)
-  term.open(hostEl.value!)
+  term.open(hostEl.value)
   fit.fit()
   window.addEventListener('resize', onResize)
 
@@ -128,6 +133,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  gone = true
   window.removeEventListener('resize', onResize)
   ws?.close()
   term?.dispose()

@@ -166,9 +166,10 @@ def test_grant_end_replays_the_login_decision():
 
 def test_session_loop_uses_the_deadline():
     src = TERMINAL.read_text()
-    loop = src[src.index("            while True:\n                ws_recv_task"):]
-    assert "deadline.step(" in loop[:3000]
-    assert 'sess.status = "expired"' in loop[:4000]
+    loop = src[src.index("async with asyncio.timeout(_LOOP_STUCK_SECONDS) as guard:"):]
+    assert "while True:" in loop[:900], "the whole loop runs under the guard"
+    assert "deadline.step(" in loop[:4000]
+    assert 'sess.status = "expired"' in loop[:5500]
     assert 'credential_id=sess.credential_id' in src, "the end asked for is this session's account"
     assert "if sess.elevation_used:" in src
     load = src[src.index("async def _load_deadline"):]

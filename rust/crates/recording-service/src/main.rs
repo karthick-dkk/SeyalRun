@@ -9,7 +9,7 @@ mod log;
 mod s3;
 
 use axum::{
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -39,6 +39,8 @@ struct Cfg {
     service_jwt_secret: String,
     /// Public half of api-gateway's key: X-User-* headers are trusted only when signed with it.
     gateway_signing_pub: String,
+    /// Public halves of the two services that may write or purge recordings.
+    caller_keys: std::collections::BTreeMap<String, String>,
     identity_url: String,
     terminal_url: String,
     retention_days: i64,
@@ -141,6 +143,29 @@ async fn require_service_token(
         .unwrap_or("");
     sr_servicetoken::verify(tok, SERVICE, &s.cfg.service_jwt_secret)
         .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "invalid service token"))?;
+    Ok(next.run(req).await)
+}
+
+/// Recordings are evidence: the shared service token is not enough to write or purge them.
+/// The one `allowed` service signs with its own Ed25519 key (Python: deps.signed_caller).
+async fn signed_caller(
+    State((s, allowed)): State<(S, &'static str)>,
+    req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let Some(key) = s.cfg.caller_keys.get(allowed) else {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "caller keys are not configured"));
+    };
+    let tok = req
+        .headers()
+        .get("x-caller-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|t| !t.is_empty())
+        .ok_or(ApiError(StatusCode::FORBIDDEN, "missing X-Caller-Token"))?;
+    let keys = std::collections::BTreeMap::from([(allowed.to_string(), key.clone())]);
+    let aud = sr_servicetoken::reader::read_audience(SERVICE);
+    sr_servicetoken::signed::verify_signed(tok, &[aud.as_str()], &keys, &[allowed])
+        .map_err(|_| ApiError(StatusCode::FORBIDDEN, "caller not accepted"))?;
     Ok(next.run(req).await)
 }
 
@@ -508,6 +533,9 @@ struct RecordingWrite {
     session: Option<Value>,
 }
 
+/// terminal-service trims a recording to 64 MiB (its RECORDING_MAX_BYTES); the rest is margin.
+const RECORDING_BODY_LIMIT: usize = 96 * 1024 * 1024;
+
 async fn write_recording(
     State(s): State<S>,
     Json(p): Json<RecordingWrite>,
@@ -692,19 +720,27 @@ fn app(state: S) -> Router {
         .route("/api/v1/recordings/:id", get(get_recording))
         .route("/api/v1/recordings/:id/frames", get(get_frames))
         .route_layer(middleware::from_fn(require_user));
+    let signed = |svc: &'static str| middleware::from_fn_with_state((state.clone(), svc), signed_caller);
     let internal = Router::new()
         .route(
             "/api/v1/internal/recordings/:session_id/verify",
             get(verify_recording),
         )
-        .route("/api/v1/internal/recordings", post(write_recording))
+        .route(
+            "/api/v1/internal/recordings",
+            // axum's own 2 MB refused every longer session, which then had no recording at all.
+            // Only terminal-service gets here (checked before the body is read).
+            post(write_recording)
+                .layer(DefaultBodyLimit::max(RECORDING_BODY_LIMIT))
+                .route_layer(signed("terminal-service")),
+        )
         .route(
             "/api/v1/internal/housekeeping/purge",
-            post(housekeeping_purge),
+            post(housekeeping_purge).route_layer(signed("automation-service")),
         )
         .route(
             "/api/v1/internal/housekeeping/tier",
-            post(housekeeping_tier),
+            post(housekeeping_tier).route_layer(signed("automation-service")),
         );
     let protected = public
         .merge(internal)
@@ -776,6 +812,7 @@ async fn main() {
         cfg: Cfg {
             service_jwt_secret: require("SERVICE_JWT_SECRET"),
             gateway_signing_pub: env("GATEWAY_SIGNING_PUB", ""),
+            caller_keys: sr_servicetoken::signed::public_keys_from_env(&["terminal-service", "automation-service"]),
             identity_url: env("IDENTITY_SERVICE_URL", "http://identity-service:8101"),
             terminal_url: env("TERMINAL_SERVICE_URL", "http://terminal-service:8103"),
             retention_days: env("RECORDING_RETENTION_DAYS", "90").parse().unwrap_or(90),
@@ -833,16 +870,25 @@ mod tests {
     // api-gateway's public key from the seeded vectors (rust/crates/sr-servicetoken/tests/vectors).
     const GW_PUB: &str = "MCowBQYDK2VwAyEAiojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=";
 
+    // Seeded caller keys from the same vectors.
+    const TERM_PRIV: &str = "MC4CAQAwBQYDK2VwBCIEIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD";
+    const TERM_PUB: &str = "MCowBQYDK2VwAyEA7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=";
+    const AUTO_PRIV: &str = "MC4CAQAwBQYDK2VwBCIEIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC";
+    const AUTO_PUB: &str = "MCowBQYDK2VwAyEAgTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=";
+
     fn state() -> S {
         let opts = PgConnectOptions::new()
             .host("127.0.0.1")
             .port(1)
             .database("x");
         Arc::new(AppState {
-            db: PgPoolOptions::new().connect_lazy_with(opts),
+            db: PgPoolOptions::new().acquire_timeout(std::time::Duration::from_secs(1)).connect_lazy_with(opts),
             cfg: Cfg {
                 service_jwt_secret: SECRET.into(),
                 gateway_signing_pub: GW_PUB.into(),
+                caller_keys: [("terminal-service", TERM_PUB), ("automation-service", AUTO_PUB)]
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .into(),
                 identity_url: String::new(),
                 terminal_url: String::new(),
                 retention_days: 90,
@@ -859,12 +905,20 @@ mod tests {
     }
 
     async fn call(path: &str, headers: &[(&str, String)]) -> (u16, String) {
-        let mut b = HttpRequest::builder().uri(path);
+        send("GET", path, headers).await
+    }
+
+    async fn send(method: &str, path: &str, headers: &[(&str, String)]) -> (u16, String) {
+        send_body(method, path, headers, Body::empty()).await
+    }
+
+    async fn send_body(method: &str, path: &str, headers: &[(&str, String)], body: Body) -> (u16, String) {
+        let mut b = HttpRequest::builder().method(method).uri(path);
         for (k, v) in headers {
             b = b.header(*k, v);
         }
         let resp = app(state())
-            .oneshot(b.body(Body::empty()).unwrap())
+            .oneshot(b.body(body).unwrap())
             .await
             .unwrap();
         let status = resp.status().as_u16();
@@ -953,5 +1007,50 @@ mod tests {
             .0,
             401
         );
+    }
+
+    /// Writing and purging recordings needs the one right service's own signature.
+    #[tokio::test]
+    async fn recording_writes_need_the_right_signed_caller() {
+        let signed = |iss: &str, key: &str, callee: &str| {
+            let (k, v) = sr_servicetoken::reader::read_header(iss, callee, key, None).unwrap().unwrap();
+            (k, v)
+        };
+        for (path, svc, key, other, other_key) in [
+            ("/api/v1/internal/recordings", "terminal-service", TERM_PRIV, "automation-service", AUTO_PRIV),
+            ("/api/v1/internal/housekeeping/purge", "automation-service", AUTO_PRIV, "terminal-service", TERM_PRIV),
+            ("/api/v1/internal/housekeeping/tier", "automation-service", AUTO_PRIV, "terminal-service", TERM_PRIV),
+        ] {
+            assert_eq!(send("POST", path, &[svc_token()]).await.0, 403, "{path}: shared token alone");
+            for bad in [
+                signed(other, other_key, SERVICE),
+                signed(svc, other_key, SERVICE),
+                signed(svc, key, "identity-service"),
+            ] {
+                assert_eq!(send("POST", path, &[svc_token(), bad]).await.0, 403, "{path}");
+            }
+            assert_eq!(send("POST", path, &[signed(svc, key, SERVICE)]).await.0, 401, "{path}: no service token");
+            // Accepted: the request reaches the handler (no body or no database there).
+            let st = send("POST", path, &[svc_token(), signed(svc, key, SERVICE)]).await.0;
+            assert!(![401, 403, 503].contains(&st), "{path}: {st}");
+        }
+    }
+
+    /// A long session is stored like a short one (this answered 413 above 2 MB).
+    #[tokio::test]
+    async fn a_large_recording_is_not_refused_for_its_size() {
+        let frames: Vec<Value> = (0..2000).map(|i| json!({"t": i, "d": "x".repeat(4096)})).collect();
+        let body = json!({"session_id": "s1", "frames": frames, "duration_seconds": 1.0}).to_string();
+        assert!(body.len() > 8_000_000);
+        let caller = sr_servicetoken::reader::read_header("terminal-service", SERVICE, TERM_PRIV, None).unwrap().unwrap();
+        let (st, answer) = send_body(
+            "POST",
+            "/api/v1/internal/recordings",
+            &[svc_token(), caller, ("content-type", "application/json".into())],
+            Body::from(body),
+        )
+        .await;
+        // read in full; there is no database here to store it in
+        assert_eq!(st, 500, "{answer}");
     }
 }

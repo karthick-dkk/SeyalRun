@@ -243,6 +243,84 @@ async fn handle(
 
 struct Abrupt;
 
+/// The longest one step of ending a session may wait for the browser or the host. The four of
+/// them and the 15 s recording upload fit into the 25 s a stopping service allows (main).
+const TEARDOWN_STEP: Duration = Duration::from_secs(2);
+
+/// The most one recording may take on its way to recording-service, which accepts 96 MiB (its
+/// RECORDING_BODY_LIMIT). Past it the oldest output goes: a trimmed recording, never a refused one.
+const RECORDING_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// A session's output for the recording, within a number of frames and of bytes.
+struct Frames {
+    kept: VecDeque<(f64, String)>,
+    bytes: usize,
+    max_frames: usize,
+    max_bytes: usize,
+}
+
+impl Frames {
+    fn new(max_frames: usize, max_bytes: usize) -> Self {
+        Frames { kept: VecDeque::new(), bytes: 0, max_frames, max_bytes }
+    }
+
+    /// What a frame adds to the request: its text as JSON (an escape character is 6 bytes) and
+    /// the rest of the object.
+    fn size(data: &str) -> usize {
+        serde_json::to_string(data).map_or(data.len() * 6, |j| j.len()) + 40
+    }
+
+    fn push(&mut self, t: f64, data: String) {
+        self.bytes += Self::size(&data);
+        self.kept.push_back((t, data));
+        while self.kept.len() > self.max_frames || self.bytes > self.max_bytes {
+            let Some((_, old)) = self.kept.pop_front() else { break };
+            self.bytes -= Self::size(&old);
+        }
+    }
+}
+
+/// The session loop turns at least every 15 s; its longest turn is the 30 s confirm wait and a
+/// few identity requests. A longer one is stuck on a browser or a host that stopped reading, and
+/// a stuck loop checks neither the end of access nor idleness: the session is ended.
+const LOOP_STUCK: Duration = Duration::from_secs(90);
+
+/// Returns when the loop has to be left wherever it is: a moment after a termination, or when
+/// it has not turned for `stuck`.
+async fn loop_overdue(terminate: &Event, turned: &Mutex<Instant>, stuck: Duration) {
+    loop {
+        tokio::select! {
+            _ = terminate.wait() => {
+                tokio::time::sleep(TEARDOWN_STEP).await;
+                return;
+            }
+            _ = tokio::time::sleep(stuck / 18) => {
+                if turned.lock().unwrap().elapsed() > stuck {
+                    tracing::warn!("session ended: the browser or the host stopped reading");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Counts a terminal handler from its start until it has ended AND its recording was sent;
+/// the service does not exit before that (main::save_and_end).
+struct Unsaved(S);
+
+impl Unsaved {
+    fn new(s: &S) -> Arc<Self> {
+        s.unsaved.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Arc::new(Unsaved(s.clone()))
+    }
+}
+
+impl Drop for Unsaved {
+    fn drop(&mut self) {
+        self.0.unsaved.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// `_claim_terminate_event` / `_release_terminate_event`: the handler's hold on its session's
 /// terminate event, taken BEFORE the session row is read and given back when the handler ends,
 /// however it ends. A second connection to the same session shares the first one's event rather
@@ -329,6 +407,7 @@ async fn session(
     // (DELETE, terminate-by-user on deactivation) that lands at any point of the connect finds an
     // event to set. Registered only once the shell was about to start, such a kill found nothing,
     // and the handler then wrote status back to "active" over it.
+    let unsaved = Unsaved::new(s);
     let mut hold = EventHold::claim(s, sid);
     let terminate_event = hold.event.clone();
     let mut sess: Sess = match db::get(&s.db, sid).await {
@@ -601,7 +680,7 @@ async fn session(
 
     // The shell. Everything from here runs under the teardown below.
     let t0 = Instant::now();
-    let frames: Arc<Mutex<VecDeque<(f64, String)>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let frames = Arc::new(Mutex::new(Frames::new(cfg.recording_max_frames, RECORDING_MAX_BYTES)));
     let mut total_frames_seen: usize;
     let mut registered_control = false;
 
@@ -709,8 +788,10 @@ async fn session(
         let mut last_input = Instant::now();
         let idle_limit = cfg.idle_timeout_seconds;
 
-        let end: Result<(), Boom> = async {
+        let turned = Mutex::new(Instant::now());
+        let serve = async {
             loop {
+                *turned.lock().unwrap() = Instant::now();
                 let ev = tokio::select! {
                     biased;
                     _ = terminate_event.wait() => Ev::Terminate,
@@ -737,9 +818,9 @@ async fn session(
                             tracing::info!(until = db::iso(&until).as_str(), "session access ending soon");
                         }
                         Some(Verdict::Expire) => {
-                            let _ = out.out("\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n").await;
-                            tracing::info!("session access expired");
                             sess.status = "expired".into();
+                            tracing::info!("session access expired");
+                            let _ = tokio::time::timeout(TEARDOWN_STEP, out.out("\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n")).await;
                             reader_h.abort();
                             return Ok(());
                         }
@@ -750,10 +831,10 @@ async fn session(
                 match ev {
                     Ev::Timeout => {
                         if idle_limit != 0 && last_input.elapsed().as_secs_f64() > idle_limit as f64 {
-                            let _ = out.out(&format!(
+                            let _ = tokio::time::timeout(TEARDOWN_STEP, out.out(&format!(
                                 "\r\n\x1b[33m── Disconnected after {} min of inactivity ──\x1b[0m\r\n",
                                 idle_limit.div_euclid(60)
-                            )).await;
+                            ))).await;
                             tracing::info!(idle_s = idle_limit, "session idle-timeout");
                             reader_h.abort();
                             return Ok(());
@@ -927,14 +1008,21 @@ async fn session(
                     Ev::Ws(Some(Ok(_))) => continue,
                 }
             }
-        }
-        .await;
+        };
+        // The loop sees a termination only between two frames. A browser that stopped reading, or
+        // the 30 s confirm wait, would hold it back, and with it the recording of a service that
+        // is stopping: after a moment the loop is left wherever it is.
+        let end: Result<(), Boom> = tokio::select! {
+            r = serve => r,
+            _ = loop_overdue(&terminate_event, &turned, LOOP_STUCK) => Ok(()),
+        };
+        reader_h.abort();
         if end.is_err() {
             tracing::error!(session_id = sid, "terminal handler error");
         }
     };
     run.await;
-    total_frames_seen = frames.lock().unwrap().len();
+    total_frames_seen = frames.lock().unwrap().kept.len();
     let _ = &mut total_frames_seen;
 
     // ---- teardown (the `finally` of the Python handler)
@@ -946,10 +1034,16 @@ async fn session(
         r.abort();
     }
     if let Some(w) = channel_for_close.take() {
-        let _ = w.close().await;
+        let _ = tokio::time::timeout(TEARDOWN_STEP, w.close()).await;
     }
-    conn.close().await;
-    out.close(1000).await;
+    // Neither the host nor the browser can hold the teardown back.
+    // (the disconnect itself goes on in its own task when it takes longer).
+    let closing = tokio::spawn({
+        let conn = conn.clone();
+        async move { conn.close().await }
+    });
+    let _ = tokio::time::timeout(TEARDOWN_STEP, closing).await;
+    let _ = tokio::time::timeout(TEARDOWN_STEP, out.close(1000)).await;
 
     let duration = t0.elapsed().as_secs_f64();
     let terminated = terminate_event.is_set();
@@ -968,18 +1062,19 @@ async fn session(
     if sess.ended_at.is_none() {
         sess.ended_at = Some(now);
     }
-    if last {
-        let _ = db::save_end(&s.db, &sess.id, &sess.status, sess.ended_at, error_changed.as_deref()).await;
-    }
-
-    let recorded: Vec<(f64, String)> = frames.lock().unwrap().iter().cloned().collect();
+    let recorded: Vec<(f64, String)> = frames.lock().unwrap().kept.iter().cloned().collect();
     if !recorded.is_empty() {
         let s2 = s.clone();
         let (sid2, info) = (sid.to_string(), sess.info());
         let rec = recorded.clone();
+        let unsaved = unsaved.clone();
         tokio::spawn(async move {
             post_recording(&s2, &sid2, &rec, duration, info).await;
+            drop(unsaved);
         });
+    }
+    if last {
+        let _ = db::save_end(&s.db, &sess.id, &sess.status, sess.ended_at, error_changed.as_deref()).await;
     }
     let access_until = if sess.status == "expired" {
         deadline.as_ref().and_then(|d| d.until).map(|u| db::iso(&u))
@@ -1166,16 +1261,23 @@ async fn post_recording(s: &S, sid: &str, frames: &[(f64, String)], duration: f6
         .collect();
     let body = json!({"session_id": sid, "frames": fr,
                       "duration_seconds": (duration * 100.0).round() / 100.0, "session": info});
-    let r = s
+    let mut rb = s
         .http
         .post(format!("{}/api/v1/internal/recordings", s.cfg.recording_url))
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
         .header("X-Service-Token", up::service_token(s, "recording-service", None))
-        .json(&body)
-        .send()
-        .await;
-    if let Err(e) = r {
-        tracing::warn!(session_id = sid, error = %e, "recording post failed");
+        .json(&body);
+    if let Ok(Some((k, v))) =
+        sr_servicetoken::reader::read_header(crate::SERVICE, "recording-service", &s.cfg.terminal_signing_key, None)
+    {
+        rb = rb.header(k, v);
+    }
+    match rb.send().await {
+        Ok(r) if r.status().as_u16() >= 400 => {
+            tracing::error!(session_id = sid, status = r.status().as_u16(), "recording was refused");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(session_id = sid, error = %e, "recording post failed"),
     }
 }
 
@@ -1186,7 +1288,7 @@ async fn from_ssh(
     mut rd: russh::ChannelReadHalf,
     wr: Arc<ChannelWriteHalf<Msg>>,
     out: Arc<WsOut>,
-    frames: Arc<Mutex<VecDeque<(f64, String)>>>,
+    frames: Arc<Mutex<Frames>>,
     t0: Instant,
     ws_send_failed: Arc<std::sync::atomic::AtomicBool>,
     sid: String,
@@ -1194,7 +1296,6 @@ async fn from_ssh(
     username: String,
     host_id: String,
 ) {
-    let max_frames = s.cfg.recording_max_frames;
     let mut carry: Vec<u8> = vec![];
     // the last characters of the previous chunk, so a ZMODEM header split across reads is still seen
     let mut tail = String::new();
@@ -1233,12 +1334,8 @@ async fn from_ssh(
             }
             tail = window.chars().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
             {
-                let mut f = frames.lock().unwrap();
                 let t = (t0.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
-                f.push_back((t, data.clone()));
-                if f.len() > max_frames {
-                    f.pop_front();
-                }
+                frames.lock().unwrap().push(t, data.clone());
             }
             if !out.out(&data).await {
                 tracing::error!(session = &sid[..sid.len().min(8)], "from_ssh: WS send failed — browser connection likely dropped");
@@ -1293,6 +1390,46 @@ fn _types(_: Map<String, Value>, _: DateTime<Utc>, _: &dyn Fn(&Value) -> bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stuck_loop_is_left_and_a_turning_one_is_not() {
+        let (ev, turned) = (Event::new(), Mutex::new(Instant::now()));
+        let ms = Duration::from_millis;
+        let beat = async {
+            for _ in 0..20 {
+                tokio::time::sleep(ms(50)).await;
+                *turned.lock().unwrap() = Instant::now();
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = beat => {}
+            _ = loop_overdue(&ev, &turned, ms(500)) => panic!("a turning loop was left"),
+        }
+        // no more turns: nobody terminates it, and it is left all the same
+        tokio::time::timeout(ms(3000), loop_overdue(&ev, &turned, ms(500))).await.expect("stuck");
+        // a termination does not wait for `stuck`
+        ev.set();
+        tokio::time::timeout(ms(4000), loop_overdue(&ev, &turned, Duration::from_secs(900))).await.expect("terminated");
+    }
+
+    #[test]
+    fn a_recording_past_its_budget_loses_the_oldest_output_only() {
+        let mut f = Frames::new(1000, 10_000);
+        for i in 0..50 {
+            f.push(i as f64, "\u{1b}".repeat(100)); // 600 bytes each as JSON
+        }
+        let sent: Vec<Value> = f.kept.iter().map(|(t, d)| json!({"t": t, "d": d})).collect();
+        let size = Value::Array(sent).to_string().len();
+        assert!(size <= 10_000 && size > 8_000, "{size}");
+        assert_eq!(f.kept.back().unwrap().0, 49.0);
+        let mut f = Frames::new(3, 10_000);
+        (0..5).for_each(|i| f.push(i as f64, "x".into()));
+        assert_eq!(f.kept.iter().map(|k| k.0).collect::<Vec<_>>(), [2.0, 3.0, 4.0]);
+        assert_eq!(f.bytes, 3 * Frames::size("x"));
+    }
+
     fn src() -> &'static str {
         let s = include_str!("term.rs");
         &s[..s.find("#[cfg(test)]").unwrap()]

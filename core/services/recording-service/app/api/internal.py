@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..database import get_session
-from ..deps import require_service_token
+from ..deps import require_service_token, signed_caller
 from ..models import ZARecording
 from ..retention import purge_expired
 from .. import storage
@@ -81,7 +81,7 @@ class RecordingWrite(BaseModel):
     session: dict | None = None
 
 
-@router.post("/recordings", status_code=status.HTTP_201_CREATED)
+@router.post("/recordings", status_code=status.HTTP_201_CREATED, dependencies=[Depends(signed_caller("terminal-service"))])
 async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(get_session)):
     """Upsert recording for a session (terminal-service posts this on session close)."""
     result = await db.execute(select(ZARecording).where(ZARecording.session_id == payload.session_id))
@@ -127,13 +127,13 @@ async def write_recording(payload: RecordingWrite, db: AsyncSession = Depends(ge
         return {"id": rec.id, "created": True}
 
 
-@router.post("/housekeeping/purge")
+@router.post("/housekeeping/purge", dependencies=[Depends(signed_caller("automation-service"))])
 async def housekeeping_purge(db: AsyncSession = Depends(get_session)):
     """Purge recordings older than RECORDING_RETENTION_DAYS (keeps the audit row; deletes tiered S3 objects)."""
     return {"purged": await purge_expired(db, get_settings())}
 
 
-@router.post("/housekeeping/tier")
+@router.post("/housekeeping/tier", dependencies=[Depends(signed_caller("automation-service"))])
 async def housekeeping_tier(db: AsyncSession = Depends(get_session)):
     """Move local recordings older than RECORDING_TIER_AFTER_DAYS to S3 (no-op if S3 unconfigured)."""
     settings = get_settings()

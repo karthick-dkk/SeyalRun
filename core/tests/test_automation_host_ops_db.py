@@ -20,7 +20,7 @@ if not os.environ.get("POSTURE_TEST_DB_HOST"):
     pytest.skip("POSTURE_TEST_DB_HOST not set (opt-in DB test)", allow_module_level=True)
 for _mod in ("fastapi", "sqlalchemy", "asyncpg", "httpx", "redis"):
     pytest.importorskip(_mod)
-from gwsign import SignedTransport  # noqa: E402
+from gwsign import SignedTransport, automation_caller  # noqa: E402
 
 CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/automation-service"
@@ -88,6 +88,15 @@ def run_case(svc, monkeypatch, body):
         for mod in (svc.internal, svc.runs, svc.templates):
             if hasattr(mod, "any_production_hosts"):
                 monkeypatch.setattr(mod, "any_production_hosts", prod)
+        # Who may reach which host is identity-service's answer, tested in test_security_review_h2_h3.py.
+        # These cases are about approvals, so everyone here holds the host grants.
+        async def granted(*a, **kw):
+            return None
+        authz = importlib.import_module("app._run_authz")
+        for mod in (authz, svc.internal, svc.runs, svc.templates, svc.schedules, svc.scheduler):
+            for name in ("authorize_run", "authorize_people"):
+                if hasattr(mod, name):
+                    monkeypatch.setattr(mod, name, granted)
         monkeypatch.setattr(svc.runner, "_execute", execute)
         monkeypatch.setattr(svc.audit, "log_action", log_action)
         app = FastAPI()
@@ -97,7 +106,10 @@ def run_case(svc, monkeypatch, body):
             app.include_router(r, prefix="/api/v1")
         async with httpx.AsyncClient(transport=SignedTransport(app=app), base_url="http://t") as c:
             async def call(method, path, *, uid="alice", role="admin", code=None, **body):
+                starts_run = (method, path) == ("POST", "/internal/job-runs")       # only these two callers may
+                signed = automation_caller("zabbix-integration-service" if starts_run else "posture-service")
                 r = await c.request(method, "/api/v1" + path, json=body or None, headers={
+                    **(signed if path.startswith("/internal/") else {}),
                     "X-Service-Token": mint("posture-service", "automation-service", SECRET), "X-User-Id": uid,
                     "X-User-Name": uid, "X-User-Role": role, "X-User-Real-Role": role})
                 assert code is None or r.status_code == code, (method, path, r.status_code, r.text[:400])

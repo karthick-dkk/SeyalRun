@@ -154,6 +154,10 @@ function fmtTime(iso: string | null): string {
   return new Date(iso).toLocaleTimeString()
 }
 
+// Set when the page is left. Loading goes on after that, and must not build a terminal or open a
+// connection that nothing would ever close.
+let gone = false
+
 onMounted(async () => {
   try {
     const [metaResp, framesResp] = await Promise.all([
@@ -184,7 +188,7 @@ onMounted(async () => {
   await nextTick()
   await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 
-  if (!termRef.value) return
+  if (gone || !termRef.value) return
   term = new Terminal({
     theme: {
       background: '#0d1117', foreground: '#e6edf3',
@@ -210,6 +214,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  gone = true
   if (rafId) cancelAnimationFrame(rafId)
   term?.dispose()
 })

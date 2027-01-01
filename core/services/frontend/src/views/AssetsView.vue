@@ -5,7 +5,7 @@
       <!-- ── Page header ──────────────────────────────────────────────────── -->
       <div class="page-header" style="align-items:flex-start">
         <div>
-          <div class="page-title">Assets</div>
+          <h1 class="h1">Assets</h1>
           <div class="page-subtitle">{{ filtered.length }} of {{ hosts.length }} host{{ hosts.length === 1 ? '' : 's' }}</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">

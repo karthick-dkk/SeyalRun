@@ -220,13 +220,9 @@ pub struct Conn {
 
 impl Conn {
     pub async fn close(&self) {
-        let _ = self
-            .handle
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await;
-        for h in &self.hops {
-            let _ = h.disconnect(russh::Disconnect::ByApplication, "", "en").await;
-        }
+        // each on its own: one that hangs must not keep the others open
+        let all = std::iter::once(&self.handle).chain(&self.hops);
+        futures_util::future::join_all(all.map(|h| h.disconnect(russh::Disconnect::ByApplication, "", "en"))).await;
     }
 }
 

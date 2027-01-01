@@ -31,13 +31,14 @@ for k, v in {"DB_ENGINE": "postgres", "DB_PASSWORD": "x", "SERVICE_JWT_SECRET": 
              "REDIS_URL": "redis://x:6379/0"}.items():
     os.environ.setdefault(k, v)
 sys.path.insert(0, root); sys.path.insert(0, f"{root}/services/automation-service")
-from fastapi.routing import APIRoute
+from fastapi.routing import iter_route_contexts
 app = importlib.import_module("app.main").app
 def calls(d, acc):
     for x in d.dependencies:
         acc.append(getattr(x.call, "__name__", "")); calls(x, acc)
     return acc
-print(json.dumps([[r.path, sorted(r.methods), calls(r.dependant, [])] for r in app.routes if isinstance(r, APIRoute)]))
+print(json.dumps([[r.path, sorted(r.methods), calls(r.dependant, [])] 
+                  for r in iter_route_contexts(app.routes) if getattr(r, "dependant", None) is not None and r.methods]))
 '''
 
 

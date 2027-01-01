@@ -120,6 +120,7 @@ services:
   terminal-service:
     image: ${DOCKERHUB_NAMESPACE:-karthickdk02}/seyalrun-terminal-service:${SEYALRUN_VERSION:-latest}
     restart: unless-stopped
+    stop_grace_period: 30s   # live sessions end and their recordings are saved (25 s at most)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: .env
@@ -152,6 +153,8 @@ services:
     tmpfs:
       - /tmp
     depends_on:
+      recording-service:          # so that it stops after this one
+        condition: service_started
       identity-service:
         condition: service_healthy
       inventory-service:

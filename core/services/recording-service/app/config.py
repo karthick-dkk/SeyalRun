@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Public half of api-gateway's key: X-User-* headers are trusted only when
     # signed with it (libs/servicetoken/gateway.py). Empty = user requests refused.
     gateway_signing_pub: str = ""
+    # Public halves of the two services that may write or purge recordings (deps.py).
+    terminal_signing_pub: str = ""
+    automation_signing_pub: str = ""
     identity_service_url: str = "http://identity-service:8101"
     terminal_service_url: str = "http://terminal-service:8103"
     inventory_service_url: str = "http://inventory-service:8102"

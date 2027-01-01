@@ -1,69 +1,78 @@
 <template>
+  <p class="ht-intro">
+    Access rules on a group also cover the groups below it. Viewers can see a group's hosts, but cannot log in,
+    transfer files or reveal credentials.
+  </p>
+  <div v-if="error" class="ht-error ht-banner" role="alert">{{ error }}</div>
   <div class="ht">
-    <div class="card ht-tree">
-      <div class="card-header">
-        Host tree
-        <button class="btn btn-primary btn-sm" type="button" @click="openCreate(null)">+ Group</button>
+    <section class="card ht-tree" aria-label="Host groups">
+      <div class="ht-bar">
+        <input v-model="filter" class="input" type="search" placeholder="Filter groups" aria-label="Filter groups" />
+        <button class="btn btn-primary" type="button" @click="openCreate(null)">New group</button>
       </div>
-      <p class="ht-help text-muted-sm">
-        Host groups nested as a tree. An access rule on a group also covers every group below it.
-        Viewers of a node can <b>see</b> its hosts — they cannot log in, transfer files or reveal credentials.
-      </p>
-      <div v-if="error" class="ht-error" role="alert">{{ error }}</div>
       <div v-if="loading && !groups.length" class="empty-cell">Loading…</div>
-      <div v-else-if="!groups.length" class="empty-cell">No host groups yet.</div>
-      <ul v-else class="ht-list" role="tree">
-        <li v-for="row in visibleRows" :key="row.g.id" role="treeitem" :aria-expanded="row.hasKids ? !collapsed.has(row.g.id) : undefined"
-          :aria-selected="selectedId === row.g.id">
-          <div class="ht-row" :class="{ on: selectedId === row.g.id }" :style="{ paddingLeft: 10 + row.depth * 18 + 'px' }" @click="selectedId = row.g.id">
-            <button v-if="row.hasKids" class="ht-twisty" type="button" :aria-label="collapsed.has(row.g.id) ? 'Expand' : 'Collapse'"
-              @click.stop="toggle(row.g.id)">{{ collapsed.has(row.g.id) ? '▸' : '▾' }}</button>
-            <span v-else class="ht-twisty ht-leaf">·</span>
-            <span class="ht-name">{{ row.g.name }}</span>
-            <span v-if="Object.keys(row.g.tags || {}).length" class="badge badge-gray" :title="tagTitle(row.g)">🏷 {{ Object.keys(row.g.tags || {}).length }}</span>
-            <span class="text-muted-sm">{{ directHosts(row.g.id) }} host{{ directHosts(row.g.id) === 1 ? '' : 's' }}</span>
-            <span v-if="viewersOf(row.g.id).length" class="badge badge-blue" :title="`${viewersOf(row.g.id).length} viewer(s)`">👁 {{ viewersOf(row.g.id).length }}</span>
-          </div>
-        </li>
-      </ul>
-    </div>
+      <div v-else-if="!groups.length" class="empty-state"><b>No host groups yet</b>Create one to organise hosts and the access to them.</div>
+      <div v-else-if="!visibleRows.length" class="empty-state"><b>No group matches "{{ filter.trim() }}"</b></div>
+      <template v-else>
+        <div class="ht-cols ht-head" aria-hidden="true"><span>Group</span><span>Tags</span><span>Viewers</span><span>Hosts</span></div>
+        <ul class="ht-list" role="tree" aria-label="Host groups">
+          <li v-for="row in visibleRows" :key="row.g.id" role="treeitem" :aria-level="row.depth + 1"
+            :aria-expanded="row.hasKids ? isExpanded(row.g.id) : undefined" :aria-selected="selectedId === row.g.id">
+            <div class="ht-cols ht-row" :class="{ on: selectedId === row.g.id }" @click="selectedId = row.g.id">
+              <span class="ht-cell" :style="{ paddingLeft: row.depth * 18 + 'px' }">
+                <button v-if="row.hasKids" class="ht-twisty" type="button" :disabled="!!filter.trim()"
+                  :aria-label="(isExpanded(row.g.id) ? 'Collapse ' : 'Expand ') + row.g.name" @click.stop="toggle(row.g.id)">
+                  <svg :class="{ open: isExpanded(row.g.id) }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                </button>
+                <span v-else-if="nested" class="ht-twisty" />
+                <svg class="ht-folder" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2.2 2.5h8.2A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" /></svg>
+                <button class="ht-name" type="button" :title="pathLabel(row.g)">{{ row.g.name }}</button>
+              </span>
+              <span class="ht-num" :class="{ zero: !tagCount(row.g) }" :title="tagTitle(row.g) || undefined" :aria-label="`${tagCount(row.g)} tags`">{{ tagCount(row.g) || '–' }}</span>
+              <span class="ht-num" :class="{ zero: !viewersOf(row.g.id).length }" :aria-label="`${viewersOf(row.g.id).length} viewers`">{{ viewersOf(row.g.id).length || '–' }}</span>
+              <span class="ht-num" :class="{ zero: !directHosts(row.g.id) }" :aria-label="`${directHosts(row.g.id)} hosts`">{{ directHosts(row.g.id) || '–' }}</span>
+            </div>
+          </li>
+        </ul>
+      </template>
+    </section>
 
     <div v-if="selected" class="card ht-detail">
-      <div class="card-header">
-        {{ selected.name }}
-        <div class="form-actions">
-          <button class="btn btn-sm" type="button" @click="openCreate(selected.id)">+ Child group</button>
+      <div class="ht-dhead">
+        <div class="ht-dtitle">
+          <h2 class="ct">{{ selected.name }}</h2>
+          <div class="ht-sub">{{ hostsLine(selected.id) }}</div>
+        </div>
+        <div class="ht-inline">
+          <button class="btn btn-sm" type="button" @click="openCreate(selected.id)">Add subgroup</button>
           <button class="btn btn-sm btn-danger-outline" type="button" :disabled="busy" @click="removeGroup(selected)">Delete</button>
         </div>
       </div>
       <div class="card-body">
         <div class="form-group">
-          <label class="form-label" for="ht-parent">Parent</label>
+          <label class="form-label" for="ht-parent">Parent group</label>
           <div class="ht-inline">
             <select id="ht-parent" v-model="parentDraft" class="input">
-              <option value="">— none (top level) —</option>
+              <option value="">None (top level)</option>
               <option v-for="p in parentChoices" :key="p.id" :value="p.id">{{ p.label }}</option>
             </select>
-            <button class="btn btn-primary btn-sm" type="button" :disabled="busy || parentDraft === (selected.parent_id || '')" @click="saveParent">Move</button>
+            <button class="btn" type="button" :disabled="busy || parentDraft === (selected.parent_id || '')" @click="saveParent">Move</button>
           </div>
         </div>
-        <p class="text-muted-sm">
-          {{ directHosts(selected.id) }} host(s) in this group · {{ subtreeHosts(selected.id) }} host(s) including groups below it.
-        </p>
-
-        <div class="ht-section">Tags <span class="text-muted-sm">(apply to this group's hosts and every group below)</span></div>
+        <h3 class="ht-section">Tags</h3>
+        <p class="ht-note">Apply to this group's hosts and to every group below it.</p>
         <TagEditor v-model="tagsDraft" :disabled="busy" />
         <p v-if="Object.keys(inheritedTags.tags).length" class="text-muted-sm ht-inherited">
           Inherited from above:
           <TagChips :tags="inheritedTags.tags" :sources="inheritedTags.sources" :group-names="groupNames" show-source />
           <br />A tag set here, or on a host, overrides an inherited one with the same key.
         </p>
-        <div class="ht-inline ht-add">
-          <button class="btn btn-primary btn-sm" type="button" :disabled="busy || !tagsDirty" @click="saveTags">Save tags</button>
-          <button v-if="tagsDirty" class="btn btn-sm" type="button" :disabled="busy" @click="tagsDraft = { ...(selected.tags || {}) }">Discard</button>
+        <div v-if="tagsDirty" class="ht-inline ht-add">
+          <button class="btn btn-primary btn-sm" type="button" :disabled="busy" @click="saveTags">Save tags</button>
+          <button class="btn btn-sm" type="button" :disabled="busy" @click="tagsDraft = { ...(selected.tags || {}) }">Discard</button>
         </div>
 
-        <div class="ht-section">Viewers <span class="text-muted-sm">(see hosts only)</span></div>
+        <h3 class="ht-section">Viewers</h3>
         <table v-if="viewersOf(selected.id).length" class="table">
           <tbody>
             <tr v-for="v in viewersOf(selected.id)" :key="v.id">
@@ -75,9 +84,9 @@
             </tr>
           </tbody>
         </table>
-        <div v-else class="text-muted-sm ht-none">Nobody views this node directly.</div>
+        <div v-else class="text-muted-sm ht-none">No viewers on this group.</div>
         <p v-if="inheritedViewers.length" class="text-muted-sm">
-          Also visible to viewers of a parent: {{ inheritedViewers.join(', ') }}
+          Viewers from a parent group: {{ inheritedViewers.join(', ') }}
         </p>
 
         <div class="ht-inline ht-add">
@@ -89,20 +98,21 @@
             <option value="">Choose…</option>
             <option v-for="o in addChoices" :key="o.id" :value="o.id">{{ o.label }}</option>
           </select>
-          <button class="btn btn-primary btn-sm" type="button" :disabled="busy || !addId" @click="addViewer">Add viewer</button>
+          <button class="btn" type="button" :disabled="busy || !addId" @click="addViewer">Add viewer</button>
         </div>
       </div>
     </div>
-    <div v-else-if="groups.length" class="card ht-detail empty-cell">Select a group to manage it.</div>
 
     <div class="card ht-tagviewers">
-      <div class="card-header">Viewers by tag</div>
-      <p class="ht-help text-muted-sm">
-        See every host whose tags (its own or inherited from its groups) match a selector — pairs separated by commas
-        must all match, e.g. <code>env=prod,app=payments</code>. View only, like tree viewers.
-      </p>
+      <div class="ht-dhead">
+        <div class="ht-dtitle">
+          <h2 class="ct">Viewers by tag</h2>
+          <div class="ht-sub">Let someone see every host that carries all the tags you enter, wherever it sits in the tree.</div>
+        </div>
+      </div>
       <div class="card-body">
         <table v-if="tagViewers.length" class="table">
+          <thead><tr><th>Tags</th><th>Viewer</th><th>Matches</th><th aria-label="Actions"></th></tr></thead>
           <tbody>
             <tr v-for="v in tagViewers" :key="v.id">
               <td><TagChips :tags="selectorTags(v.tag_selector || '')" /></td>
@@ -110,7 +120,7 @@
                 <span class="badge" :class="v.user_id ? 'badge-gray' : 'badge-blue'">{{ v.user_id ? 'User' : 'Group' }}</span>
                 {{ v.user_id ? userName(v.user_id) : groupName(v.user_group_id) }}
               </td>
-              <td class="text-muted-sm">{{ matchingHosts(v.tag_selector || '') }} host(s)</td>
+              <td class="text-muted-sm">{{ plural(matchingHosts(v.tag_selector || ''), 'host') }}</td>
               <td class="ht-right"><button class="btn btn-sm" type="button" :disabled="busy" @click="removeViewer(v)">Remove</button></td>
             </tr>
           </tbody>
@@ -126,11 +136,11 @@
             <option value="">Choose…</option>
             <option v-for="o in principalChoices(tagKind)" :key="o.id" :value="o.id">{{ o.label }}</option>
           </select>
-          <button class="btn btn-primary btn-sm" type="button" :disabled="busy || !tagWho || !!tagSelParsed.error" @click="addTagViewer">Add</button>
+          <button class="btn" type="button" :disabled="busy || !tagWho || !!tagSelParsed.error" @click="addTagViewer">Add viewer</button>
         </div>
         <div v-if="tagSel.trim()" class="text-muted-sm ht-add">
           <span v-if="tagSelParsed.error" class="ht-error-inline">{{ tagSelParsed.error }}</span>
-          <span v-else>Matches {{ matchingHosts(tagSelParsed.canonical) }} host(s) now.</span>
+          <span v-else>Matches {{ plural(matchingHosts(tagSelParsed.canonical), 'host') }} now.</span>
         </div>
       </div>
     </div>
@@ -146,7 +156,7 @@
           <div class="form-group">
             <label class="form-label" for="ht-new-parent">Parent</label>
             <select id="ht-new-parent" v-model="createForm.parent_id" class="input">
-              <option value="">— none (top level) —</option>
+              <option value="">None (top level)</option>
               <option v-for="p in allChoices" :key="p.id" :value="p.id">{{ p.label }}</option>
             </select>
           </div>
@@ -187,6 +197,7 @@ const busy = ref(false)
 const error = ref('')
 const selectedId = ref<string | null>(null)
 const collapsed = reactive(new Set<string>())
+const filter = ref('')
 const parentDraft = ref('')
 const addKind = ref<'user' | 'group'>('user')
 const addId = ref('')
@@ -223,17 +234,32 @@ function descendantsOf(id: string): Set<string> {
   return out
 }
 
-/** Depth-first rows; a collapsed node hides its subtree. Cycle-safe. */
+/** While filtering: the groups whose name matches, plus their ancestors so each keeps its place. */
+const kept = computed(() => {
+  const q = filter.value.trim().toLowerCase()
+  if (!q) return null
+  const out = new Set<string>()
+  for (const g of groups.value) {
+    if (!g.name.toLowerCase().includes(q)) continue
+    let cur: Group | undefined = g
+    while (cur && !out.has(cur.id)) { out.add(cur.id); cur = cur.parent_id ? byId.value.get(cur.parent_id) : undefined }
+  }
+  return out
+})
+const nested = computed(() => groups.value.some(g => g.parent_id && byId.value.has(g.parent_id)))
+const isExpanded = (id: string) => !!kept.value || !collapsed.has(id)
+
+/** Depth-first rows; a collapsed node hides its subtree, except while filtering. Cycle-safe. */
 const visibleRows = computed(() => {
   const rows: { g: Group; depth: number; hasKids: boolean }[] = []
   const seen = new Set<string>()
   const walk = (parent: string, depth: number) => {
     for (const g of kids.value.get(parent) || []) {
-      if (seen.has(g.id)) continue
+      if (seen.has(g.id) || (kept.value && !kept.value.has(g.id))) continue
       seen.add(g.id)
-      const hasKids = (kids.value.get(g.id) || []).length > 0
+      const hasKids = (kids.value.get(g.id) || []).some(k => !kept.value || kept.value.has(k.id))
       rows.push({ g, depth, hasKids })
-      if (hasKids && !collapsed.has(g.id)) walk(g.id, depth + 1)
+      if (hasKids && isExpanded(g.id)) walk(g.id, depth + 1)
     }
   }
   walk('', 0)
@@ -299,6 +325,12 @@ function subtreeHosts(gid: string): number {
   const all = descendantsOf(gid)
   return hosts.value.filter(h => (h.group_ids || []).some((x: string) => all.has(x))).length
 }
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+function hostsLine(gid: string): string {
+  const own = directHosts(gid), all = subtreeHosts(gid)
+  return (kids.value.get(gid) || []).length ? `${plural(own, 'host')} in this group, ${all} with its subgroups` : plural(own, 'host')
+}
+const tagCount = (g: Group) => Object.keys(g.tags || {}).length
 const viewersOf = (gid: string) => viewers.value.filter(v => v.host_group_id === gid)
 const userName = (id: string | null) => users.value.find(u => u.id === id)?.username || id || '—'
 const groupName = (id: string | null) => userGroups.value.find(g => g.id === id)?.name || id || '—'
@@ -348,7 +380,7 @@ async function load() {
     hosts.value = h.data || []
     users.value = u.data || []
     userGroups.value = ug.data || []
-    if (selectedId.value && !byId.value.has(selectedId.value)) selectedId.value = null
+    if (!selectedId.value || !byId.value.has(selectedId.value)) selectedId.value = (kids.value.get('') || [])[0]?.id ?? null
   } catch (e: any) {
     error.value = detail(e, 'Could not load the host tree.')
   } finally {
@@ -408,7 +440,7 @@ async function createGroup() {
     createOpen.value = false
     if (createForm.parent_id) collapsed.delete(createForm.parent_id)
     await load()
-    selectedId.value = r.data?.id ?? null
+    selectedId.value = r.data?.id ?? selectedId.value
   } catch (e: any) {
     createError.value = detail(e, 'Create failed.')
   } finally {
@@ -420,21 +452,46 @@ onMounted(load)
 </script>
 
 <style scoped>
-.ht { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.2fr); gap: 16px; align-items: start; }
-@media (max-width: 900px) { .ht { grid-template-columns: 1fr; } }
-.ht-help { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--border); line-height: 1.5; }
-.ht-error { color: var(--danger); font-size: 12.5px; padding: 8px 16px; }
-.ht-list { list-style: none; margin: 0; padding: 6px 0; max-height: 70vh; overflow: auto; }
-.ht-row { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; border-left: 2px solid transparent; }
-.ht-row:hover { background: var(--bg3); }
-.ht-row.on { background: var(--bg3); border-left-color: var(--accent2); }
-.ht-twisty { width: 18px; flex: 0 0 18px; background: none; border: 0; color: var(--text2); cursor: pointer; padding: 0; font-size: 12px; text-align: center; }
-.ht-leaf { cursor: default; }
-.ht-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ht-intro { margin: -12px 0 18px; max-width: 78ch; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+.ht { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(360px, 1.15fr); gap: 16px; align-items: start; }
+@media (max-width: 1080px) { .ht { grid-template-columns: minmax(0, 1fr); } }
+.ht-bar { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.ht-bar .btn { flex: none; }
+.ht-error { color: var(--danger); font-size: 13px; }
+.ht-banner { margin-bottom: 12px; }
+/* Header and rows share one grid, so the counts line up whatever the nesting. */
+.ht-cols { display: grid; grid-template-columns: minmax(0, 1fr) 48px 60px 48px; gap: 8px; align-items: center; padding: 0 16px; }
+.ht-head { height: 34px; font-size: 12px; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border); }
+.ht-head span:not(:first-child) { text-align: right; }
+.ht-list { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; }
+.ht-list li + li .ht-row { border-top: 1px solid var(--border); }
+.ht-row { height: 42px; cursor: pointer; font-size: 13.5px; }
+.ht-row:hover { background: var(--hover); }
+.ht-row.on { background: var(--hover); box-shadow: inset 3px 0 0 var(--primary); }
+.ht-row.on .ht-name { font-weight: 600; }
+.ht-row.on .ht-folder { color: var(--link); }
+.ht-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ht-twisty { flex: 0 0 20px; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: none; border: 0; border-radius: 4px; color: var(--muted); cursor: pointer; }
+.ht-twisty svg { transition: transform .15s ease; }
+.ht-twisty svg.open { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .ht-twisty svg { transition: none; } }
+.ht-folder { flex: none; color: var(--faint); }
+.ht-name { min-width: 0; padding: 0; background: none; border: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ht-name:focus-visible, .ht-twisty:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
+.ht-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.ht-num.zero { color: var(--faint); }
+.ht-dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 13px 16px; border-bottom: 1px solid var(--border); }
+.ht-dtitle { min-width: 0; }
+.ht-dtitle .ct { overflow-wrap: anywhere; }
+.ht-sub { margin-top: 3px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .ht-inline { display: flex; gap: 8px; align-items: center; }
-.ht-kind { max-width: 130px; }
+.ht-inline > .btn { flex: none; }
+.ht-inline > .input { min-width: 0; }
+.ht-kind { flex: 0 0 130px; width: 130px; }
 .ht-add { margin-top: 12px; }
-.ht-section { font-weight: 600; font-size: 13px; margin: 18px 0 8px; }
+@media (max-width: 720px) { .ht-add { flex-wrap: wrap; } }
+.ht-section { font-weight: 600; font-size: 13.5px; margin: 20px 0 6px; padding-top: 18px; border-top: 1px solid var(--border); }
+.ht-note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); }
 .ht-none { padding: 4px 0; }
 .ht-right { text-align: right; }
 .ht-tagviewers { grid-column: 1 / -1; }

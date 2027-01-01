@@ -109,7 +109,10 @@ def test_compliance_end_to_end(tmp_path):
 
     async def in_groups(gids):
         return {H[0], H[3]} if "g1" in gids else set()
-    for m, n, f in ((audit, "log_action", fake_log), (clients, "inventory_hosts", inv_hosts), (clients, "inventory_host", inv_host),
+
+    async def groups():
+        return [{"id": g, "name": g, "parent_id": None} for g in ("g1", "g9")]
+    for m, n, f in ((audit, "log_action", fake_log), (clients, "host_groups", groups), (clients, "inventory_hosts", inv_hosts), (clients, "inventory_host", inv_host),
                     (clients, "visible_host_ids", visible), (clients, "hosts_in_groups", in_groups)):
         mp.setattr(m, n, f)
 
@@ -503,6 +506,7 @@ def test_compliance_end_to_end(tmp_path):
             assert (pci["status"], (await get("frameworks/pci_dss"))["hosts_in_scope"]) == ("needs_review", 1)   # clean, but a person decides
             assert (await c.put("frameworks/pci_dss/scope", headers=hdr("support"), json={"group_ids": []})).status_code == 403
             assert (await c.put("frameworks/nope/scope", headers=hdr(), json={"group_ids": []})).status_code == 404
+            assert (await c.put("frameworks/pci_dss/scope", headers=hdr(), json={"group_ids": ["g1", "gone"]})).status_code == 400
 
             # two current profiles on one host report the same rule: the newer scan counts
             await up(H[0], scan("l1", when=now - timedelta(hours=1)))

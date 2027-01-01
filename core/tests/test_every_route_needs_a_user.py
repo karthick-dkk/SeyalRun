@@ -9,6 +9,7 @@ below with its reason. Adding a route without a user dependency fails here.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -39,15 +40,16 @@ for k, v in {"DB_ENGINE": "postgres", "DB_PASSWORD": "x", "SERVICE_JWT_SECRET": 
              "ZABBIX_WEBHOOK_HMAC_SECRET": "h"*64, "REDIS_URL": "redis://x:6379/0", "VAULT_FIELD_SECRET": "f"*64}.items():
     os.environ.setdefault(k, v)
 sys.path.insert(0, root); sys.path.insert(0, f"{root}/services/{svc}")
-from fastapi.routing import APIRoute, APIWebSocketRoute
+from fastapi.routing import iter_route_contexts
 app = importlib.import_module("app.main").app
 def hdrs(d, acc):
     for p in d.header_params: acc.add((p.field_info.alias or p.name).lower().replace("_", "-"))
     for x in d.dependencies: hdrs(x, acc)
     return acc
 out = []
-for r in app.routes:
-    if isinstance(r, (APIRoute, APIWebSocketRoute)):
+# app.routes holds one object per included router; only this walk reaches the routes inside.
+for r in iter_route_contexts(app.routes):
+    if getattr(r, "dependant", None) is not None:
         out.append([r.path, sorted(getattr(r, "methods", None) or ["WS"]), sorted(hdrs(r.dependant, set()))])
 print(json.dumps(out))
 '''
@@ -59,9 +61,16 @@ def test_route_needs_user_or_is_listed(svc):
         pytest.importorskip(m)
     p = subprocess.run([sys.executable, "-c", _PROBE, str(CORE), svc], capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
-        pytest.skip(f"{svc} app does not import here: {p.stderr.strip().splitlines()[-1:]}")
+        why = (p.stderr.strip().splitlines() or ["no output"])[-1]
+        if "ModuleNotFoundError" in why:      # a package only this service needs
+            pytest.skip(f"{svc} app does not import here: {why}")
+        pytest.fail(f"{svc}: its routes could not be read: {why}")
     bad = []
-    for path, methods, headers in json.loads(p.stdout.strip().splitlines()[-1]):
+    routes = json.loads(p.stdout.strip().splitlines()[-1])
+    declared = sum(len(re.findall(r"^@(?:router|app)\.(?:get|post|put|patch|delete)\(", f.read_text(), re.M))
+                   for f in (CORE / "services" / svc / "app").rglob("*.py"))
+    assert len(routes) >= declared > 0, f"{svc}: saw {len(routes)} of {declared} routes, so this test proves nothing"
+    for path, methods, headers in routes:
         if "/internal/" in path or path.endswith("/health") or path in NO_USER_BY_DESIGN:
             continue
         if methods == ["WS"]:

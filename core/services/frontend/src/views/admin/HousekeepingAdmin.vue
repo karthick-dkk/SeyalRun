@@ -40,8 +40,8 @@
             </td>
             <td>
               <div style="display:flex;gap:6px;justify-content:flex-end">
-                <button class="btn-pill btn-pill-outline" :disabled="j.manual_trigger" @click="trigger(j)">
-                  {{ j.manual_trigger ? 'Queued…' : '▶ Run now' }}
+                <button class="btn btn-sm" style="white-space:nowrap" type="button" :disabled="j.manual_trigger" @click="trigger(j)">
+                  {{ j.manual_trigger ? 'Queued…' : 'Run now' }}
                 </button>
               </div>
             </td>

@@ -15,7 +15,12 @@ frames=[{"t":0.1,"d":"héllo 😀 \"q\"\n","k":"o"},{"t":1e-5,"d":"x","k":"o","n
 fails=0
 def check(name, ok, extra=""):
     global fails; fails+= (not ok); print(("PASS " if ok else "FAIL ")+name, extra if not ok else "")
-def call(m,u,path,**kw): return httpx.request(m,u+path,headers=H,timeout=10,**kw)
+# Writes come from terminal-service, housekeeping from automation-service, each signed. Both services under
+# test hold the public half of CALLER_TEST_PRIV as TERMINAL_SIGNING_PUB and AUTOMATION_SIGNING_PUB.
+def caller(path):
+    from libs.servicetoken.reader import read_header
+    return read_header("automation-service" if "/housekeeping/" in path else "terminal-service","recording-service",os.environ["CALLER_TEST_PRIV"])
+def call(m,u,path,**kw): return httpx.request(m,u+path,headers={**H,**caller(path)},timeout=10,**kw)
 # 1. same payload through both writers -> same digest/size
 sids={}
 for name,u in (("py",PY),("rs",RS)):
@@ -78,6 +83,9 @@ check("list/get key sets identical", outs["py"][:2]==outs["rs"][:2], str(outs))
 for name,u in (("py",PY),("rs",RS)):
     r=call("POST",u,"/api/v1/internal/housekeeping/purge"); check(f"{name} purge shape", set(r.json())=={"purged"}, r.text)
     m=httpx.get(u+"/metrics").json(); check(f"{name} metrics keys", set(m)=={"requests_total","errors_total","uptime_seconds"}, str(m))
+    for path in ("/api/v1/internal/recordings","/api/v1/internal/housekeeping/purge","/api/v1/internal/housekeeping/tier"):
+        r=httpx.post(u+path,headers=H,json={}); check(f"{name} {path} needs a signed caller", (r.status_code,r.json())==(403,{"detail":"missing X-Caller-Token"}), r.text)
+        r=httpx.post(u+path,headers={**H,"X-Caller-Token":"x.y.z"},json={}); check(f"{name} {path} bad signature", (r.status_code,r.json())==(403,{"detail":"caller not accepted"}), r.text)
 # 8. owner on the row (4.1): the session block is stored, served without asking
 # terminal-service (down here), and identical across writers; a block for another
 # session is ignored; an update without one keeps the owner.
