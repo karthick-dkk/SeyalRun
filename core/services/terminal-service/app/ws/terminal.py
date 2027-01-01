@@ -14,6 +14,7 @@ Message protocol (JSON over text WebSocket frames):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -141,6 +142,12 @@ async def _inventory_get(path: str, settings, subject: str | None = None) -> Any
     resp.raise_for_status()
     return resp.json()
 
+
+# The longest one step of ending a session may wait for the browser.
+_TEARDOWN_STEP_SECONDS = 2
+# The session loop turns at least every 15 s; its longest turn is the 30 s confirm wait and a few
+# identity requests. A longer one is stuck.
+_LOOP_STUCK_SECONDS = 90
 
 # Recordings on their way to recording-service. The loop keeps only weak references to tasks,
 # and a stopping service must wait for them (main.lifespan).
@@ -750,199 +757,217 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
             last_input = time.monotonic()
             idle_limit = settings.idle_timeout_seconds
 
-            while True:
-                ws_recv_task = asyncio.create_task(websocket.receive_text())
-                done, pending = await asyncio.wait(
-                    [ws_recv_task, ssh_reader_task, terminate_task],
-                    return_when=asyncio.FIRST_COMPLETED,
-                    timeout=15,
-                )
+            # A browser or host that stopped reading holds the loop wherever it is, and a stuck loop
+            # sees neither a termination nor the end of access: it is then left from outside.
+            try:
+                async with asyncio.timeout(_LOOP_STUCK_SECONDS) as guard:
+                    def _terminated(task, guard=guard) -> None:
+                        if not task.cancelled():
+                            with contextlib.suppress(RuntimeError):     # the loop has ended already
+                                guard.reschedule(asyncio.get_running_loop().time() + _TEARDOWN_STEP_SECONDS)
+                    terminate_task.add_done_callback(_terminated)
+                    while True:
+                        if not terminate_event.is_set():
+                            guard.reschedule(asyncio.get_running_loop().time() + _LOOP_STUCK_SECONDS)
+                        ws_recv_task = asyncio.create_task(websocket.receive_text())
+                        done, pending = await asyncio.wait(
+                            [ws_recv_task, ssh_reader_task, terminate_task],
+                            return_when=asyncio.FIRST_COMPLETED,
+                            timeout=15,
+                        )
 
-                if deadline is None and time.monotonic() - deadline_tried_at > 60:
-                    await _load_deadline()
-                if deadline is not None and deadline.active:
-                    verdict = await deadline.step(datetime.now(timezone.utc), _access_answer)
-                    if verdict == "warn" and deadline.until is not None:
-                        left = max(1, round((deadline.until - datetime.now(timezone.utc)).total_seconds() / 60))
-                        try:
-                            await websocket.send_text(json.dumps({"type": "output", "data":
-                                f"\r\n\x1b[33m── Your access to this host ends at "
-                                f"{deadline.until.strftime('%H:%M')} UTC (in {left} min). "
-                                f"Save your work: the session will close then. ──\x1b[0m\r\n"}))
-                        except Exception:
-                            pass
-                        logger.info("session access ending soon",
-                                    extra={"session": session_id[:8], "until": deadline.until.isoformat()})
-                    elif verdict == "expire":
-                        try:
-                            await websocket.send_text(json.dumps({"type": "output", "data":
-                                "\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n"}))
-                        except Exception:
-                            pass
-                        logger.info("session access expired", extra={"session": session_id[:8]})
-                        sess.status = "expired"
-                        for t in (*pending, *done):
-                            t.cancel()
-                        break
-
-                # Idle timeout — close the session after idle_limit seconds with no client input.
-                if not done:
-                    if idle_limit and (time.monotonic() - last_input) > idle_limit:
-                        try:
-                            await websocket.send_text(json.dumps({"type": "output",
-                                "data": f"\r\n\x1b[33m── Disconnected after {idle_limit // 60} min of inactivity ──\x1b[0m\r\n"}))
-                        except Exception:
-                            pass
-                        logger.info("session idle-timeout", extra={"session": session_id[:8], "idle_s": idle_limit})
-                        for t in pending:
-                            t.cancel()
-                        break
-                    ws_recv_task.cancel()
-                    continue
-
-                if terminate_task in done or terminate_event.is_set():
-                    for t in pending:
-                        t.cancel()
-                    break
-
-                if ssh_reader_task in done:
-                    # SSH stream ended (either the remote shell exited, or the WS send
-                    # failed and we marked _ws_send_failed).  Either way, the session
-                    # is over — break out and let the finally block clean up.
-                    for t in pending:
-                        t.cancel()
-                    break
-
-                if ws_recv_task not in done:
-                    for t in pending:
-                        t.cancel()
-                    break
-
-                try:
-                    raw = ws_recv_task.result()
-                except Exception:
-                    break
-
-                try:
-                    msg = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
-
-                msg_type = msg.get("type")
-
-                if msg_type == "ping":
-                    await websocket.send_text(json.dumps({"type": "pong"}))
-
-                elif msg_type == "resize":
-                    new_rows = int(msg.get("rows", 24))
-                    new_cols = int(msg.get("cols", 80))
-                    changed = new_cols != pty_cols or new_rows != pty_rows
-                    logger.info(
-                        "resize",
-                        extra={"session": session_id[:8], "new": f"{new_cols}x{new_rows}",
-                               "pty": f"{pty_cols}x{pty_rows}", "changed": changed},
-                    )
-                    if changed:
-                        try:
-                            process.change_terminal_size(new_cols, new_rows)
-                            pty_cols = new_cols
-                            pty_rows = new_rows
-                        except Exception:
-                            pass
-
-                elif msg_type == "confirm":
-                    if pending_confirm and not pending_confirm.done():
-                        pending_confirm.set_result(bool(msg.get("allow", False)))
-
-                elif msg_type == "input":
-                    data: str = msg.get("data", "")
-                    if not data:
-                        continue
-                    last_input = time.monotonic()   # reset idle timer on real client input
-
-                    # Accumulate into command buffer; flush + filter-check on newline
-                    cmd_buf += data
-                    if "\r" in data or "\n" in data:
-                        command = _strip_control(cmd_buf).strip()
-                        cmd_buf = ""
-
-                        matched_filter: dict | None = None
-                        current_filters, current_default_deny = await check_filters()
-                        for f in current_filters:
-                            match_type = f.get("match_type", "regex")
-                            patterns: list[str] = f.get("patterns", [])
-                            matcher = filter_matchers.get(match_type)  # grabbed once at session start
-                            if matcher and matcher.matches(command, patterns):
-                                matched_filter = f
+                        if deadline is None and time.monotonic() - deadline_tried_at > 60:
+                            await _load_deadline()
+                        if deadline is not None and deadline.active:
+                            verdict = await deadline.step(datetime.now(timezone.utc), _access_answer)
+                            if verdict == "warn" and deadline.until is not None:
+                                left = max(1, round((deadline.until - datetime.now(timezone.utc)).total_seconds() / 60))
+                                try:
+                                    await websocket.send_text(json.dumps({"type": "output", "data":
+                                        f"\r\n\x1b[33m── Your access to this host ends at "
+                                        f"{deadline.until.strftime('%H:%M')} UTC (in {left} min). "
+                                        f"Save your work: the session will close then. ──\x1b[0m\r\n"}))
+                                except Exception:
+                                    pass
+                                logger.info("session access ending soon",
+                                            extra={"session": session_id[:8], "until": deadline.until.isoformat()})
+                            elif verdict == "expire":
+                                try:
+                                    await asyncio.wait_for(websocket.send_text(json.dumps({"type": "output", "data":
+                                        "\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n"})), _TEARDOWN_STEP_SECONDS)
+                                except Exception:
+                                    pass
+                                logger.info("session access expired", extra={"session": session_id[:8]})
+                                sess.status = "expired"
+                                for t in (*pending, *done):
+                                    t.cancel()
                                 break
 
-                        if matched_filter:
-                            # Default to "deny" when action is missing — never silently allow.
-                            action = matched_filter.get("action", "deny")
-                            filter_name = matched_filter.get("name", "")
-                            filter_id = matched_filter.get("id", "")
-
-                            # Audit non-blocking — never stall the input path for a DB commit
-                            asyncio.create_task(_audit_command(
-                                session_id, command, filter_id or None, action
-                            ))
-
-                            if action == "deny":
-                                await _clear_remote_line(process)
-                                await websocket.send_text(json.dumps({
-                                    "type": "output",
-                                    "data": f"\r\n[blocked by policy: {filter_name}]\r\n",
-                                }))
-                                continue
-
-                            if action == "confirm":
-                                pending_confirm = asyncio.get_running_loop().create_future()
-                                await websocket.send_text(json.dumps({
-                                    "type": "confirm_required",
-                                    "command": command,
-                                    "filter": filter_name,
-                                    "filter_id": filter_id,
-                                }))
+                        # Idle timeout — close the session after idle_limit seconds with no client input.
+                        if not done:
+                            if idle_limit and (time.monotonic() - last_input) > idle_limit:
                                 try:
-                                    allowed = await asyncio.wait_for(pending_confirm, timeout=30.0)
-                                except asyncio.TimeoutError:
-                                    allowed = False
-                                pending_confirm = None
-                                if not allowed:
-                                    await _clear_remote_line(process)
-                                    await websocket.send_text(json.dumps({
-                                        "type": "output",
-                                        "data": "\r\n[blocked by user decision]\r\n",
-                                    }))
-                                    continue
-                        else:
-                            if command:
-                                if current_default_deny:
-                                    # No filter matched but default-deny policy is active — block.
-                                    await _clear_remote_line(process)
-                                    asyncio.create_task(_audit_command(session_id, command, None, "denied_by_default"))
-                                    await websocket.send_text(json.dumps({
-                                        "type": "output",
-                                        "data": "\r\n[blocked by default policy]\r\n",
-                                    }))
-                                    continue
-                                asyncio.create_task(_audit_command(session_id, command, None, "logged"))
+                                    await asyncio.wait_for(websocket.send_text(json.dumps({"type": "output",
+                                        "data": f"\r\n\x1b[33m── Disconnected after {idle_limit // 60} min of inactivity ──\x1b[0m\r\n"})), _TEARDOWN_STEP_SECONDS)
+                                except Exception:
+                                    pass
+                                logger.info("session idle-timeout", extra={"session": session_id[:8], "idle_s": idle_limit})
+                                for t in pending:
+                                    t.cancel()
+                                break
+                            ws_recv_task.cancel()
+                            continue
 
-                        # Forward input to SSH (bytes mode — encode and drain so
-                        # each keystroke is flushed immediately without buffering)
+                        if terminate_task in done or terminate_event.is_set():
+                            for t in pending:
+                                t.cancel()
+                            break
+
+                        if ssh_reader_task in done:
+                            # SSH stream ended (either the remote shell exited, or the WS send
+                            # failed and we marked _ws_send_failed).  Either way, the session
+                            # is over — break out and let the finally block clean up.
+                            for t in pending:
+                                t.cancel()
+                            break
+
+                        if ws_recv_task not in done:
+                            for t in pending:
+                                t.cancel()
+                            break
+
                         try:
-                            process.stdin.write(data.encode("utf-8"))
-                            await process.stdin.drain()
+                            raw = ws_recv_task.result()
                         except Exception:
                             break
 
-                    else:
-                        # Not a newline — forward immediately (character-by-character navigation)
                         try:
-                            process.stdin.write(data.encode("utf-8"))
-                            await process.stdin.drain()
-                        except Exception:
-                            break
+                            msg = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+
+                        msg_type = msg.get("type")
+
+                        if msg_type == "ping":
+                            await websocket.send_text(json.dumps({"type": "pong"}))
+
+                        elif msg_type == "resize":
+                            new_rows = int(msg.get("rows", 24))
+                            new_cols = int(msg.get("cols", 80))
+                            changed = new_cols != pty_cols or new_rows != pty_rows
+                            logger.info(
+                                "resize",
+                                extra={"session": session_id[:8], "new": f"{new_cols}x{new_rows}",
+                                       "pty": f"{pty_cols}x{pty_rows}", "changed": changed},
+                            )
+                            if changed:
+                                try:
+                                    process.change_terminal_size(new_cols, new_rows)
+                                    pty_cols = new_cols
+                                    pty_rows = new_rows
+                                except Exception:
+                                    pass
+
+                        elif msg_type == "confirm":
+                            if pending_confirm and not pending_confirm.done():
+                                pending_confirm.set_result(bool(msg.get("allow", False)))
+
+                        elif msg_type == "input":
+                            data: str = msg.get("data", "")
+                            if not data:
+                                continue
+                            last_input = time.monotonic()   # reset idle timer on real client input
+
+                            # Accumulate into command buffer; flush + filter-check on newline
+                            cmd_buf += data
+                            if "\r" in data or "\n" in data:
+                                command = _strip_control(cmd_buf).strip()
+                                cmd_buf = ""
+
+                                matched_filter: dict | None = None
+                                current_filters, current_default_deny = await check_filters()
+                                for f in current_filters:
+                                    match_type = f.get("match_type", "regex")
+                                    patterns: list[str] = f.get("patterns", [])
+                                    matcher = filter_matchers.get(match_type)  # grabbed once at session start
+                                    if matcher and matcher.matches(command, patterns):
+                                        matched_filter = f
+                                        break
+
+                                if matched_filter:
+                                    # Default to "deny" when action is missing — never silently allow.
+                                    action = matched_filter.get("action", "deny")
+                                    filter_name = matched_filter.get("name", "")
+                                    filter_id = matched_filter.get("id", "")
+
+                                    # Audit non-blocking — never stall the input path for a DB commit
+                                    asyncio.create_task(_audit_command(
+                                        session_id, command, filter_id or None, action
+                                    ))
+
+                                    if action == "deny":
+                                        await _clear_remote_line(process)
+                                        await websocket.send_text(json.dumps({
+                                            "type": "output",
+                                            "data": f"\r\n[blocked by policy: {filter_name}]\r\n",
+                                        }))
+                                        continue
+
+                                    if action == "confirm":
+                                        pending_confirm = asyncio.get_running_loop().create_future()
+                                        await websocket.send_text(json.dumps({
+                                            "type": "confirm_required",
+                                            "command": command,
+                                            "filter": filter_name,
+                                            "filter_id": filter_id,
+                                        }))
+                                        try:
+                                            allowed = await asyncio.wait_for(pending_confirm, timeout=30.0)
+                                        except asyncio.TimeoutError:
+                                            allowed = False
+                                        pending_confirm = None
+                                        if not allowed:
+                                            await _clear_remote_line(process)
+                                            await websocket.send_text(json.dumps({
+                                                "type": "output",
+                                                "data": "\r\n[blocked by user decision]\r\n",
+                                            }))
+                                            continue
+                                else:
+                                    if command:
+                                        if current_default_deny:
+                                            # No filter matched but default-deny policy is active — block.
+                                            await _clear_remote_line(process)
+                                            asyncio.create_task(_audit_command(session_id, command, None, "denied_by_default"))
+                                            await websocket.send_text(json.dumps({
+                                                "type": "output",
+                                                "data": "\r\n[blocked by default policy]\r\n",
+                                            }))
+                                            continue
+                                        asyncio.create_task(_audit_command(session_id, command, None, "logged"))
+
+                                # Forward input to SSH (bytes mode — encode and drain so
+                                # each keystroke is flushed immediately without buffering)
+                                try:
+                                    process.stdin.write(data.encode("utf-8"))
+                                    await process.stdin.drain()
+                                except Exception:
+                                    break
+
+                            else:
+                                # Not a newline — forward immediately (character-by-character navigation)
+                                try:
+                                    process.stdin.write(data.encode("utf-8"))
+                                    await process.stdin.drain()
+                                except Exception:
+                                    break
+            except TimeoutError:
+                if not guard.expired():
+                    raise
+                ws_recv_task.cancel()
+                if not terminate_event.is_set():
+                    logger.warning("session ended: the browser or the host stopped reading",
+                                   extra={"session": session_id[:8]})
 
         except WebSocketDisconnect:
             pass
@@ -969,7 +994,7 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
             # and can display "Disconnected" + a reconnect prompt immediately.
             # Bounded: a browser that stopped reading must not hold back the recording below.
             try:
-                await asyncio.wait_for(websocket.close(code=1000), timeout=2)
+                await asyncio.wait_for(websocket.close(code=1000), _TEARDOWN_STEP_SECONDS)
             except Exception:
                 pass
 

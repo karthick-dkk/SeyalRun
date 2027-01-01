@@ -247,6 +247,30 @@ struct Abrupt;
 /// them and the 10 s recording upload fit into the 25 s a stopping service allows (main).
 const TEARDOWN_STEP: Duration = Duration::from_secs(2);
 
+/// The session loop turns at least every 15 s; its longest turn is the 30 s confirm wait and a
+/// few identity requests. A longer one is stuck on a browser or a host that stopped reading, and
+/// a stuck loop checks neither the end of access nor idleness: the session is ended.
+const LOOP_STUCK: Duration = Duration::from_secs(90);
+
+/// Returns when the loop has to be left wherever it is: a moment after a termination, or when
+/// it has not turned for `stuck`.
+async fn loop_overdue(terminate: &Event, turned: &Mutex<Instant>, stuck: Duration) {
+    loop {
+        tokio::select! {
+            _ = terminate.wait() => {
+                tokio::time::sleep(TEARDOWN_STEP).await;
+                return;
+            }
+            _ = tokio::time::sleep(stuck / 18) => {
+                if turned.lock().unwrap().elapsed() > stuck {
+                    tracing::warn!("session ended: the browser or the host stopped reading");
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// Counts a terminal handler from its start until it has ended AND its recording was sent;
 /// the service does not exit before that (main::save_and_end).
 struct Unsaved(S);
@@ -731,8 +755,10 @@ async fn session(
         let mut last_input = Instant::now();
         let idle_limit = cfg.idle_timeout_seconds;
 
+        let turned = Mutex::new(Instant::now());
         let serve = async {
             loop {
+                *turned.lock().unwrap() = Instant::now();
                 let ev = tokio::select! {
                     biased;
                     _ = terminate_event.wait() => Ev::Terminate,
@@ -759,9 +785,9 @@ async fn session(
                             tracing::info!(until = db::iso(&until).as_str(), "session access ending soon");
                         }
                         Some(Verdict::Expire) => {
-                            let _ = out.out("\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n").await;
-                            tracing::info!("session access expired");
                             sess.status = "expired".into();
+                            tracing::info!("session access expired");
+                            let _ = tokio::time::timeout(TEARDOWN_STEP, out.out("\r\n\x1b[33m── Your access to this host has ended. Session closed. ──\x1b[0m\r\n")).await;
                             reader_h.abort();
                             return Ok(());
                         }
@@ -772,10 +798,10 @@ async fn session(
                 match ev {
                     Ev::Timeout => {
                         if idle_limit != 0 && last_input.elapsed().as_secs_f64() > idle_limit as f64 {
-                            let _ = out.out(&format!(
+                            let _ = tokio::time::timeout(TEARDOWN_STEP, out.out(&format!(
                                 "\r\n\x1b[33m── Disconnected after {} min of inactivity ──\x1b[0m\r\n",
                                 idle_limit.div_euclid(60)
-                            )).await;
+                            ))).await;
                             tracing::info!(idle_s = idle_limit, "session idle-timeout");
                             reader_h.abort();
                             return Ok(());
@@ -955,7 +981,7 @@ async fn session(
         // is stopping: after a moment the loop is left wherever it is.
         let end: Result<(), Boom> = tokio::select! {
             r = serve => r,
-            _ = async { terminate_event.wait().await; tokio::time::sleep(TEARDOWN_STEP).await } => Ok(()),
+            _ = loop_overdue(&terminate_event, &turned, LOOP_STUCK) => Ok(()),
         };
         reader_h.abort();
         if end.is_err() {
@@ -978,7 +1004,12 @@ async fn session(
         let _ = tokio::time::timeout(TEARDOWN_STEP, w.close()).await;
     }
     // Neither the host nor the browser can hold the teardown back.
-    let _ = tokio::time::timeout(TEARDOWN_STEP, conn.close()).await;
+    // (the disconnect itself goes on in its own task when it takes longer).
+    let closing = tokio::spawn({
+        let conn = conn.clone();
+        async move { conn.close().await }
+    });
+    let _ = tokio::time::timeout(TEARDOWN_STEP, closing).await;
     let _ = tokio::time::timeout(TEARDOWN_STEP, out.close(1000)).await;
 
     let duration = t0.elapsed().as_secs_f64();
@@ -1331,6 +1362,30 @@ fn _types(_: Map<String, Value>, _: DateTime<Utc>, _: &dyn Fn(&Value) -> bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stuck_loop_is_left_and_a_turning_one_is_not() {
+        let (ev, turned) = (Event::new(), Mutex::new(Instant::now()));
+        let ms = Duration::from_millis;
+        let beat = async {
+            for _ in 0..20 {
+                tokio::time::sleep(ms(50)).await;
+                *turned.lock().unwrap() = Instant::now();
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = beat => {}
+            _ = loop_overdue(&ev, &turned, ms(500)) => panic!("a turning loop was left"),
+        }
+        // no more turns: nobody terminates it, and it is left all the same
+        tokio::time::timeout(ms(3000), loop_overdue(&ev, &turned, ms(500))).await.expect("stuck");
+        // a termination does not wait for `stuck`
+        ev.set();
+        tokio::time::timeout(ms(4000), loop_overdue(&ev, &turned, Duration::from_secs(900))).await.expect("terminated");
+    }
+
     fn src() -> &'static str {
         let s = include_str!("term.rs");
         &s[..s.find("#[cfg(test)]").unwrap()]
