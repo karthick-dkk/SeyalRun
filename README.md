@@ -391,7 +391,10 @@ and audit boundary as a human operator.
 
 ## Compliance posture
 
-`docs/compliance/` ships with the code, because evidence is only credible
+**Your servers (4.3, pre-release).** Compliance → Frameworks shows CIS Level 1 and Level 2 results from OpenSCAP
+scans, and what they say about PCI DSS, ISO 27001 and SOC 2. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
+
+**SeyalRun itself.** `docs/compliance/` ships with the code, because evidence is only credible
 versioned alongside what it describes:
 
 - [control-mapping.md](docs/compliance/control-mapping.md) — controls to the

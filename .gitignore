@@ -37,5 +37,6 @@ web-search-mcp/
 !docs/PATCHING.md
 !docs/VAULT.md
 !docs/BAREMETAL.md
+!docs/COMPLIANCE.md
 !modules/jumpserver-legacy/MIGRATION.md
 docs/designs/
