@@ -115,3 +115,19 @@ def test_zones_is_admin_only_and_has_one_entry_point():
     assert 'to="/zones"' not in shell, (
         "the top-level Zones nav item is a second door to an admin page"
     )
+
+
+def test_settings_pages_sit_in_the_main_menu_only():
+    """Every settings page is an item of the sidebar's Administration group. The page's own
+    nav is for the Zabbix iframe, where the sidebar is hidden: no second menu otherwise."""
+    shell = CONSUMERS["AppShell"].read_text()
+    admin = shell[shell.index("g('Administration'"):]
+    admin = admin[:admin.index("]),\n  ]")]
+    assert "SECTIONS.filter((x) => x.shell === 'settings')" in admin
+    assert "'/settings/" not in admin and 'to="/settings"' not in shell
+    for name in ("AdminView", "SettingsView"):
+        assert '<nav v-if="isEmbedded" class="admin-nav"' in CONSUMERS[name].read_text(), name
+    icons = shell[shell.index("const SETTINGS_PATHS"):]
+    icons = icons[:icons.index("\n}")]
+    missing = [s for s, sh in _sections() if sh == "settings" and not re.search(rf"'?{s}'?: P\.", icons)]
+    assert not missing, f"settings pages without an icon: {missing}"

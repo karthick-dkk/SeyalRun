@@ -2,7 +2,7 @@
   <AppShell>
     <div class="page">
     <div class="admin-page">
-      <nav class="admin-nav">
+      <nav v-if="isEmbedded" class="admin-nav">
         <div class="admin-nav-header">
           <div class="admin-nav-heading">
             <div class="admin-nav-title">Settings</div>
@@ -67,23 +67,10 @@ const auth = useAuthStore()
 const section = computed(() => route.params.section as string)
 const isEmbedded = window.self !== window.top
 
-// The main sidebar's pinned "System health" item is this same page
-// (/settings/health). Listing it here too gave one page two doors, so the
-// sub-nav drops it — except when embedded, where AppShell hides the sidebar and
-// this nav is the only way to reach it. The route itself is unchanged.
-const SIDEBAR_OWNED = new Set(['/settings/health'])
+// Standalone, the main sidebar lists these pages under Administration. Embedded (Zabbix
+// iframe), AppShell hides that sidebar, so this nav is the only one and lists everything.
+const GROUPS = groupsFor('settings', true)
 
-// Same shared registry as AppShell and AdminView. Embedded (Zabbix iframe) mode
-// passes `true` so this nav also lists the Admin sections — otherwise an iframe
-// user who reached Settings would have no way back, since AppShell hides both
-// the sidebar and the topbar there.
-const GROUPS = computed(() =>
-  groupsFor('settings', isEmbedded)
-    .map(g => ({ ...g, tabs: isEmbedded ? g.tabs : g.tabs.filter(t => !SIDEBAR_OWNED.has(t.to)) }))
-    .filter(g => g.tabs.length),
-)
-
-// From the registry, not GROUPS, so a page reached from the sidebar still gets its heading.
 const activeLabel = computed(() => {
   return SECTIONS.find(s => pathOf(s) === route.path)?.label ?? ''
 })

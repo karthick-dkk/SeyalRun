@@ -32,7 +32,7 @@ const groupName = (id?: string | null) => (id && props.groupNames?.[id]) || 'a g
 .tag-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .tag-chip {
   display: inline-flex; align-items: center; gap: 1px; padding: 1px 8px; border-radius: 999px;
-  font-size: 11.5px; font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px; font-family: var(--font-mono);
   background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info);
   border: 1px solid transparent; white-space: nowrap;
 }

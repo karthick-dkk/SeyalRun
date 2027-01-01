@@ -30,14 +30,6 @@
       </div>
 
       <div class="sr-foot">
-        <router-link v-if="canAnySettings" to="/settings" class="nav" :class="{ on: settingsOn }" :aria-current="settingsOn ? 'page' : undefined" title="Settings">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in P.settings" :key="i" :d="d" /></svg>
-          <span class="nav-l">Settings</span>
-        </router-link>
-        <router-link v-if="auth.can('admin.health')" to="/settings/health" class="nav" :class="{ on: route.path === '/settings/health' }" :aria-current="route.path === '/settings/health' ? 'page' : undefined" title="System health">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="(d, i) in P.health" :key="i" :d="d" /></svg>
-          <span class="nav-l">System health</span>
-        </router-link>
         <div class="sr-ver"><span>{{ appVersion ? 'v' + appVersion : '' }}</span><a href="https://seyalrun.com/guide/introduction" target="_blank" rel="noopener">Docs</a></div>
       </div>
     </nav>
@@ -137,7 +129,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import { useCapturesStore } from '@/stores/captures'
 import api, { terminalUrl } from '@/api/client'
 import { theme, toggleTheme } from '@/theme'
-import { SETTINGS_AREAS, SECTIONS } from '@/config/adminSections'
+import { SECTIONS, pathOf } from '@/config/adminSections'
 import { pendingRuns, pendingAuthz, refreshApprovals } from '@/composables/useApprovals'
 
 const auth = useAuthStore()
@@ -168,8 +160,9 @@ const ICONS = {
 }
 
 // ── Sidebar model: Overview / Access / Compliance / Automation / Administration,
-// plus a pinned footer (Settings, System health). Runs, Schedules and Remediation are
-// tabs of Playbooks, so /jobs/:id and /automation both light up "Playbooks". Every item
+// plus a pinned footer (version, Docs). Administration ends with every platform settings
+// page, straight from the registry, so there is no second menu beside the page.
+// Runs, Schedules and Remediation are tabs of Playbooks, so /jobs/:id and /automation both light up "Playbooks". Every item
 // keeps its RBAC area check and module gate; only the grouping is presentational.
 interface NavItem { key: string; label: string; to: string; paths: string[]; match: string[]; exclude?: string[]; hot?: number; tag?: string }
 // One stroke icon per destination (24×24 paths, drawn by the <svg> in the template).
@@ -200,12 +193,22 @@ const P = {
   hostTree: ['M9 3h6v5H9z', 'M3 16h6v5H3zM15 16h6v5h-6z', 'M12 8v4M6 16v-4h12v4'],
   credentials: ['M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8z', 'M10.8 12.2L20 3M16 7l3 3M14 9l2 2'],
   zones: ['M12 2.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M5 16.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M19 16.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z', 'M12 7.5v4l-6 5.5M12 11.5l6 5.5'],
-  // funnel: commands filtered before they run
-  policy: ['M3.5 4.5h17l-6.5 8V19l-4 2v-8.5z'],
+  // shield + keyhole: command rules, login rules, API tokens (the check belongs to Posture)
+  security: ['M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z', 'M12 9a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3zM12 12v3.5'],
   audit: ['M6 3h9l4 4v14H6z', 'M9 12h7M9 16h7M9 8h3'],
   // gear (the old circle-with-rays read as the theme toggle's sun)
   settings: ['M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z', 'M15 12a3 3 0 11-6 0 3 3 0 016 0z'],
   health: ['M3 12h4l2-5 4 10 2-5h6'],
+  connectors: ['M13.5 10.5L21 3m0 0h-5.25M21 3v5.25M10.5 13.5L3 21m0 0h5.25M3 21v-5.25'],
+  modules: ['M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z'],
+  housekeeping: ['M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 14h10l1-14', 'M10 10.5v6M14 10.5v6'],
+  logBackend: ['M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3z', 'M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'],
+  mail: ['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M3.5 6.5l8.5 6.5 8.5-6.5'],
+}
+// Icon per settings section (slug in config/adminSections.ts).
+const SETTINGS_PATHS: Record<string, string[]> = {
+  integration: P.connectors, platform: P.settings, modules: P.modules, health: P.health, security: P.security,
+  housekeeping: P.housekeeping, 'log-backend': P.logBackend, 'mail-settings': P.mail, audit: P.audit,
 }
 const approvalsHot = computed(() => pendingRuns.value + pendingAuthz.value)
 const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
@@ -239,8 +242,7 @@ const navGroups = computed<{ label: string; items: NavItem[] }[]>(() => {
       auth.can('admin.authorizations') && { key: 'host-tree', label: 'Host tree', to: '/admin/host-tree', paths: P.hostTree, match: ['/admin/host-tree'] },
       auth.can('admin.credentials') && { key: 'credentials', label: 'Credentials', to: '/admin/credentials', paths: P.credentials, match: ['/admin/credentials'] },
       auth.can('admin.zones') && { key: 'zones', label: 'Zones & gateways', to: '/admin/zones', paths: P.zones, match: ['/admin/zones'] },
-      auth.can('admin.security') && { key: 'policy', label: 'Command policy', to: '/settings/security', paths: P.policy, match: ['/settings/security'] },
-      auth.can('admin.audit') && { key: 'audit', label: 'Audit log', to: '/settings/audit', paths: P.audit, match: ['/settings/audit'] },
+      ...SECTIONS.filter((x) => x.shell === 'settings').map((x) => auth.can(x.area) && { key: x.slug, label: x.label, to: pathOf(x), paths: SETTINGS_PATHS[x.slug] ?? P.settings, match: [pathOf(x)] }),
     ]),
   ]
 })
@@ -262,9 +264,6 @@ function isActive(it: { key: string; match: string[]; exclude?: string[] }): boo
   if (it.exclude?.some((x) => p === x || p.startsWith(x + '/'))) return false
   return it.match.some((m) => (m === '/' ? p === '/' : p === m || p.startsWith(m + '/')))
 }
-const canAnySettings = computed(() => SETTINGS_AREAS.some((a) => auth.can(a)))
-// Health, Security and Audit have their own sidebar entries, so they don't light Settings.
-const settingsOn = computed(() => isActive({ key: 'settings', match: ['/settings'], exclude: ['/settings/health', '/settings/security', '/settings/audit'] }))
 const canIntegration = computed(() => auth.can('admin.integration'))
 
 // ── Topbar ────────────────────────────────────────────────────────────────
@@ -272,7 +271,7 @@ const crumb = computed<[string, string]>(() => {
   const p = route.path
   if (p === '/') return ['Overview', 'Dashboard']
   if (p.startsWith('/approvals')) return ['Overview', 'Approvals']
-  if (p.startsWith('/module-off')) return ['Settings', 'Module switched off']
+  if (p.startsWith('/module-off')) return ['Administration', 'Module switched off']
   if (p.startsWith('/hosts')) return ['Access', 'Hosts']
   if (p.startsWith('/assets')) return ['Access', 'Assets']
   if (p.startsWith('/sessions')) return ['Access', 'Sessions']
@@ -288,10 +287,10 @@ const crumb = computed<[string, string]>(() => {
   if (p.startsWith('/zbx')) return ['Automation', 'Run from Zabbix']
   if (p.startsWith('/mcp')) return ['Automation', 'MCP']
   if (p.startsWith('/security')) return ['Account', 'Profile']
-  const m = p.match(/^\/(admin|settings)\/([^/]+)/)
+  const m = p.match(/^\/(?:admin|settings)\/([^/]+)/)
   if (m) {
-    const sec = SECTIONS.find((x) => x.slug === m[2])
-    return [m[1] === 'admin' ? 'Administration' : 'Settings', sec?.label || 'Overview']
+    const sec = SECTIONS.find((x) => x.slug === m[1])
+    return ['Administration', sec?.label || 'Overview']
   }
   return ['SeyalRun', String(route.meta.title || '')]
 })
@@ -429,7 +428,7 @@ function openTerminal() {
   .sr-brand { margin: 14px 8px 0; padding: 4px 0 12px; justify-content: center; }
   .sr-brand-t, .nav-l, .sr-ver { display: none; }
   .sr-menu { padding: 2px 8px 12px; }
-  .sr-foot { padding: 8px 8px 12px; }
+  .sr-foot { display: none; }
   .grp { font-size: 0; padding: 10px 0 4px; pointer-events: none; }
   .grp-chev, .grp-hot { display: none; }
   .grp-items { display: flex !important; }

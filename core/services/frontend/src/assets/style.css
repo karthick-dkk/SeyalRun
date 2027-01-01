@@ -193,7 +193,7 @@ a:focus-visible,
 .u-ai-center_cur-pointer_d-flex_gap-8 { align-items: center; cursor: pointer; display: flex; gap: 8px; }
 .u-ai-center_d-flex { align-items: center; display: flex; }
 .u-bc-danger_c-danger_fs-11 { border-color: var(--danger); color: var(--danger); font-size: 11px; }
-.u-borderbottom-1solidborder_c-text2_fs-12_p-1016 { border-bottom: 1pxsolidvar(--border); color: var(--text2); font-size: 12px; padding: 10px16px; }
+.u-borderbottom-1solidborder_c-text2_fs-12_p-1016 { border-bottom: 1px solid var(--border); color: var(--text2); font-size: 12px; padding: 10px 16px; }
 .u-c-3fb950_fs-12 { color: #3fb950; font-size: 12px; }
 .u-c-danger_fs-12_mb-12 { color: var(--danger); font-size: 12px; margin-bottom: 12px; }
 .u-c-text2_fs-11 { color: var(--text2); font-size: 11px; }

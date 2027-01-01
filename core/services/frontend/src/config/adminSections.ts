@@ -14,11 +14,9 @@
  * platform configuration. Nothing can appear in both, because the path is
  * derived here rather than typed twice.
  *
- * Embedded (Zabbix iframe) mode is the reason the split cannot simply be
- * deleted: AppShell hides its sidebar AND its topbar there, so the gear icon
- * that reaches /settings does not exist and the in-page nav is the only
- * navigation. Both shells therefore render the full registry when embedded —
- * see `groupsFor()`.
+ * The sidebar lists both shells' sections under Administration. Embedded (Zabbix iframe)
+ * mode hides the sidebar and the topbar, so there the in-page nav is the only
+ * navigation and both shells render the full registry: see `groupsFor()`.
  */
 
 function _svg(body: string): string {
@@ -76,11 +74,11 @@ export const SECTIONS: Section[] = [
   { slug: 'trigger-bindings', area: 'admin.zabbix-integration', label: 'Trigger bindings', icon: ICONS.bolt,        group: 'Automation',  shell: 'admin' },
 
   // ── Settings: how the platform itself is configured and observed ──────────
-  // Entry order sets group order in the Settings nav. Integrations stays first
+  // Entry order is the order in the sidebar. Integrations stays first
   // because /settings redirects to /settings/integration (router/index.ts).
   // Zabbix, JumpServer, webhook and automation plugins (tabs inside the page).
   { slug: 'integration',      area: 'admin.integration',        label: 'Connectors',        icon: ICONS.link,        group: 'Integrations',  shell: 'settings' },
-  { slug: 'platform',         area: 'admin.platform',           label: 'General',           icon: ICONS.gear,        group: 'Configuration', shell: 'settings' },
+  { slug: 'platform',         area: 'admin.platform',           label: 'General settings',  icon: ICONS.gear,        group: 'Configuration', shell: 'settings' },
   // Which parts of SeyalRun this site uses at all. Super admin only.
   { slug: 'modules',          area: 'admin.modules',            label: 'Modules',           icon: ICONS.squares,     group: 'Configuration', shell: 'settings' },
   { slug: 'health',           area: 'admin.health',             label: 'System health',     icon: ICONS.pulse,       group: 'Platform',     shell: 'settings' },
@@ -88,7 +86,7 @@ export const SECTIONS: Section[] = [
   { slug: 'housekeeping',     area: 'admin.housekeeping',       label: 'Housekeeping',      icon: ICONS.trash,       group: 'Platform',     shell: 'settings' },
   { slug: 'log-backend',      area: 'admin.log-backend',        label: 'Log backend',       icon: ICONS.database,    group: 'Platform',     shell: 'settings' },
   { slug: 'mail-settings',    area: 'admin.mail-settings',      label: 'Mail',              icon: ICONS.mail,        group: 'Platform',     shell: 'settings' },
-  { slug: 'audit',            area: 'admin.audit',              label: 'Audit logs',        icon: ICONS.docText,     group: 'Platform',     shell: 'settings' },
+  { slug: 'audit',            area: 'admin.audit',              label: 'Audit log',         icon: ICONS.docText,     group: 'Platform',     shell: 'settings' },
 ]
 
 export function pathOf(s: Section): string {
@@ -122,6 +120,3 @@ function toGroups(sections: Section[]): NavGroup[] {
 export function groupsFor(shell: Shell, embedded = false): NavGroup[] {
   return toGroups(embedded ? SECTIONS : SECTIONS.filter(s => s.shell === shell))
 }
-
-/** Areas that live under Settings — drives the topbar gear's visibility. */
-export const SETTINGS_AREAS = SECTIONS.filter(s => s.shell === 'settings').map(s => s.area)
