@@ -60,6 +60,7 @@ echo "[*] pulling published images..."
 docker compose "${FLAGS[@]}" --profile migrate pull --quiet
 
 echo "[*] starting from images..."
+docker compose "${FLAGS[@]}" stop terminal-service   # its sessions end before the recorder is replaced
 docker compose "${FLAGS[@]}" up -d --remove-orphans
 
 echo "[*] waiting for health..."

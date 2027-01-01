@@ -35,3 +35,17 @@ def _load(relpath: str, name: str):
 @pytest.fixture
 def load_module():
     return _load
+
+
+def pytest_runtest_setup(item):
+    """Several tests load a service's models onto the one declarative Base and remove the
+    tables afterwards, but the mapped classes stay registered, and the next test that uses
+    any model then fails on relationships to tables that are gone. Drop those classes."""
+    if "libs.dbcore" not in sys.modules:
+        return
+    from libs.dbcore import Base
+    registry, known = Base.registry, {id(t) for t in Base.metadata.tables.values()}
+    for manager in list(registry._managers):
+        if "mapper" in manager.__dict__ and id(manager.mapper.local_table) not in known:
+            registry._managers.pop(manager)
+            registry._dispose_manager_and_mapper(manager)

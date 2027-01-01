@@ -37,6 +37,44 @@ jobs:
       - run: pip install -r core/tests/requirements-test.txt
       - run: pytest -q -rs
 
+  # The job above has no service dependencies, so tests that load the real FastAPI apps or
+  # need a database skip there. Here nothing they need is missing.
+  service-tests:
+    name: Service + database tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      POSTURE_TEST_DB_HOST: 127.0.0.1
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: python .github/scripts/service-requirements.py > /tmp/services.txt
+      - run: pip install -r core/tests/requirements-test.txt -r /tmp/services.txt aiosqlite
+      - run: env -u POSTURE_TEST_DB_HOST pytest -q -rs
+      - name: Database tests (one process per file; several define the same tables)
+        run: |
+          rc=0
+          for f in $(grep -l POSTURE_TEST_DB_HOST core/tests/test_*.py); do
+            echo "== $f"; pytest -q -rs --tb=short "$f" || rc=1
+          done
+          exit $rc
+
   frontend-build:
     name: Frontend build
     runs-on: ubuntu-latest

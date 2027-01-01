@@ -61,7 +61,10 @@ def test_route_needs_user_or_is_listed(svc):
         pytest.importorskip(m)
     p = subprocess.run([sys.executable, "-c", _PROBE, str(CORE), svc], capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
-        pytest.skip(f"{svc} app does not import here: {p.stderr.strip().splitlines()[-1:]}")
+        why = (p.stderr.strip().splitlines() or ["no output"])[-1]
+        if "ModuleNotFoundError" in why:      # a package only this service needs
+            pytest.skip(f"{svc} app does not import here: {why}")
+        pytest.fail(f"{svc}: its routes could not be read: {why}")
     bad = []
     routes = json.loads(p.stdout.strip().splitlines()[-1])
     declared = sum(len(re.findall(r"^@(?:router|app)\.(?:get|post|put|patch|delete)\(", f.read_text(), re.M))

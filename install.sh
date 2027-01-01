@@ -535,6 +535,9 @@ ok "superadmin ready"
 
 # ── Step 8: bring the full stack up ───────────────────────────────────────────
 info "[8/8] Starting all services..."
+# On an upgrade, live sessions end here, before recording-service is replaced: an older
+# terminal-service does not sign its recordings (4.3.1), and the new recorder refuses them.
+"${COMPOSE[@]}" stop terminal-service >/dev/null 2>&1 || true
 "${COMPOSE[@]}" up -d
 info "Waiting for all services to be healthy..."
 for i in $(seq 1 30); do
@@ -589,7 +592,8 @@ case "\$cmd" in
   modules) shift; "\${COMPOSE[@]}" exec -T identity-service /identity-service modulesctl "\$@" ;;
   logs)    shift; "\${COMPOSE[@]}" logs -f --tail=100 "\$@" ;;
   down)    "\${COMPOSE[@]}" down ;;
-  update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" up -d ;;
+  # terminal-service first, so sessions that end are stored by the recorder of the same version.
+  update)  "\${COMPOSE[@]}" pull && "\${COMPOSE[@]}" stop terminal-service && "\${COMPOSE[@]}" up -d ;;
   backup)  shift; exec bash ops/backup-db.sh "\$@" ;;
   # Without --yes this only checks the backup. The services are stopped for the
   # restore and started again whatever its outcome.
