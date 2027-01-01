@@ -17,7 +17,11 @@ from pathlib import Path
 MAX_AGE_DAYS = 90
 RESULTS = ("pass", "fail", "error", "unknown", "notapplicable", "notchecked", "informational")
 # worst first
-STATUSES = ("failing", "incomplete", "not_assessed", "needs_review", "passing", "not_applicable")
+STATUSES = ("failing", "incomplete", "not_assessed", "needs_review", "accepted", "passing", "not_applicable")
+# What a person may record on a control. A scan proves a CIS rule, so nobody can attest one or declare it not applicable.
+RECORD_KINDS = {"standard": ("owner", "not_applicable", "attestation", "exception"), "benchmark": ("owner", "exception")}
+NEEDS_APPROVAL = ("not_applicable", "exception")     # both can take a failing control off the list
+MAX_RECORD_DAYS = 366
 _SECTION = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){1,7}\Z")
 _ISO_ID = re.compile(r"A\.[0-9]{1,2}(?:\.[0-9]{1,2}){1,2}\Z")
 _LEVEL = re.compile(r"\blevel\s*([12])\b", re.I)
@@ -129,6 +133,19 @@ def control_status(coverage: str, hosts: dict[str, str], in_scope: int) -> str:
         # no mapped rule applies; whether the requirement itself applies is a person's call
         return "not_applicable" if coverage == "full" else "needs_review"
     return "passing" if coverage == "full" else "needs_review"
+
+
+def with_records(status: str, kinds: set[str]) -> str:
+    """The scan status after what people recorded. kinds: the records in force on the control.
+
+    An attestation never hides a failing or an incomplete scan; an exception shows as accepted, not as a pass."""
+    if "not_applicable" in kinds:
+        return "not_applicable"
+    if "exception" in kinds and status in ("failing", "incomplete"):
+        return "accepted"
+    if "attestation" in kinds and status in ("not_assessed", "needs_review"):
+        return "passing"
+    return status
 
 
 def score(statuses: list[str]) -> int | None:

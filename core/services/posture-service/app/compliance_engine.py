@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import clients
 from .benchmarks import Report
-from .models import BenchmarkContent, BenchmarkRun, ComplianceScope
+from .models import BenchmarkContent, BenchmarkRun, ComplianceRecord, ComplianceScope
 
 KEEP_RUNS = 5           # per host + benchmark + profile
 MAX_CACHED = 64         # mapped contents kept in memory
@@ -101,6 +101,24 @@ async def current_runs(session: AsyncSession, allowed: set[str] | None) -> list[
 
 def fresh(run: BenchmarkRun, now: datetime | None = None) -> bool:
     return _aware(run.evaluated_at) >= (now or datetime.now(UTC)) - timedelta(days=compliance.MAX_AGE_DAYS)
+
+
+def today() -> str:
+    return datetime.now(UTC).date().isoformat()
+
+
+Records = dict[str, dict[str, dict[str, ComplianceRecord]]]     # framework -> control id -> kind -> record
+
+
+async def records_in_force(session: AsyncSession) -> Records:
+    """Active and not past their last day. Of two of one kind the newer counts."""
+    rows = (await session.execute(select(ComplianceRecord).where(ComplianceRecord.state == "active")
+                                  .order_by(ComplianceRecord.created_at, ComplianceRecord.id))).scalars().all()
+    out: Records = {}
+    for r in rows:
+        if r.valid_until is None or r.valid_until >= today():
+            out.setdefault(r.framework, {}).setdefault(r.control_id, {})[r.kind] = r
+    return out
 
 
 class Scope:

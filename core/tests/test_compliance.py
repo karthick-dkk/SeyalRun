@@ -86,8 +86,26 @@ def test_control_status(coverage, hosts, in_scope, want):
     assert c.control_status(coverage, hosts, in_scope) == want
 
 
+@pytest.mark.parametrize("status, kinds, want", [
+    ("failing", {"attestation", "owner"}, "failing"),              # nobody can attest a failing scan away
+    ("incomplete", {"attestation"}, "incomplete"),
+    ("needs_review", {"attestation"}, "passing"),
+    ("not_assessed", {"attestation"}, "passing"),
+    ("failing", {"exception", "attestation"}, "accepted"),         # accepted is not a pass
+    ("incomplete", {"exception"}, "accepted"),
+    ("needs_review", {"exception"}, "needs_review"),
+    ("passing", {"exception"}, "passing"),
+    ("failing", {"not_applicable"}, "not_applicable"),
+    ("failing", set(), "failing"),
+])
+def test_what_people_record(status, kinds, want):
+    assert c.with_records(status, kinds) == want
+    assert set(c.NEEDS_APPROVAL) == {"not_applicable", "exception"}        # what can hide a failing control needs a second admin
+
+
 def test_score_counts_everything_that_is_not_passing_against_it():
     assert c.score(["passing", "not_assessed", "needs_review", "not_applicable"]) == 33
+    assert c.score(["passing", "accepted"]) == 50
     assert c.score(["not_applicable"]) is None and c.score([]) is None
 
 

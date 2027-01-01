@@ -168,6 +168,13 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("GET", re.compile(r"^/api/v1/posture/compliance/benchmarks/?$"), "posture.compliance.benchmarks", "compliance"),
     ("POST", re.compile(r"^/api/v1/posture/compliance/benchmarks/import/?$"), "posture.compliance.import", "compliance"),
     ("DELETE", re.compile(r"^/api/v1/posture/compliance/benchmarks/([^/]+)/?$"), "posture.compliance.delete_scan", "compliance"),
+    ("POST", re.compile(r"^/api/v1/posture/compliance/frameworks/([^/]+)/controls/[^/]+/records/?$"), "posture.compliance.record", "compliance"),
+    ("GET", re.compile(r"^/api/v1/posture/compliance/records/?$"), "posture.compliance.records", "compliance"),
+    ("POST", re.compile(r"^/api/v1/posture/compliance/records/([^/]+)/decision/?$"), "posture.compliance.decide", "compliance"),
+    ("DELETE", re.compile(r"^/api/v1/posture/compliance/records/([^/]+)/?$"), "posture.compliance.end_record", "compliance"),
+    ("GET", re.compile(r"^/api/v1/posture/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshots", "compliance"),
+    ("POST", re.compile(r"^/api/v1/posture/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshot", "compliance"),
+    ("GET", re.compile(r"^/api/v1/posture/compliance/snapshots/([^/]+)/?$"), "posture.compliance.view_snapshot", "compliance"),
     # 3.0 change requests. Fixed paths before {id}: the first match wins.
     ("GET", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.view", "change_request"),
     ("POST", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.use", "change_request"),

@@ -111,8 +111,8 @@ def test_compliance_end_to_end(tmp_path):
                     (clients, "visible_host_ids", visible), (clients, "hosts_in_groups", in_groups)):
         mp.setattr(m, n, f)
 
-    def hdr(role="admin", kiosk=""):
-        return {"X-Service-Token": mint("api-gateway", "posture-service", SECRET), "X-User-Id": "u1", "X-User-Name": "alice",
+    def hdr(role="admin", kiosk="", user="u1"):
+        return {"X-Service-Token": mint("api-gateway", "posture-service", SECRET), "X-User-Id": user, "X-User-Name": {"u1": "alice", "u2": "bob"}[user],
                 "X-User-Role": "admin", "X-User-Real-Role": role, **({"X-Kiosk-Host-Id": kiosk} if kiosk else {})}
 
     async def count(model):
@@ -121,6 +121,91 @@ def test_compliance_end_to_end(tmp_path):
 
     def engine_session():
         return collector.SessionLocal()
+
+    async def management(c, get, control):
+        """Here h0 is the only PCI DSS host: 2.2 fails on it, 12.1 is a paper control."""
+        day = (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
+        wheel = R + "use_pam_wheel_group_for_su"
+
+        async def rec(fw, cid, kind, code=201, *, user="u1", role="admin", **kw):
+            body = {"kind": kind, "text": "because", "evidence": "wiki/12", "valid_until": None if kind == "owner" else day, **kw}
+            r = await c.post(f"frameworks/{fw}/controls/{cid}/records", headers=hdr(role, user=user), json=body)
+            assert r.status_code == code, (fw, cid, kind, r.status_code, r.text)
+            return r.json()
+
+        async def decide(rid, approve, code=200, user="u2"):
+            r = await c.post(f"records/{rid}/decision", headers=hdr(user=user), json={"approve": approve, "note": "n"})
+            assert r.status_code == code, r.text
+            return r.json()
+
+        paper = next(x["id"] for x in (await get("frameworks/pci_dss"))["items"] if x["coverage"] == "manual")
+        await rec("pci_dss", paper, "attestation", 403, role="support")
+        await rec("pci_dss", "99.9", "owner", 404)
+        await rec(L2, wheel, "attestation", 400)            # a scan proves a CIS rule, not a person
+        await rec("pci_dss", paper, "attestation", 400, evidence=" ")
+        for bad in (None, "2020-01-01", "2999-01-01", "2027-02-30", "soon"):
+            await rec("pci_dss", paper, "attestation", 400, valid_until=bad)
+        fail_audit[0] = True
+        await rec("pci_dss", paper, "owner", 503)
+        fail_audit[0] = False
+        assert await count(models.ComplianceRecord) == 0
+
+        # an owner changes no status; an attestation passes a paper control, and never a failing one
+        await rec("pci_dss", paper, "owner", text="Payments team")
+        assert (await control("pci_dss", paper))["status"] == "not_assessed"
+        att = await rec("pci_dss", paper, "attestation")
+        got = await control("pci_dss", paper)
+        assert (got["status"], got["scan_status"], [r["kind"] for r in got["records"]]) == ("passing", "not_assessed", ["attestation", "owner"])
+        await rec("pci_dss", "2.2", "attestation")
+        assert (await control("pci_dss", "2.2"))["status"] == "failing"
+        assert log[-1]["action"] != "posture.compliance.record" or log[-1]["critical"]
+
+        # past its last day it counts for nothing
+        async with engine_session() as s:
+            (await s.get(models.ComplianceRecord, att["id"])).valid_until = "2020-01-01"
+            await s.commit()
+        assert (await control("pci_dss", paper))["status"] == "not_assessed"
+        assert (await get(f"frameworks/pci_dss/controls/{paper}"))["records"][0]["state"] == "expired"
+
+        # an exception: counts only after ANOTHER admin approved it, and shows as accepted
+        ex = await rec("pci_dss", "2.2", "exception")
+        assert ex["state"] == "pending" and (await control("pci_dss", "2.2"))["status"] == "failing"
+        assert [r["id"] for r in (await get("records?state=pending"))["items"]] == [ex["id"]]
+        await decide(ex["id"], True, 403, user="u1")
+        before = (await get("frameworks/pci_dss"))["score"]
+        assert (await decide(ex["id"], True))["decided_by_name"] == "bob"
+        await decide(ex["id"], True, 409)
+        assert (await control("pci_dss", "2.2"))["status"] == "accepted" and (await get("frameworks/pci_dss"))["score"] == before
+        # asking again keeps the approved one in force until the new one is approved
+        again = await rec("pci_dss", "2.2", "exception", text="still")
+        assert (await control("pci_dss", "2.2"))["status"] == "accepted"
+        await decide(again["id"], False)
+        assert (await control("pci_dss", "2.2"))["status"] == "accepted"
+        assert (await c.delete(f"records/{ex['id']}", headers=hdr("support"))).status_code == 403
+        assert (await c.delete(f"records/{ex['id']}", headers=hdr())).status_code == 204
+        assert (await c.delete(f"records/{ex['id']}", headers=hdr())).status_code == 409
+        assert (await control("pci_dss", "2.2"))["status"] == "failing"
+        assert [r["state"] for r in (await get("frameworks/pci_dss/controls/2.2"))["records"]] == ["rejected", "ended", "active"]
+
+        # "not applicable" can hide a failing control too, so it needs the second admin as well
+        na = await rec("pci_dss", "2.2", "not_applicable")
+        assert (await control("pci_dss", "2.2"))["status"] == "failing"
+        await decide(na["id"], True)
+        snap = await c.post("frameworks/pci_dss/snapshots", headers=hdr(), json={"note": "Q1"})
+        assert snap.status_code == 201, snap.text
+        assert (await c.delete(f"records/{na['id']}", headers=hdr())).status_code == 204
+        full = await get(f"snapshots/{snap.json()['id']}")
+        kept = next(x for x in full["items"] if x["id"] == "2.2")
+        assert (kept["status"], kept["scan_status"], full["hosts"][0]["hostname"]) == ("not_applicable", "failing", "h0")      # the snapshot did not move
+        assert len(full["scans"]) == 2 and all(x["sha256"] for x in full["scans"])
+        assert [x["id"] for x in (await get("frameworks/pci_dss/snapshots"))["items"]] == [full["id"]]
+        await get(f"snapshots/{full['id']}", 403, role="support")
+        await get("snapshots/nope", 404)
+
+        # a CIS rule
+        cis = await rec(L2, wheel, "exception")
+        await decide(cis["id"], True)
+        assert cis["title"].startswith("Enforce Usage of pam_wheel")
 
     async def body():
         async with httpx.AsyncClient(transport=SignedTransport(app=main.app), base_url="http://t/api/v1/posture/compliance/") as c:
@@ -168,7 +253,7 @@ def test_compliance_end_to_end(tmp_path):
             assert by[R + "use_pam_wheel_group_for_su"]["status"] == "failing" and by[R + "use_pam_wheel_group_for_su"]["group"] == "5.2.7"
             assert by[R + "file_permissions_etc_shadow"]["status"] == "passing"
             assert by[R + "sshd_disable_root_login"]["status"] == "not_applicable"
-            assert cis["counts"] == {"failing": 4, "incomplete": 0, "not_assessed": 0, "needs_review": 0, "passing": 3, "not_applicable": 4}
+            assert cis["counts"] == {"failing": 4, "incomplete": 0, "not_assessed": 0, "needs_review": 0, "accepted": 0, "passing": 3, "not_applicable": 4}
             assert cis["score"] == 42
             assert (await control("pci_dss", "2.2"))["status"] == "failing"
 
@@ -216,6 +301,8 @@ def test_compliance_end_to_end(tmp_path):
             assert (await control("iso27001", hit["id"]))["status"] == "not_assessed"
             fw.update(moved)
             engine._contents.clear()
+
+            await management(c, get, control)
 
             # a stale scan is neither a pass nor a fail
             await up(H[1], scan(when=now - timedelta(days=200)))

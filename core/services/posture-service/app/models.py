@@ -691,6 +691,50 @@ class ComplianceScope(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class ComplianceRecord(Base):
+    """What a person recorded on one control: its owner, that it does not apply, an attestation
+    or an exception. Never deleted: a replaced or withdrawn one is ended and stays as history."""
+
+    __tablename__ = "posture_compliance_records"
+    __table_args__ = (Index("ix_posture_compliance_records_framework", "framework"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    framework: Mapped[str] = mapped_column(String(300), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")     # of the control, as it was
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)       # libs/compliance.RECORD_KINDS
+    state: Mapped[str] = mapped_column(String(16), nullable=False)      # pending | active | rejected | ended
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    valid_until: Mapped[str | None] = mapped_column(String(10), nullable=True)      # YYYY-MM-DD, UTC, inclusive
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    decided_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    decided_by_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decided_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_by_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ComplianceSnapshot(Base):
+    """One framework as it stood at one moment, for an auditor. Never changed."""
+
+    __tablename__ = "posture_compliance_snapshots"
+    __table_args__ = (Index("ix_posture_compliance_snapshots_framework", "framework"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    framework: Mapped[str] = mapped_column(String(300), nullable=False)
+    label: Mapped[str] = mapped_column(String(300), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[dict] = mapped_column(JSON, nullable=False)     # the counts, the hosts in scope, the scans used
+    items: Mapped[list] = mapped_column(JSON, nullable=False)       # the controls, as GET /frameworks/{key} gave them
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 # ── 3.0: change requests ─────────────────────────────────────────────────────
 
 class ChangePolicy(Base):
