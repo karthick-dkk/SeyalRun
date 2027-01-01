@@ -9,7 +9,7 @@ mod log;
 mod s3;
 
 use axum::{
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -725,7 +725,12 @@ fn app(state: S) -> Router {
         )
         .route(
             "/api/v1/internal/recordings",
-            post(write_recording).route_layer(signed("terminal-service")),
+            // No size limit: axum's own 2 MB refused every longer session, which then had no
+            // recording at all. Only terminal-service gets here (checked before the body is
+            // read), and it caps a recording at TERMINAL_RECORDING_MAX_FRAMES.
+            post(write_recording)
+                .layer(DefaultBodyLimit::disable())
+                .route_layer(signed("terminal-service")),
         )
         .route(
             "/api/v1/internal/housekeeping/purge",
@@ -875,7 +880,7 @@ mod tests {
             .port(1)
             .database("x");
         Arc::new(AppState {
-            db: PgPoolOptions::new().connect_lazy_with(opts),
+            db: PgPoolOptions::new().acquire_timeout(std::time::Duration::from_secs(1)).connect_lazy_with(opts),
             cfg: Cfg {
                 service_jwt_secret: SECRET.into(),
                 gateway_signing_pub: GW_PUB.into(),
@@ -902,12 +907,16 @@ mod tests {
     }
 
     async fn send(method: &str, path: &str, headers: &[(&str, String)]) -> (u16, String) {
+        send_body(method, path, headers, Body::empty()).await
+    }
+
+    async fn send_body(method: &str, path: &str, headers: &[(&str, String)], body: Body) -> (u16, String) {
         let mut b = HttpRequest::builder().method(method).uri(path);
         for (k, v) in headers {
             b = b.header(*k, v);
         }
         let resp = app(state())
-            .oneshot(b.body(Body::empty()).unwrap())
+            .oneshot(b.body(body).unwrap())
             .await
             .unwrap();
         let status = resp.status().as_u16();
@@ -1023,5 +1032,23 @@ mod tests {
             let st = send("POST", path, &[svc_token(), signed(svc, key, SERVICE)]).await.0;
             assert!(![401, 403, 503].contains(&st), "{path}: {st}");
         }
+    }
+
+    /// A long session is stored like a short one (this answered 413 above 2 MB).
+    #[tokio::test]
+    async fn a_large_recording_is_not_refused_for_its_size() {
+        let frames: Vec<Value> = (0..2000).map(|i| json!({"t": i, "d": "x".repeat(4096)})).collect();
+        let body = json!({"session_id": "s1", "frames": frames, "duration_seconds": 1.0}).to_string();
+        assert!(body.len() > 8_000_000);
+        let caller = sr_servicetoken::reader::read_header("terminal-service", SERVICE, TERM_PRIV, None).unwrap().unwrap();
+        let (st, answer) = send_body(
+            "POST",
+            "/api/v1/internal/recordings",
+            &[svc_token(), caller, ("content-type", "application/json".into())],
+            Body::from(body),
+        )
+        .await;
+        // read in full; there is no database here to store it in
+        assert_eq!(st, 500, "{answer}");
     }
 }

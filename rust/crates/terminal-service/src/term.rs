@@ -244,7 +244,7 @@ async fn handle(
 struct Abrupt;
 
 /// The longest one step of ending a session may wait for the browser or the host. The four of
-/// them and the 10 s recording upload fit into the 25 s a stopping service allows (main).
+/// them and the 15 s recording upload fit into the 25 s a stopping service allows (main).
 const TEARDOWN_STEP: Duration = Duration::from_secs(2);
 
 /// The session loop turns at least every 15 s; its longest turn is the 30 s confirm wait and a
@@ -1231,7 +1231,7 @@ async fn post_recording(s: &S, sid: &str, frames: &[(f64, String)], duration: f6
     let mut rb = s
         .http
         .post(format!("{}/api/v1/internal/recordings", s.cfg.recording_url))
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
         .header("X-Service-Token", up::service_token(s, "recording-service", None))
         .json(&body);
     if let Ok(Some((k, v))) =
