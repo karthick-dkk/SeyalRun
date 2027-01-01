@@ -210,3 +210,9 @@ def parse(stream, now: datetime | None = None) -> Report:
                   benchmark_version=(t["version"] or rd.benchmark["version"])[:64], profile_id=t["profile"][:255],
                   profile_title=title[:300], level=compliance.level_of(title), tool=t["tool"][:128], target=t["target"][:255],
                   evaluated_at=_time(t["end"] or t["start"], now), rules=rules)
+
+
+def check_applies(rep: Report) -> None:
+    """Content for a related distribution answers "not applicable" to every rule, with exit code 0. It is no clean scan."""
+    if all(r.result == "notapplicable" for r in rep.rules):
+        raise BenchmarkError("every rule was reported as not applicable: the scan content is not made for this host")

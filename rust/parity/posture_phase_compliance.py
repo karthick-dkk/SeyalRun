@@ -120,6 +120,9 @@ def _management():
     add("attest until today", "soc2", "CC1.2", {**full, "valid_until": today}, expect=201)
     add("attest until the last day", "soc2", "CC1.3", {**full, "valid_until": last}, expect=201)
     _look("attested")
+    for nm, g in (("no host left", ["g-none"]), ("back", ["g-web", "a"])):
+        case(f"scope: {nm}", "PUT", _C + "/frameworks/pci_dss/scope", headers=ADMIN, json_body={"group_ids": g}, expect=200)
+        _look(f"attested, {nm}")
     add("exception", _L2, _RULE, {**full, "kind": "exception", "evidence": ""}, expect=201)
     for q in ({}, {"state": "pending"}, {"state": "active"}, {"state": "nope"}, {"state": ""}):
         case(f"records {q}", "GET", _C + "/records", headers=ADMIN, params=q)
@@ -336,6 +339,7 @@ def phase_compliance():
         _imp(nm, "h-0001", data, expect=400)
     import re as _re
     _imp("bad end time", "h-0001", _re.sub(r'(start|end)-time="[^"]*"', r'\1-time="soon"', x).encode(), expect=400)
+    _imp("nothing applies", "h-0001", _scan(sub=(("<result>pass<", "<result>notapplicable<"), ("<result>fail<", "<result>notapplicable<"))), expect=400)
     _imp("audit down is 503", "h-0001", good, ctl={"audit_fail": True}, expect=503)
     _imp("inventory down", "h-0001", good, ctl={"routes": {"GET /api/v1/internal/hosts/*": {"status": 500, "body": {}}}})
     _db("after refusals")

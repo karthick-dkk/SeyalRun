@@ -103,7 +103,8 @@ def map_rule(rule_id: str, refs: list) -> list[tuple[str, str, str]]:
 
 
 def host_status(results: list[str], fresh: bool) -> str:
-    """One control on one host, from the results of the rules mapped to it."""
+    """One control on one host, from the results of the rules mapped to it. fresh: are all of them?
+    The caller asks with the fresh ones alone first: a failure among them counts, whatever else is out of date."""
     scored = [r for r in results if r not in ("notapplicable", "informational")]
     if not results:
         return "not_assessed"
@@ -135,15 +136,17 @@ def control_status(coverage: str, hosts: dict[str, str], in_scope: int) -> str:
     return "passing" if coverage == "full" else "needs_review"
 
 
-def with_records(status: str, kinds: set[str]) -> str:
+def with_records(status: str, kinds: set[str], lost_scope: bool = False) -> str:
     """The scan status after what people recorded. kinds: the records in force on the control.
 
+    lost_scope: the framework is limited to host groups that hold no host (any more), and the control
+    needs scans. An attestation then proves nothing: the hosts it was about are out of sight.
     An attestation never hides a failing or an incomplete scan; an exception shows as accepted, not as a pass."""
     if "not_applicable" in kinds:
         return "not_applicable"
     if "exception" in kinds and status in ("failing", "incomplete"):
         return "accepted"
-    if "attestation" in kinds and status in ("not_assessed", "needs_review"):
+    if "attestation" in kinds and not lost_scope and status in ("not_assessed", "needs_review"):
         return "passing"
     return status
 

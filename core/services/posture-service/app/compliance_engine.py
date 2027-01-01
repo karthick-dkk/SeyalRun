@@ -51,11 +51,15 @@ async def find_run(session: AsyncSession, host_id: str, sha: str) -> BenchmarkRu
         BenchmarkRun.host_id == host_id, BenchmarkRun.sha256 == sha))).scalar_one_or_none()
 
 
+async def _lock(session: AsyncSession) -> None:
+    if session.bind.dialect.name == "postgresql":
+        await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": 7_430_001})
+
+
 async def store(session: AsyncSession, rep: Report, host: dict, sha: str, user_id: str, username: str) -> BenchmarkRun:
     """Adds the run; the caller commits. Serialised on PostgreSQL, so two imports
     cannot both create one content row; on MySQL the second one fails on the unique key (409)."""
-    if session.bind.dialect.name == "postgresql":
-        await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": 7_430_001})
+    await _lock(session)
     dup = await find_run(session, host["id"], sha)
     if dup is not None:
         return dup
@@ -77,6 +81,7 @@ async def drop_runs(session: AsyncSession, ids: list[str]) -> None:
     """The runs, and any rule content no other run uses."""
     if not ids:
         return
+    await _lock(session)        # a scan stored meanwhile could rely on content that is about to go
     await session.execute(delete(BenchmarkRun).where(BenchmarkRun.id.in_(ids)))
     unused = (await session.execute(select(BenchmarkContent.id).where(
         BenchmarkContent.id.not_in(select(BenchmarkRun.content_id))))).scalars().all()
@@ -213,11 +218,17 @@ def by_control(found: Facts, scope: Scope, framework: str | None) -> dict[str, d
     return per
 
 
+def _host_status(hits: list[Hit]) -> str:
+    if compliance.host_status([x.result for x in hits if x.fresh], True) == "failing":
+        return "failing"
+    return compliance.host_status([x.result for x in hits], all(x.fresh for x in hits))
+
+
 def evaluate(per: dict[str, dict[str, list[Hit]]], scope: Scope, controls: dict[str, str]) -> dict[str, dict]:
     """control id -> {status, hosts_assessed, hosts_failing}. controls: id -> coverage."""
     out = {}
     for cid, coverage in controls.items():
-        hosts = {h: compliance.host_status([x.result for x in hits], all(x.fresh for x in hits)) for h, hits in per.get(cid, {}).items()}
+        hosts = {h: _host_status(hits) for h, hits in per.get(cid, {}).items()}
         out[cid] = {"status": compliance.control_status(coverage, hosts, len(scope.hosts)),
                     "hosts_assessed": len(hosts), "hosts_failing": list(hosts.values()).count("failing")}
     return out

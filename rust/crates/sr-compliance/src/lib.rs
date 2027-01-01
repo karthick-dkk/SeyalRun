@@ -159,7 +159,8 @@ pub fn map_rule(rule_id: &str, refs: &[(String, String)]) -> Vec<(&'static str, 
     out.into_iter().collect()
 }
 
-/// One control on one host, from the results of the rules mapped to it.
+/// One control on one host, from the results of the rules mapped to it. fresh: are all of them?
+/// The caller asks with the fresh ones alone first: a failure among them counts, whatever else is out of date.
 pub fn host_status(results: &[&str], fresh: bool) -> &'static str {
     if results.is_empty() {
         return "not_assessed";
@@ -216,11 +217,13 @@ pub const MAX_RECORD_DAYS: i64 = 366;
 /// The scan status after what people recorded. kinds: is a record of this kind in force?
 ///
 /// An attestation never hides a failing or an incomplete scan; an exception shows as accepted, not as a pass.
-pub fn with_records(status: &'static str, kinds: impl Fn(&str) -> bool) -> &'static str {
+/// lost_scope: the framework is limited to host groups that hold no host (any more), and the control
+/// needs scans. An attestation then proves nothing: the hosts it was about are out of sight.
+pub fn with_records(status: &'static str, kinds: impl Fn(&str) -> bool, lost_scope: bool) -> &'static str {
     match status {
         _ if kinds("not_applicable") => "not_applicable",
         "failing" | "incomplete" if kinds("exception") => "accepted",
-        "not_assessed" | "needs_review" if kinds("attestation") => "passing",
+        "not_assessed" | "needs_review" if kinds("attestation") && !lost_scope => "passing",
         _ => status,
     }
 }
@@ -249,8 +252,9 @@ mod tests {
             ("failing", vec!["not_applicable"], "not_applicable"),
             ("failing", vec![], "failing"),
         ] {
-            assert_eq!(with_records(status, |k| kinds.contains(&k)), want, "{status} {kinds:?}");
+            assert_eq!(with_records(status, |k| kinds.contains(&k), false), want, "{status} {kinds:?}");
         }
+        assert_eq!(with_records("not_assessed", |k| k == "attestation", true), "not_assessed");
         assert_eq!(score(&["passing", "accepted"]), Some(50));
     }
 

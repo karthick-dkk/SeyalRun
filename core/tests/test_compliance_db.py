@@ -13,6 +13,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -159,6 +160,22 @@ def test_compliance_end_to_end(tmp_path):
         assert (got["status"], got["scan_status"], [r["kind"] for r in got["records"]]) == ("passing", "not_assessed", ["attestation", "owner"])
         await rec("pci_dss", "2.2", "attestation")
         assert (await control("pci_dss", "2.2"))["status"] == "failing"
+        # nor one whose hosts are gone from the scope: only a control that needs no scan can do without them
+        groups = (await get("frameworks/pci_dss"))["group_ids"]
+        for ids, want in ((["g9"], ("not_assessed", "passing")), (groups, ("failing", "passing"))):
+            assert (await c.put("frameworks/pci_dss/scope", headers=hdr(), json={"group_ids": ids})).status_code == 200
+            assert ((await control("pci_dss", "2.2"))["status"], (await control("pci_dss", paper))["status"]) == want
+        # who sees only some hosts does not get the words
+        for role, want in (("admin", ("because", "wiki/12")), ("user", ("Shown only to people who can see every host.", ""))):
+            got = (await get("frameworks/pci_dss/controls/2.2", role=role))["records"][0]
+            assert (got["text"], got["evidence"]) == want
+        # a fresh failure counts next to an outdated result; an outdated failure alone does not
+        hit = lambda result, fresh: SimpleNamespace(result=result, fresh=fresh)     # noqa: E731
+        assert engine._host_status([hit("fail", True), hit("pass", False)]) == "failing"
+        assert engine._host_status([hit("pass", True), hit("fail", False)]) == "incomplete"
+        none = scan().replace(b"<result>pass<", b"<result>notapplicable<").replace(b"<result>fail<", b"<result>notapplicable<")
+        r = await c.post("benchmarks/import", headers=hdr(), files={"file": ("r.xml", none)}, data={"host_id": H[2]})
+        assert r.status_code == 400 and "every rule was reported as not applicable" in r.text
         assert log[-1]["action"] != "posture.compliance.record" or log[-1]["critical"]
 
         # past its last day it counts for nothing

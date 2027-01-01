@@ -59,6 +59,9 @@ def cis_key(run: BenchmarkRun) -> str | None:
     return f"cis:{bench}:{_ODD.sub('_', run.profile_id.split('content_profile_')[-1])[:140]}"
 
 
+HIDDEN = "Shown only to people who can see every host."
+
+
 def _run_out(r: BenchmarkRun, current: bool) -> dict:
     return {"id": r.id, "host_id": r.host_id, "hostname": r.hostname, "benchmark_id": r.benchmark_id,
             "benchmark_version": r.benchmark_version, "profile_id": r.profile_id, "profile_title": r.profile_title,
@@ -67,12 +70,14 @@ def _run_out(r: BenchmarkRun, current: bool) -> dict:
             "imported_at": _iso(r.imported_at)}
 
 
-def _record_out(r: ComplianceRecord) -> dict:
+def _record_out(r: ComplianceRecord, full: bool = True) -> dict:
+    """full=False: for somebody who sees only some of the hosts. The words may name the others."""
     late = r.state in ("active", "pending") and r.valid_until is not None and r.valid_until < engine.today()
     return {"id": r.id, "framework": r.framework, "control_id": r.control_id, "title": r.title, "kind": r.kind,
-            "state": "expired" if late else r.state, "text": r.text, "evidence": r.evidence, "valid_until": r.valid_until,
+            "state": "expired" if late else r.state, "text": r.text if full or r.kind == "owner" else HIDDEN,
+            "evidence": r.evidence if full else "", "valid_until": r.valid_until,
             "created_by": r.created_by, "created_by_name": r.created_by_name, "created_at": _iso(r.created_at),
-            "decided_by_name": r.decided_by_name, "decided_note": r.decided_note, "decided_at": _iso(r.decided_at),
+            "decided_by_name": r.decided_by_name, "decided_note": r.decided_note if full else "", "decided_at": _iso(r.decided_at),
             "ended_by_name": r.ended_by_name, "ended_at": _iso(r.ended_at)}
 
 
@@ -115,17 +120,20 @@ class _View:
         scope = self.scopes[key]
         if key in self.cis:
             per = engine.by_control(engine.facts(self.cis[key], self.contents), scope, None)
-            return per, self._with_records(key, engine.evaluate(per, scope, dict.fromkeys(sorted(per), "full")))
+            controls = dict.fromkeys(sorted(per), "full")
+            return per, self._with_records(key, engine.evaluate(per, scope, controls), controls)
         if self.found is None:
             self.found = engine.facts(self.runs, self.contents)
         per = engine.by_control(self.found, scope, key)
         controls = {c["id"]: c["coverage"] for c in compliance.frameworks()[key]["controls"].values()}
-        return per, self._with_records(key, engine.evaluate(per, scope, controls))
+        return per, self._with_records(key, engine.evaluate(per, scope, controls), controls)
 
-    def _with_records(self, key: str, per: dict[str, dict]) -> dict[str, dict]:
+    def _with_records(self, key: str, per: dict[str, dict], controls: dict[str, str]) -> dict[str, dict]:
+        scope = self.scopes[key]
+        lost = bool(scope.group_ids) and not scope.hosts
         for cid, v in per.items():
             v["scan_status"] = v["status"]
-            v["status"] = compliance.with_records(v["status"], set(self.records.get(key, {}).get(cid, ())))
+            v["status"] = compliance.with_records(v["status"], set(self.records.get(key, {}).get(cid, ())), lost and controls[cid] != "manual")
         return per
 
     def detail(self, key: str) -> dict:
@@ -143,7 +151,7 @@ class _View:
                         for c in compliance.frameworks()[key]["controls"].values()]
         mine = self.records.get(key, {})
         for c in controls:
-            c["records"] = [_record_out(r) for _, r in sorted(mine.get(c["id"], {}).items())]
+            c["records"] = [_record_out(r, self.allowed is None) for _, r in sorted(mine.get(c["id"], {}).items())]
         return {**self.summary(key, per), "items": controls}
 
     def label(self, key: str) -> str:
@@ -213,7 +221,7 @@ async def get_control(key: str, control_id: str, caller: Caller = Depends(get_ca
         ComplianceRecord.framework == key, ComplianceRecord.control_id == control_id)
         .order_by(ComplianceRecord.created_at.desc(), ComplianceRecord.id.desc()).limit(200))).scalars().all()
     return {"framework": key, "id": control_id, "title": title, "coverage": coverage, **per[control_id],
-            "kinds": compliance.RECORD_KINDS["benchmark" if key in v.cis else "standard"], "records": [_record_out(r) for r in history],
+            "kinds": compliance.RECORD_KINDS["benchmark" if key in v.cis else "standard"], "records": [_record_out(r, v.allowed is None) for r in history],
             "hosts_in_scope": len(scope.hosts), "rules": [rules[r] for r in sorted(rules)],
             "hosts_without_result": [{"host_id": h, "hostname": n} for h, n in scope.hosts.items() if h not in hosts][:500]}
 
@@ -231,6 +239,7 @@ async def set_scope(key: str, payload: ScopeIn, request: Request, caller: Caller
     ids = sorted(set(payload.group_ids))
     if any(not i or len(i) > 36 for i in ids):
         raise HTTPException(status_code=400, detail="group_ids must be host group ids")
+    await _lock(session)
     before = sorted((await session.execute(select(ComplianceScope.group_id).where(ComplianceScope.framework == key))).scalars().all())
     await _audit(request, caller, "posture.compliance.scope", "compliance", key, {"framework": key, "before": before, "after": ids})
     await session.execute(delete(ComplianceScope).where(ComplianceScope.framework == key))
@@ -266,7 +275,7 @@ def _last_day(value: str | None) -> str:
 
 
 async def _lock(session: AsyncSession) -> None:
-    """One change to the records at a time (PostgreSQL)."""
+    """One change to the records or the scopes at a time (PostgreSQL)."""
     if session.bind.dialect.name == "postgresql":
         await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": 7_430_002})
 
@@ -442,7 +451,9 @@ async def import_run(request: Request, file: UploadFile = File(...), host_id: st
 
         def read() -> benchmarks.Report:
             with open(upload, "rb") as f:
-                return benchmarks.parse(f)
+                rep = benchmarks.parse(f)
+            benchmarks.check_applies(rep)
+            return rep
         try:
             rep = await asyncio.to_thread(read)
         except benchmarks.BenchmarkError as exc:

@@ -341,9 +341,8 @@ async fn finish(s: &S, scan: &Row, job: Option<&Value>) -> Res<()> {
         if rep.level != Some(level) {
             return Err(format!("the result is not one of a CIS Level {level} profile"));
         }
-        if rep.rules.iter().all(|r| r.result == "notapplicable") {
-            // What content for a related distribution answers, with exit code 0.
-            return Err("every rule was reported as not applicable: the scan content is not made for this host".into());
+        if let Err(ReadErr::Bad(m)) = benchmarks::check_applies(&rep) {
+            return Err(m);
         }
         Ok((hex::encode(Sha256::digest(&raw)), rep))
     })

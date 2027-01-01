@@ -204,9 +204,7 @@ async def finish(scan: ComplianceScan, job: dict | None) -> None:
         rep = await asyncio.to_thread(benchmarks.parse, io.BytesIO(raw))
         if rep.level != scan.level:
             raise scan_result.ScanResultError(f"the result is not one of a CIS Level {scan.level} profile")
-        if all(r.result == "notapplicable" for r in rep.rules):
-            # What content for a related distribution answers, with exit code 0.
-            raise scan_result.ScanResultError("every rule was reported as not applicable: the scan content is not made for this host")
+        benchmarks.check_applies(rep)
     except (scan_result.ScanResultError, benchmarks.BenchmarkError) as exc:
         await _end(scan.id, "failed", str(exc))
         return

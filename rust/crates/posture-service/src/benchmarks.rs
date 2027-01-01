@@ -240,6 +240,14 @@ fn first(a: &str, b: &str) -> String {
     if a.is_empty() { b.to_string() } else { a.to_string() }
 }
 
+/// Content for a related distribution answers "not applicable" to every rule, with exit code 0. It is no clean scan.
+pub fn check_applies(rep: &Report) -> Result<(), ReadErr> {
+    if rep.rules.iter().all(|r| r.result == "notapplicable") {
+        return Err(ReadErr::Bad("every rule was reported as not applicable: the scan content is not made for this host".into()));
+    }
+    Ok(())
+}
+
 pub fn parse<R: std::io::Read>(src: R, now: DateTime<Utc>) -> Result<Report, ReadErr> {
     let mut rd = Reader::default();
     match xml::parse(src, &mut rd) {

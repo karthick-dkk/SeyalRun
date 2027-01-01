@@ -61,6 +61,8 @@ pub async fn drop_runs(tx: &mut PgConnection, ids: &[String]) -> Result<(), sqlx
     if ids.is_empty() {
         return Ok(());
     }
+    // a scan stored meanwhile could rely on content that is about to go
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(7_430_001_i64).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM posture_benchmark_runs WHERE id = ANY($1)").bind(ids).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM posture_benchmark_contents WHERE id NOT IN (SELECT content_id FROM posture_benchmark_runs)").execute(&mut *tx).await?;
     Ok(())
@@ -240,6 +242,19 @@ fn record_out(r: &Row) -> Value {
     Value::Object(o)
 }
 
+/// For somebody who sees only some of the hosts, without the words: they may name the others.
+fn record_for(r: &Row, all_hosts: bool) -> Value {
+    let mut v = record_out(r);
+    if !all_hosts {
+        if v["kind"] != "owner" {
+            v["text"] = json!("Shown only to people who can see every host.");
+        }
+        v["evidence"] = json!("");
+        v["decided_note"] = json!("");
+    }
+    v
+}
+
 /// The hosts one framework applies to, already narrowed to what the caller sees.
 #[derive(Default)]
 struct Scope {
@@ -330,11 +345,18 @@ fn status_of(coverage: &str, hosts: Option<&BTreeMap<&str, Vec<Hit>>>, scope: &S
     let states: Vec<&str> = hosts
         .into_iter()
         .flat_map(|h| h.values())
-        .map(|hits| sr_compliance::host_status(&hits.iter().map(|x| x.result).collect::<Vec<_>>(), hits.iter().all(|x| x.fresh)))
+        .map(|hits| {
+            let fresh: Vec<&str> = hits.iter().filter(|x| x.fresh).map(|x| x.result).collect();
+            match sr_compliance::host_status(&fresh, true) {
+                "failing" => "failing",
+                _ => sr_compliance::host_status(&hits.iter().map(|x| x.result).collect::<Vec<_>>(), fresh.len() == hits.len()),
+            }
+        })
         .collect();
     let scan = sr_compliance::control_status(coverage, &states, scope.hosts.len());
+    let lost = !scope.group_ids.is_empty() && scope.hosts.is_empty() && coverage != "manual";
     Status {
-        status: sr_compliance::with_records(scan, |k| recorded.is_some_and(|r| r.contains_key(k))),
+        status: sr_compliance::with_records(scan, |k| recorded.is_some_and(|r| r.contains_key(k)), lost),
         scan,
         assessed: states.len(),
         failing: states.iter().filter(|s| **s == "failing").count(),
@@ -349,6 +371,8 @@ struct View {
     scopes: HashMap<String, Scope>,
     contents: Contents,
     records: Records,
+    /// the caller sees every host
+    all_hosts: bool,
 }
 
 impl View {
@@ -374,7 +398,7 @@ impl View {
         if key.is_some_and(|k| !scopes.contains_key(k)) {
             return http(404, "framework not found");
         }
-        Ok(View { runs, cis, scopes, contents, records: records_in_force(c).await? })
+        Ok(View { runs, cis, scopes, contents, records: records_in_force(c).await?, all_hosts: allowed.is_none() })
     }
 
     fn recorded(&self, key: &str, control_id: &str) -> Option<&BTreeMap<String, Row>> {
@@ -503,7 +527,7 @@ fn detail(v: &View, key: &str) -> Row {
                 put(&ctl.title, &ctl.group, &ctl.coverage, Value::Null);
             }
             st.put(&mut o);
-            let recorded: Vec<Value> = v.recorded(key, id).into_iter().flat_map(|r| r.values()).map(record_out).collect();
+            let recorded: Vec<Value> = v.recorded(key, id).into_iter().flat_map(|r| r.values()).map(|r| record_for(r, v.all_hosts)).collect();
             o.insert("records".into(), json!(recorded));
             items.push((order, o));
         }
@@ -553,7 +577,7 @@ async fn get_control(c: &Ctx, key: &str, control_id: &str) -> Res<Response> {
     let history = sqlx::query("SELECT * FROM posture_compliance_records WHERE framework=$1 AND control_id=$2 ORDER BY created_at DESC, id DESC LIMIT 200");
     let history = db::rows(&history.bind(key).bind(control_id).fetch_all(&c.s.db).await.db()?);
     o.insert("kinds".into(), json!(kinds(&v, key)));
-    o.insert("records".into(), json!(history.iter().map(record_out).collect::<Vec<_>>()));
+    o.insert("records".into(), json!(history.iter().map(|r| record_for(r, v.all_hosts)).collect::<Vec<_>>()));
     o.insert("hosts_in_scope".into(), json!(scope.hosts.len()));
     let rules: Vec<Value> = rules
         .into_values()
@@ -585,6 +609,7 @@ async fn set_scope(c: &Ctx, key: &str, raw: &[u8]) -> Res<Response> {
         return http(400, "group_ids must be host group ids");
     }
     let mut tx = c.s.db.begin().await.db()?;
+    lock(&mut tx).await?;
     let mut before: Vec<String> =
         sqlx::query_scalar("SELECT group_id FROM posture_compliance_scopes WHERE framework=$1").bind(key).fetch_all(&mut *tx).await.db()?;
     before.sort();
@@ -627,7 +652,7 @@ fn last_day(value: Option<&str>) -> Res<String> {
     }
 }
 
-/// One change to the records at a time.
+/// One change to the records or the scopes at a time.
 async fn lock(tx: &mut PgConnection) -> Res<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(7_430_002_i64).execute(tx).await.db()?;
     Ok(())
@@ -954,7 +979,10 @@ async fn import_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
         return http(400, "empty upload");
     }
     let size = data.len();
-    let (sha, parsed) = tokio::task::spawn_blocking(move || (hex::encode(Sha256::digest(&data)), benchmarks::parse(data.as_slice(), scanning::now())))
+    let (sha, parsed) = tokio::task::spawn_blocking(move || {
+        let rep = benchmarks::parse(data.as_slice(), scanning::now());
+        (hex::encode(Sha256::digest(&data)), rep.and_then(|r| benchmarks::check_applies(&r).map(|()| r)))
+    })
         .await
         .map_err(|_| Fail::Unhandled)?;
     let rep = match parsed {

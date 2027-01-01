@@ -100,6 +100,8 @@ def test_control_status(coverage, hosts, in_scope, want):
 ])
 def test_what_people_record(status, kinds, want):
     assert c.with_records(status, kinds) == want
+    if want == "passing" and "attestation" in kinds:
+        assert c.with_records(status, kinds, lost_scope=True) == status
     assert set(c.NEEDS_APPROVAL) == {"not_applicable", "exception"}        # what can hide a failing control needs a second admin
 
 

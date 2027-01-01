@@ -56,8 +56,11 @@ Every control also carries `scan_status`: what the scans alone say, before the d
 | `exception` | every control and CIS rule | `failing` and `incomplete` become `accepted` | **yes** |
 | `not_applicable` | standards | the control leaves the score | **yes** |
 
-- Whatever can take a failing control off the list needs a second admin. Nobody can approve their own request, so a
-  site with one admin cannot use these two.
+- A decision that can take a failing control off the list needs a second admin. Nobody can approve their own request, so a
+  site with one admin cannot use these two. Changing the hosts a framework applies to and deleting a scan can do it too:
+  one admin may do those, both are in the audit log, and a snapshot shows the hosts and scans it was made from.
+- Where a framework is limited to host groups without any host, an attestation counts only on controls that need no scan.
+- Somebody who sees only some of the hosts sees that a decision exists, by whom and until when, but not its words.
 - All but an owner end on a day at most 366 days ahead (UTC, inclusive). After it they stop counting by themselves.
 - A new decision replaces the one of the same kind; an approved one stays in force until its successor is approved.
   Nothing is deleted: the control keeps its history.
