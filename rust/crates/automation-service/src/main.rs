@@ -98,6 +98,7 @@ enum R {
     IntFacts,
     IntRunGet,
     IntHostRuns,
+    IntHostRunCollected,
     IntHookTpl,
     IntHookRuns,
     HkList,
@@ -145,6 +146,11 @@ const ROUTES: &[(&str, &str, R)] = &[
     ("POST", "/api/v1/internal/posture/facts-runs", R::IntFacts),
     ("GET", "/api/v1/internal/job-runs/{id}", R::IntRunGet),
     ("POST", "/api/v1/internal/posture/host-runs", R::IntHostRuns),
+    (
+        "POST",
+        "/api/v1/internal/posture/host-runs/{id}/collected",
+        R::IntHostRunCollected,
+    ),
     (
         "GET",
         "/api/v1/internal/posture/hook-templates/{id}",
@@ -329,6 +335,7 @@ async fn handle(c: Ctx, r: R, cap: Option<String>, body: Body) -> Res<Response> 
         R::IntFacts => internal::facts_runs(&c, &raw).await,
         R::IntRunGet => internal::get_run(&c, &cap).await,
         R::IntHostRuns => internal::host_runs(&c, &raw).await,
+        R::IntHostRunCollected => internal::host_run_collected(&c, &cap).await,
         R::IntHookTpl => internal::hook_template(&c, &cap).await,
         R::IntHookRuns => internal::hook_runs(&c, &raw).await,
         R::HkList => hk::list_jobs(&c).await,

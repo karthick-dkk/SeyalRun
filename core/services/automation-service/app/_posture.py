@@ -33,6 +33,9 @@ HOST_OP_TEMPLATES = {
                       "Checks a host against its server policy (users, groups, sudoers, sshd, password rules, "
                       "file permissions) and applies it. Started from Posture → Server policy only; the script "
                       "is fixed in the image."),
+    "benchmark_scan": ("System · CIS Benchmark Scan",
+                       "Read-only: runs the OpenSCAP scanner installed on a host against the CIS benchmark of its "
+                       "distribution. Started from Compliance → Frameworks only; the script is fixed in the image."),
 }
 
 # Template default_params an admin may set to change HOW the fixed script is

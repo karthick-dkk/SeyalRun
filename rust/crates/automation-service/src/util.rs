@@ -1,7 +1,7 @@
 //! Small Python-library equivalents the routes need (shlex.quote, urllib.parse.urlparse).
 
 /// Runs of these are never replayed by the generic re-run button (app/_host_ops.py NO_RERUN_ACTIONS).
-pub const NO_RERUN_ACTIONS: [&str; 3] = ["package_ops", "host_reboot", "server_policy"];
+pub const NO_RERUN_ACTIONS: [&str; 4] = ["package_ops", "host_reboot", "server_policy", "benchmark_scan"];
 
 /// `shlex.quote`.
 pub fn shlex_quote(s: &str) -> String {
@@ -99,4 +99,4 @@ pub const HOST_OP_PARAM: &str = "_host_op";
 pub const OP_TOKEN_PARAM: &str = "_op_token";
 pub const HOOK_TEMPLATE_PARAM: &str = "_hook_template_updated_at";
 pub const APPROVED_BY_PARAM: &str = "_approved_by";
-pub const READ_ONLY_OPS: [&str; 3] = ["plan", "snapshot", "policy_check"];
+pub const READ_ONLY_OPS: [&str; 4] = ["plan", "snapshot", "policy_check", "cis_scan"];

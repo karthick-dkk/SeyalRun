@@ -291,6 +291,12 @@ async def host_op_run(*, action: str, op: str, args: dict, host_id: str, token: 
                            "accountable_user_ids": accountable or []})
 
 
+async def host_op_collected(run_id: str) -> None:
+    """The result of a benchmark scan is stored here now: automation-service may drop its copy."""
+    await _call("POST", get_settings().automation_service_url, "automation-service",
+                f"/api/v1/internal/posture/host-runs/{run_id}/collected")
+
+
 async def hook_template(template_id: str) -> dict:
     s = get_settings()
     return await _call("GET", s.automation_service_url, "automation-service",

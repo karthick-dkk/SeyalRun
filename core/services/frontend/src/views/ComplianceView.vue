@@ -8,7 +8,7 @@
         </div>
         <div class="acts">
           <button class="btn ib" type="button" aria-label="Refresh" title="Refresh" @click="load">↺</button>
-          <button v-if="auth.isAdmin && !unavailable" class="btn p" type="button" @click="openImport">Import scan</button>
+          <template v-if="auth.isAdmin && !unavailable"><button class="btn" type="button" @click="openImport">Import scan</button><button class="btn p" type="button" @click="scanNow">Scan now</button></template>
         </div>
       </div>
 
@@ -42,8 +42,8 @@
                 <div class="muted fws">{{ plural(f.hosts_in_scope, 'host') }} in scope{{ f.group_ids.length ? `, from ${plural(f.group_ids.length, 'host group')}` : '' }}</div>
               </router-link>
             </div>
-            <div v-else-if="!loading" class="card"><div class="empty-state"><b>No CIS scan yet</b>{{ auth.isAdmin ? 'Run OpenSCAP with a CIS profile on a host, then import the result file.' : 'An admin has not imported a CIS scan yet.' }}
-              <div v-if="auth.isAdmin" style="margin-top:12px"><button class="btn" type="button" @click="openImport">Import scan</button></div></div></div>
+            <div v-else-if="!loading" class="card"><div class="empty-state"><b>No CIS scan yet</b>{{ auth.isAdmin ? 'Scan your Linux hosts from here, or import the result file of a scan you ran yourself.' : 'An admin has not scanned a host yet.' }}
+              <div v-if="auth.isAdmin" style="margin-top:12px"><button class="btn" type="button" @click="scanNow">Scan now</button></div></div></div>
           </section>
           <p class="hint">Scans older than {{ maxAge }} days do not count. This is evidence for an audit, not a certification.</p>
         </template>
@@ -53,9 +53,12 @@
           <div v-if="!pending.length && !loading" class="card"><div class="empty-state"><b>Nothing is waiting</b>Exceptions and "not applicable" requests appear here until a second admin decides.</div></div>
         </section>
 
-        <section v-else class="card">
+        <template v-else>
+        <OwnScans v-model:open="scanning" @stored="load" />
+        <section class="card">
+          <div class="rh"><h2 class="h2">Results</h2></div>
           <div class="tw"><table class="t">
-            <thead><tr><th>Host</th><th>Profile</th><th>Scanned</th><th class="r">Pass</th><th class="r">Fail</th><th class="r">Other</th><th>State</th><th>Imported by</th><th class="r"><span class="vh">Actions</span></th></tr></thead>
+            <thead><tr><th>Host</th><th>Profile</th><th>Scanned</th><th class="r">Pass</th><th class="r">Fail</th><th class="r">Other</th><th>State</th><th>Added by</th><th class="r"><span class="vh">Actions</span></th></tr></thead>
             <tbody>
               <tr v-for="r in runs" :key="r.id">
                 <td><router-link class="lk" :to="`/posture/hosts/${r.host_id}`">{{ r.hostname || r.host_id }}</router-link></td>
@@ -70,8 +73,9 @@
               </tr>
             </tbody>
           </table></div>
-          <div v-if="!runs.length && !loading" class="empty-state"><b>No scans</b>Imported OpenSCAP results appear here.</div>
+          <div v-if="!runs.length && !loading" class="empty-state"><b>No results</b>The results of scans, and imported ones, appear here.</div>
         </section>
+        </template>
         <div v-if="loading && !frameworks.length" class="empty-state">Loading…</div>
       </div>
     </div>
@@ -103,6 +107,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
+import OwnScans from '@/components/posture/OwnScans.vue'
 import RecordCard from '@/components/posture/RecordCard.vue'
 import StatusBar from '@/components/posture/StatusBar.vue'
 import api from '@/api/client'
@@ -124,6 +129,9 @@ const { confirm } = useConfirm()
 type Tab = 'frameworks' | 'scans' | 'approvals'
 const tab = ref<Tab>(route.query.tab === 'scans' ? 'scans' : route.query.tab === 'approvals' && auth.isAdmin ? 'approvals' : 'frameworks')
 function setTab(t: Tab) { tab.value = t; router.replace({ query: t === 'frameworks' ? {} : { tab: t } }) }
+
+const scanning = ref(false)
+function scanNow() { setTab('scans'); scanning.value = true }
 
 const loading = ref(false); const unavailable = ref(false); const error = ref(''); const notice = ref('')
 const frameworks = ref<Framework[]>([]); const runs = ref<Run[]>([]); const maxAge = ref(90)
@@ -176,6 +184,7 @@ async function submitImport() {
 
 <style scoped>
 .h2 { font-size: 15px; font-weight: 600; margin: 4px 0 0; }
+.rh { padding: 12px 16px 8px; }
 .fw { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 12px; }
 .fwc { padding: 16px; display: flex; flex-direction: column; gap: 10px; color: inherit; text-decoration: none; transition: border-color .15s; }
 .fwc:hover { border-color: var(--link); }

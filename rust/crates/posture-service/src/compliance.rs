@@ -10,6 +10,7 @@ use crate::patchutil::audit_critical;
 use crate::policy_engine::pol_db::{self, all, now, one, ts};
 use crate::pystr::clip;
 use crate::scanning::{self, multipart};
+use crate::scan_api;
 use crate::{clients, pyval, Ctx};
 use axum::response::Response;
 use chrono::{Duration, NaiveDate, Utc};
@@ -71,12 +72,13 @@ pub async fn forget_host(tx: &mut PgConnection, host_id: &str) -> Result<usize, 
     Ok(ids.len())
 }
 
-async fn find_run(conn: &mut PgConnection, host_id: &str, sha: &str) -> Result<Option<String>, sqlx::Error> {
+pub async fn find_run(conn: &mut PgConnection, host_id: &str, sha: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT id FROM posture_benchmark_runs WHERE host_id=$1 AND sha256=$2").bind(host_id).bind(sha).fetch_optional(conn).await
 }
 
 /// Serialised, so two imports cannot both create one content row. Returns the run's id.
-async fn store(tx: &mut PgConnection, rep: &Report, host_id: &str, hostname: &str, sha: &str, caller: &Caller) -> Result<String, sqlx::Error> {
+/// `by`: user id and name.
+pub async fn store(tx: &mut PgConnection, rep: &Report, host_id: &str, hostname: &str, sha: &str, by: (&str, &str)) -> Result<String, sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(7_430_001_i64).execute(&mut *tx).await?;
     if let Some(id) = find_run(tx, host_id, sha).await? {
         return Ok(id);
@@ -101,8 +103,8 @@ async fn store(tx: &mut PgConnection, rep: &Report, host_id: &str, hostname: &st
         ("sha256", s(sha)),
         ("counts", Val::J(rep.counts())),
         ("results", Val::S(results)),
-        ("imported_by", s(&caller.user_id)),
-        ("imported_by_name", s(&caller.username)),
+        ("imported_by", s(by.0)),
+        ("imported_by_name", s(by.1)),
         ("imported_at", Val::T(now())),
     ];
     pol_db::insert(tx, "posture_benchmark_runs", &cols).await?;
@@ -910,7 +912,7 @@ async fn list_runs(c: &Ctx) -> Res<Response> {
     let only: Option<Vec<String>> = allowed.map(|a| a.into_iter().collect());
     let sql = format!(
         "SELECT {RUN_COLS} FROM posture_benchmark_runs WHERE ($1::text[] IS NULL OR host_id = ANY($1)) AND ($2::text IS NULL OR host_id = $2) \
-         ORDER BY evaluated_at DESC, id LIMIT 500"
+         ORDER BY evaluated_at DESC, hostname, profile_id, id LIMIT 500"
     );
     let rows = db::rows(&sqlx::query(&sql).bind(only).bind(host_id).fetch_all(&c.s.db).await.db()?);
     let items: Vec<Value> = rows.iter().map(|r| Value::Object(run_out(r, current.contains(&db::s(r, "id"))))).collect();
@@ -973,7 +975,7 @@ async fn import_run(c: &Ctx, raw: &[u8]) -> Res<Response> {
         audit_critical(c, &caller, "posture.compliance.import", "host", &host_id, details).await?;
     }
     let name = host.get("name").filter(|n| pyval::truthy(n)).map(pyval::py_str).unwrap_or_default();
-    let id = match store(&mut tx, &rep, &host_id, &name, &sha, &caller).await {
+    let id = match store(&mut tx, &rep, &host_id, &name, &sha, (&caller.user_id, &caller.username)).await {
         Ok(id) => id,
         Err(e) if db::is_unique_violation(&e) => return http(409, "the same content is being imported by another request; try again"),
         Err(e) => return Err(db::dberr(e)),
@@ -1027,6 +1029,11 @@ pub async fn handle(c: &Ctx, m: &str, t: &str, cap: &[String], raw: &[u8]) -> Op
         ("GET", "/benchmarks") => list_runs(c).await,
         ("POST", "/benchmarks/import") => import_run(c, raw).await,
         ("DELETE", "/benchmarks/{run_id}") => delete_run(c, &cap[0]).await,
+        ("GET", "/scans") => scan_api::list_scans(c).await,
+        ("POST", "/scans") => scan_api::start_scans(c, raw).await,
+        ("DELETE", "/scans/{scan_id}") => scan_api::cancel_scan(c, &cap[0]).await,
+        ("GET", "/schedule") => scan_api::get_schedule(c).await,
+        ("PUT", "/schedule") => scan_api::set_schedule(c, raw).await,
         _ => return None,
     })
 }

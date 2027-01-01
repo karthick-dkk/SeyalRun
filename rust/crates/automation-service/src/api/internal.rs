@@ -739,6 +739,40 @@ pub async fn get_run(c: &Ctx, run_id: &str) -> Res<Response> {
     ))
 }
 
+// ------------------------------------------------------------------ POST /internal/posture/host-runs/{id}/collected
+
+/// posture-service has stored the result of a benchmark scan: the copy in the job output (about
+/// 2 MB) goes, the lines that say what ran stay.
+pub async fn host_run_collected(c: &Ctx, run_id: &str) -> Res<Response> {
+    gate(c, &POSTURE)?.finish()?;
+    let run = models::get_run(&c.s.db, run_id).await?;
+    let tmpl = match &run {
+        Some(r) => models::get_template(&c.s.db, &r.job_template_id).await?,
+        None => None,
+    };
+    let (Some(run), Some(_)) = (run, tmpl.filter(|t| t.action_type == crate::host_ops::BENCHMARK_ACTION)) else {
+        return http(404, "no such benchmark scan run");
+    };
+    if ["pending", "running", "pending_approval"].contains(&run.status.as_str()) {
+        return http(409, "the run has not finished");
+    }
+    let lines = run.output_lines.as_array().cloned().unwrap_or_default();
+    let first = lines
+        .iter()
+        .position(|x| x.as_str().is_some_and(|s| s.contains("SEYALRUN-SCAN-BEGIN")));
+    if let Some(i) = first {
+        let mut kept = lines[..i].to_vec();
+        kept.push(json!("[result stored in Compliance]"));
+        sqlx::query("UPDATE za_job_runs SET output_lines = $1::text::json WHERE id = $2")
+            .bind(dumps_db(&Value::Array(kept)))
+            .bind(&run.id)
+            .execute(&c.s.db)
+            .await
+            .map_err(db_err)?;
+    }
+    Ok(json_response(200, &json!({"removed": first.is_some()})))
+}
+
 // ------------------------------------------------------------------ POST /internal/posture/host-runs
 
 struct HostOpCreate {
@@ -774,7 +808,7 @@ pub async fn host_runs(c: &Ctx, raw: &[u8]) -> Res<Response> {
     let p = parse_body(&mut d, &body, |f| {
         let action = f.literal(
             "action",
-            &["package_ops", "host_reboot", "server_policy"],
+            &["package_ops", "host_reboot", "server_policy", "benchmark_scan"],
             None,
         );
         let op = f.req_str("op", Some(1), Some(20));

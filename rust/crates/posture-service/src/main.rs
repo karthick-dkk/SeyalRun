@@ -47,6 +47,8 @@ mod feeds;
 mod findings;
 mod policies;
 mod policy_engine;
+mod scan_api;
+mod scan_engine;
 mod rollout_engine;
 
 use axum::{
@@ -461,6 +463,11 @@ fn audit_table() -> &'static Vec<(&'static str, Regex, &'static str, &'static st
             ("GET", format!("^{p}/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshots", "compliance"),
             ("POST", format!("^{p}/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshot", "compliance"),
             ("GET", format!("^{p}/compliance/snapshots/([^/]+)/?$"), "posture.compliance.view_snapshot", "compliance"),
+            ("GET", format!("^{p}/compliance/scans/?$"), "posture.compliance.scans", "compliance"),
+            ("POST", format!("^{p}/compliance/scans/?$"), "posture.compliance.scan", "compliance"),
+            ("DELETE", format!("^{p}/compliance/scans/([^/]+)/?$"), "posture.compliance.cancel_scan", "compliance"),
+            ("GET", format!("^{p}/compliance/schedule/?$"), "posture.compliance.view_schedule", "compliance"),
+            ("PUT", format!("^{p}/compliance/schedule/?$"), "posture.compliance.schedule", "compliance"),
             ("GET", "^/api/v1/changes/email-action/?$".into(), "changes.link.view", "change_request"),
             ("POST", "^/api/v1/changes/email-action/?$".into(), "changes.link.use", "change_request"),
             ("GET", "^/api/v1/changes/summary/?$".into(), "changes.summary", "change_request"),
@@ -690,6 +697,7 @@ async fn run() {
     rollout_engine::spawn(&state);
     policy_engine::spawn(&state);
     changes_engine::spawn(&state);
+    scan_engine::spawn(&state);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     axum::serve(listener, app(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {

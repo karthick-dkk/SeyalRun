@@ -306,6 +306,7 @@ ROUTES = {
     ("POST", "/api/v1/internal/notifications"): {"identity-service", "inventory-service", "posture-service"},
     ("POST", "/api/v1/internal/posture/facts-runs"): {"posture-service"},
     ("POST", "/api/v1/internal/posture/host-runs"): {"posture-service"},
+    ("POST", "/api/v1/internal/posture/host-runs/r1/collected"): {"posture-service"},
     ("POST", "/api/v1/internal/posture/hook-runs"): {"posture-service"},
     ("GET", "/api/v1/internal/posture/hook-templates/t1"): {"posture-service"},
     ("GET", "/api/v1/internal/job-runs/r1"): {"posture-service", "zabbix-integration-service"},

@@ -1,6 +1,6 @@
 # Compliance (SeyalRun 4.3)
 
-Status: 4.3.0-alpha.1. Python and Rust, with pages in the console.
+Status: 4.3.0-alpha.2. Python and Rust, with pages in the console.
 
 One page, **Compliance → Frameworks**, shows where the fleet stands against CIS benchmarks
 (Level 1 and Level 2), PCI DSS 4.0.1, ISO/IEC 27001:2022 and SOC 2, and holds the management
@@ -43,7 +43,6 @@ A rule that two current scans of a host both report counts once, from the newer 
 | `needs_review` | every scan is clean, but the control is `partial` or `manual`: a person has to confirm it |
 | `passing` | every host in scope passes a control that a scan can prove (CIS rules) |
 | `not_applicable` | the rules apply to none of the hosts. A `partial` control goes to `needs_review` instead: that no rule applied does not say that the control does not |
-
 | `accepted` | the control is `failing` or `incomplete`, and an approved exception is in force |
 
 The score is passing / applicable controls. Everything else counts against it, `accepted` too.
@@ -65,8 +64,33 @@ Every control also carries `scan_status`: what the scans alone say, before the d
 - A snapshot stores a framework as it is: controls, decisions, hosts in scope and the scans used with their SHA-256.
   There is no route to change or delete one. The console exports a framework or a snapshot as CSV, a snapshot also as JSON.
 
+## Scans run by SeyalRun
+**Scans → Scan now** scans the hosts and host groups you pick; **Set a schedule** does it every 1 to 90 days at a given
+hour. The schedule is off until an admin saves one, and it runs in the name of whoever saved it last.
+SeyalRun installs nothing. Each host needs:
+
+- an enabled Linux entry in the inventory with a credential that can become root;
+- OpenSCAP: `openscap-scanner` (`openscap-utils` on SLES);
+- the SCAP Security Guide file made for exactly its distribution and release, in `/usr/share/xml/scap/ssg/content`, where only
+  root can change it (it decides what root runs). On RHEL, Rocky, Alma and Oracle Linux the package `scap-security-guide`
+  has it. **The packages of Ubuntu 24.04 and Debian do not have a CIS Level 2 profile for these releases**: copy, for
+  example, `ssg-ubuntu2404-ds.xml` from a [SCAP Security Guide release](https://github.com/ComplianceAsCode/content/releases).
+
+If something is missing, the scan ends without a result and says what. It never falls back to the content of a related
+distribution: on Rocky 9 the RHEL 9 file reports every rule as not applicable and looks like a clean run.
+
+- posture-service asks for a scan of one host at one level; automation-service runs its own fixed script over SSH. Nobody
+  can pass a command, a profile or a path.
+- The scan goes on when the connection drops, and SeyalRun picks it up again. At most 5 hosts are scanned at a time, with
+  low priority on the host, for at most 90 minutes each; a scan without an answer after 3 hours has failed.
+- The approval rules for an admin's own runs apply. Where they make production hosts wait for approval, each scheduled scan
+  of such a host waits too.
+- The result is checked (size, SHA-256, level, and that any rule applied at all) and stored like an imported one. Then
+  it is removed from the job's output. The host keeps its copy in `/var/lib/seyalrun/ops` (root only) until a later scan clears it.
+- `scan-*` runs appear in the job history as "System · CIS Benchmark Scan". The template cannot be started by hand.
+
 ## Importing a scan
-On the host, with SCAP Security Guide content:
+Still there for hosts that SeyalRun cannot reach. On the host, with SCAP Security Guide content:
 
 ```sh
 sudo oscap xccdf eval --profile xccdf_org.ssgproject.content_profile_cis_level2_server \
@@ -90,11 +114,15 @@ A result file may be up to 64 MB.
 | `GET /benchmarks?host_id=` | same as the first row |
 | `POST /benchmarks/import` (`file`, `host_id`) | fleet admin |
 | `DELETE /benchmarks/{run_id}` | fleet admin |
+| `GET /scans` | same as the first row |
+| `POST /scans` (`host_ids`, `group_ids`, `level` 1 or 2), `DELETE /scans/{id}` (one that has not started) | fleet admin |
+| `GET` and `PUT /schedule` (`enabled`, `level`, `group_ids`, `every_days`, `hour`) | fleet admin |
 | `PUT /frameworks/{key}/scope` (`group_ids`) | fleet admin |
 
 Every write records a critical audit row first and is refused when the audit log cannot be written.
 
 ## Plan
-- **alpha.1 (this one):** the above.
-- **alpha.2:** SeyalRun runs `oscap` on the hosts itself. 4.3 is not stable without it: one upload per host does not suit a fleet.
+- **alpha.1:** frameworks, decisions, snapshots and the import.
+- **alpha.2 (this one):** SeyalRun runs the scans itself, on demand and on a schedule.
+- **Before stable:** SeyalRun brings the content to hosts whose distribution does not package it (signed, like the vulnerability feeds).
 - Later: SeyalRun's own evidence (server policy, open critical findings, MFA, audit chain), CIS-CAT import, custom benchmarks.

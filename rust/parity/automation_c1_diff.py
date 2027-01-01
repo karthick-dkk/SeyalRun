@@ -288,7 +288,7 @@ def scenario(p: Phase):
 
     # ------------------------------------------------------------ auth matrix (body {} -> 422 once admitted)
     routes = [("job-runs", "POST", R_RUN), ("notifications", "POST", R_NOT), ("facts", "POST", R_FACTS),
-              ("get-run", "GET", R_RUN + "/nope"), ("host-runs", "POST", R_HOST), ("hook-tpl", "GET", R_HTPL + "nope"),
+              ("get-run", "GET", R_RUN + "/nope"), ("host-runs", "POST", R_HOST), ("collected", "POST", R_HOST + "/nope/collected"), ("hook-tpl", "GET", R_HTPL + "nope"),
               ("hook-runs", "POST", R_HOOK)]
     variants = [
         ("no caller", H()), ("empty caller", H(**{"X-Caller-Token": ""})), ("garbage caller", H(who="abc.def")),
@@ -521,6 +521,27 @@ def scenario(p: Phase):
         json.dumps({"_target_host_ids": ["slow-hr-a"], "_op_token": "tok-wait-0006", "_host_op": {"op": "install", "args": {}}}))
     hr("hr busy 409 commits supersede", "slow-hr-a", "tok-busy-0001", op="upgrade", args={},
        approval={"reference": "REF-8", "approved_by": "admin-9"})
+    # CIS scans (4.3): one level, nothing else; then the clean-up of a stored result
+    for nm, op, args in (("no level", "cis_scan", {}), ("level 3", "cis_scan", {"level": 3}), ("level text", "cis_scan", {"level": "2"}), ("level true", "cis_scan", {"level": True}),
+                         ("level 2.0", "cis_scan", {"level": 2.0}), ("more", "cis_scan", {"level": 2, "profile": "x"}), ("other op", "plan", {"level": 2})):
+        hr(f"hr scan {nm}", "hr-0", "tok-scan-0001", action="benchmark_scan", op=op, args=args)
+    hr("hr scan beside a live change", "slow-hr-a", "scan-0000-01", action="benchmark_scan", op="cis_scan", args={"level": 2})
+    hr("hr scan", "hr-9", "scan-0000-02", action="benchmark_scan", op="cis_scan", args={"level": 1})
+    done = lambda rid: f"{R_HOST}/{rid}/collected"      # noqa: E731
+    for i, (action, status, lines) in enumerate((
+            ("benchmark_scan", "success", ["[host:h] scanner: é", "[host:h] SEYALRUN-SCAN-BEGIN v1 gz x 1", "[host:h] AAAA", "[host:h] SEYALRUN-SCAN-END"]),
+            ("benchmark_scan", "failed", ["[host:h] SEYALRUN-SCAN-ERROR no_scanner x"]), ("benchmark_scan", "success", []),
+            ("benchmark_scan", "running", ["[host:h] SEYALRUN-SCAN-BEGIN v1 gz x 1"]), ("package_ops", "success", ["[host:h] SEYALRUN-SCAN-BEGIN v1 gz x 1"]))):
+        rid = f"run-cis-{i}"
+        p.x("INSERT INTO za_job_runs (id, job_template_id, triggered_by, status, params, output_lines, host_results, started_at) "
+            f"SELECT '{rid}', id, 'user:seed', '{status}', '{{}}'::json, $1::json, '{{}}'::json, now() FROM za_job_templates WHERE action_type = '{action}' ORDER BY created_at LIMIT 1",
+            json.dumps(lines))
+        R(f"collected {action} {status} {len(lines)}", "POST", done(rid), pos)
+        R(f"collected {action} {status} {len(lines)}, read", "GET", R_RUN + "/" + rid, pos)
+        R(f"collected {action} {status} {len(lines)}, again", "POST", done(rid), pos)
+        p.x(f"UPDATE za_job_runs SET status = 'success' WHERE id = '{rid}'")
+    R("collected unknown run", "POST", done("nope"), pos)
+
     hr("hr busy read-only allowed", "slow-hr-a", "tok-plan-0001", op="plan")
 
     # ------------------------------------------------------------ hook templates / hook runs

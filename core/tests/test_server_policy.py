@@ -298,7 +298,7 @@ def test_executor_refuses_a_login_name_it_cannot_reason_about(monkeypatch, auto_
 
 def test_server_policy_is_wired_into_automation():
     internal = (AUTO / "app/api/internal.py").read_text()
-    assert 'Literal["package_ops", "host_reboot", "server_policy"]' in internal
+    assert 'Literal["package_ops", "host_reboot", "server_policy", "benchmark_scan"]' in internal
     posture = (AUTO / "app/_posture.py").read_text()
     assert '"server_policy": ("System · Server Policy"' in posture
     clients = (CORE / "services/posture-service/app/policy_engine.py").read_text()

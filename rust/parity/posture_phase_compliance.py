@@ -176,6 +176,136 @@ def _management():
     _db("managed")
 
 
+_TS = "posture_compliance_scans"
+
+
+def _sql(q):
+    async def go():
+        out = {}
+        for k, s in S.items():
+            conn = await s.db()
+            try:
+                out[k] = [dict(r) for r in await conn.fetch(q)]
+            finally:
+                await conn.close()
+        return out
+    return asyncio.run(go())
+
+
+def _scans_settle(where="status IN ('scheduled','queued','running','awaiting_approval')", timeout=60):
+    import time
+    end = time.monotonic() + timeout
+    while any(_sql(f"SELECT id FROM {_TS} WHERE {where}").values()):
+        if time.monotonic() > end:
+            report(False, "scans: the engine settles", str(_sql(f"SELECT host_id, level, status, error FROM {_TS}")))
+            return
+        time.sleep(0.5)
+    time.sleep(1.5)         # the audit row and the clean-up call come after the status
+
+
+def _engine_calls(name):
+    """What the engine sent, in no particular order: it works on its own clock."""
+    got = {}
+    for k, s in S.items():
+        keep = [e for e in s.log() if "/internal/posture/host-runs" in e["path"] or e["path"].endswith("/internal/audit")]
+        got[k] = sorted(UUID.sub("<id>", ordered(strip_vol(e))) for e in keep)
+    report(got["py"] == got["rs"], f"scans: {name}: what was sent", "\n ".join(f"{k}={str(v)[:2500]}" for k, v in got.items()))
+
+
+def _start(name, body, headers=None, ctl=None, expect=201, settle=True):
+    """Starts scans on both sides, lets them end, and compares the answer, the calls and the rows."""
+    got = {}
+    for k, s in S.items():
+        s.reset()
+        if ctl:
+            s.ctl(**ctl)
+        r, b = s.send("POST", _C + "/scans", headers or A("admin", "u-admin"), json_body=body)
+        got[k] = (r.status_code, s.norm(b))
+    report(ordered(got["py"]) == ordered(got["rs"]) and got["py"][0] == expect, f"scans: {name}", f"py={ordered(got['py'])[:1500]}\n rs={ordered(got['rs'])[:1500]}")
+    if settle:
+        _scans_settle()
+        _engine_calls(name)
+        _scan_rows(name)
+
+
+def _scan_rows(name):
+    compare_db(f"scans {name}", [(_TS, "created_at, host_id"), ("posture_benchmark_runs", "evaluated_at, host_id, sha256")])
+
+
+def _own_scans():
+    """Scans that SeyalRun runs itself. What the hosts answer is in posture_stub_cis.py, per host, level and turn."""
+    both = ["h-0002", "h-0001"]
+    now_admin = lambda: A("admin", "u-admin")      # noqa: E731 - the shared headers are minted once and expire
+    auth_cases(_C + "/scans")
+    auth_cases(_C + "/scans", "POST", json_body={"host_ids": ["h-0001"], "level": 2})
+    auth_cases(_C + "/scans/x", "DELETE")
+    auth_cases(_C + "/schedule")
+    plan = {"enabled": False, "level": 2, "group_ids": ["g-web"], "every_days": 7, "hour": 3}
+    auth_cases(_C + "/schedule", "PUT", json_body=plan)
+    for nm, h in (("support", lambda: A("support", "u-support", real="support")), ("limited", lambda: A("user", "u-limited", real="user")), ("kiosk", lambda: A("admin", "u-kiosk", kiosk="h-0001"))):
+        case(f"scans as {nm}", "GET", _C + "/scans", headers=h())
+        case(f"start scans as {nm}", "POST", _C + "/scans", headers=h(), json_body={"host_ids": ["h-0001"], "level": 2})
+        case(f"schedule as {nm}", "GET", _C + "/schedule", headers=h())
+        case(f"save the schedule as {nm}", "PUT", _C + "/schedule", headers=h(), json_body=plan)
+    for nm, body in {"no body": None, "empty": {}, "a list": [1], "no level": {"host_ids": both}, "level 0": {"host_ids": both, "level": 0}, "level 3": {"host_ids": both, "level": 3},
+                     "level text": {"host_ids": both, "level": "x"}, "no target": {"level": 2}, "host_ids not a list": {"host_ids": "h", "level": 2}, "host id not text": {"host_ids": [1], "level": 2},
+                     "empty host id": {"host_ids": [""], "level": 2}, "long host id": {"host_ids": ["h" * 37], "level": 2}, "long group id": {"group_ids": ["h" * 37], "level": 2},
+                     "too many hosts": {"host_ids": [str(i) for i in range(1001)], "level": 2}, "too many groups": {"group_ids": [str(i) for i in range(501)], "level": 2},
+                     "windows, off and unknown": {"host_ids": ["h-0003", "h-0004", "nope"], "level": 2}, "empty group": {"group_ids": ["g-none"], "level": 2}}.items():
+        case(f"start scans: {nm}", "POST", _C + "/scans", headers=now_admin(), json_body=body)
+    case("start scans: invalid json", "POST", _C + "/scans", headers={**now_admin(), "content-type": "application/json"}, content=b'{"x": ')
+    case("start scans: audit down", "POST", _C + "/scans", headers=now_admin(), json_body={"host_ids": both, "level": 2}, ctl={"audit_fail": True}, expect=503)
+    case("start scans: inventory down", "POST", _C + "/scans", headers=now_admin(), json_body={"host_ids": both, "level": 2}, ctl={"routes": {"GET /api/v1/hosts": {"status": 500, "body": {}}}})
+    compare_db("no scan yet", [(_TS, "created_at")])
+    _start("two hosts and two that cannot be scanned", {"host_ids": [*both, "h-0003", "nope", "h-0001"], "level": 2})
+    for i in range(2, 7):
+        _start(f"level 2, turn {i}", {"host_ids": both, "level": "2" if i == 3 else 2})
+    for i in range(1, 4):
+        _start(f"level 1, turn {i}", {"host_ids": both, "group_ids": ["g-web", "g-none"], "level": 1})
+    _start("automation refuses", {"host_ids": both, "level": 2}, ctl={"routes": {"POST /api/v1/internal/posture/host-runs": {"status": 403, "body": {"detail": "no é"}}}})
+    _start("automation is down", {"host_ids": ["h-0001"], "level": 2}, ctl={"routes": {"POST /api/v1/internal/posture/host-runs": {"status": 503, "body": {"detail": "busy"}}}}, settle=False)
+    _scans_settle("status='scheduled' AND tries=0")
+    _scan_rows("waits after a 503")
+    _start("one waits already", {"host_ids": both, "level": 2}, settle=False)
+    _scans_settle("host_id='h-0002' AND status IN ('scheduled','queued','running')")
+    path = _C + "/scans/{id}"
+    first = {k: v[0]["id"] for k, v in _sql(f"SELECT id FROM {_TS} WHERE status='scheduled' ORDER BY created_at").items()}
+    _each("cancel: support", "DELETE", path, first, A("support", "u-support", real="support"), expect=403)
+    _each("cancel: audit down", "DELETE", path, first, now_admin(), ctl={"audit_fail": True}, expect=503)
+    _each("cancel", "DELETE", path, first, now_admin(), expect=204)
+    _each("cancel again", "DELETE", path, first, now_admin(), expect=409)
+    case("cancel an unknown one", "DELETE", _C + "/scans/nope", headers=now_admin(), expect=404)
+    COVERED.add(("DELETE", _C + "/scans/{scan_id}"))
+    _scan_rows("cancelled")
+    for q in ({}, {"host_id": "h-0001"}, {"host_id": ""}, {"host_id": "x" * 37}, {"host_id": "h-0009"}):
+        case(f"scans {q}", "GET", _C + "/scans", headers=now_admin(), params=q)
+    case("scans as limited", "GET", _C + "/scans", headers=A("user", "u-limited", real="user"))
+
+    case("schedule: never saved", "GET", _C + "/schedule", headers=now_admin(), expect=200)
+    for nm, ch in {"no enabled": {"enabled": None}, "odd enabled": {"enabled": "maybe"}, "level 3": {"level": 3}, "no groups": {"group_ids": None}, "empty group": {"group_ids": [""]}, "0 days": {"every_days": 0},
+                   "91 days": {"every_days": 91}, "hour 24": {"hour": 24}, "hour -1": {"hour": -1}, "half an hour": {"hour": 2.5}}.items():
+        case(f"schedule: {nm}", "PUT", _C + "/schedule", headers=now_admin(), json_body={**plan, **ch})
+    for nm, body in (("no body", None), ("empty", {}), ("a list", [1])):
+        case(f"schedule: {nm}", "PUT", _C + "/schedule", headers=now_admin(), json_body=body)
+    case("schedule: audit down", "PUT", _C + "/schedule", headers=now_admin(), json_body=plan, ctl={"audit_fail": True}, expect=503)
+    case("schedule: saved, off", "PUT", _C + "/schedule", headers=now_admin(), json_body={**plan, "group_ids": ["g-web", "a", "g-web"]}, expect=200)
+    case("schedule: on", "PUT", _C + "/schedule", headers=A("admin", "u-admin2"), json_body={**plan, "enabled": "yes", "group_ids": [], "level": 2}, expect=200)
+    case("schedule: read", "GET", _C + "/schedule", headers=now_admin(), expect=200)
+    at = _sql("SELECT next_run_at FROM posture_compliance_schedule")
+    report(at["py"] == at["rs"], "schedule: the same next run", str(at))
+    for s in S.values():
+        s.reset()
+    _sql("UPDATE posture_compliance_schedule SET next_run_at = date_trunc('hour', now()) - interval '9 days' RETURNING id")
+    _scans_settle("false OR NOT EXISTS (SELECT 1 FROM posture_compliance_scans WHERE trigger='schedule')")
+    _scans_settle()
+    _engine_calls("scheduled")
+    _scan_rows("scheduled")
+    at = _sql("SELECT next_run_at FROM posture_compliance_schedule")
+    report(at["py"] == at["rs"], "schedule: the same run after it", str(at))
+    compare_db("schedule", [("posture_compliance_schedule", "id")])
+    _look("own scans")
+
+
 def phase_compliance():
     for path, m in ((_C + "/frameworks", "GET"), (_C + "/frameworks/soc2", "GET"), (_C + "/frameworks/soc2/controls/CC6.1", "GET"),
                     (_C + "/benchmarks", "GET"), (_C + "/benchmarks/x", "DELETE")):
@@ -274,6 +404,7 @@ def phase_compliance():
     _db("deleted")
     _look("deleted")
     _management()
+    _own_scans()
 
 
 phase("compliance", phase_compliance)

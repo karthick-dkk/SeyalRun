@@ -22,7 +22,7 @@ from libs.securelog import configure_logging
 from libs.servicetoken import ServiceTokenError, verify
 from sqlalchemy import text
 
-from . import audit, changes_engine, clients, collector, feeds, policy_engine, rollout_engine, scanning
+from . import audit, changes_engine, clients, collector, feeds, policy_engine, rollout_engine, scan_engine, scanning
 from .api.changes import public as changes_public_router
 from .api.changes import router as changes_router
 from .api.compliance import router as compliance_router
@@ -62,7 +62,8 @@ async def lifespan(app: FastAPI):
         logger.exception("could not reconcile interrupted feed imports")
     scanning.registry()  # discover scanner plugins at startup, not on first request
     tasks = [asyncio.create_task(collector.poll_loop()), asyncio.create_task(rollout_engine.loop()),
-             asyncio.create_task(policy_engine.loop()), asyncio.create_task(changes_engine.loop())]
+             asyncio.create_task(policy_engine.loop()), asyncio.create_task(changes_engine.loop()),
+             asyncio.create_task(scan_engine.loop())]
     yield
     for task in tasks:
         task.cancel()
@@ -175,6 +176,11 @@ _AUDIT_ROUTES: list[tuple[str, re.Pattern, str, str]] = [
     ("GET", re.compile(r"^/api/v1/posture/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshots", "compliance"),
     ("POST", re.compile(r"^/api/v1/posture/compliance/frameworks/([^/]+)/snapshots/?$"), "posture.compliance.snapshot", "compliance"),
     ("GET", re.compile(r"^/api/v1/posture/compliance/snapshots/([^/]+)/?$"), "posture.compliance.view_snapshot", "compliance"),
+    ("GET", re.compile(r"^/api/v1/posture/compliance/scans/?$"), "posture.compliance.scans", "compliance"),
+    ("POST", re.compile(r"^/api/v1/posture/compliance/scans/?$"), "posture.compliance.scan", "compliance"),
+    ("DELETE", re.compile(r"^/api/v1/posture/compliance/scans/([^/]+)/?$"), "posture.compliance.cancel_scan", "compliance"),
+    ("GET", re.compile(r"^/api/v1/posture/compliance/schedule/?$"), "posture.compliance.view_schedule", "compliance"),
+    ("PUT", re.compile(r"^/api/v1/posture/compliance/schedule/?$"), "posture.compliance.schedule", "compliance"),
     # 3.0 change requests. Fixed paths before {id}: the first match wins.
     ("GET", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.view", "change_request"),
     ("POST", re.compile(r"^/api/v1/changes/email-action/?$"), "changes.link.use", "change_request"),

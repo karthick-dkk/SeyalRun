@@ -905,3 +905,46 @@ class ChangeMail(Base):
     failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ComplianceScan(Base):
+    """One CIS scan of one host that SeyalRun runs itself (scan_engine)."""
+
+    __tablename__ = "posture_compliance_scans"
+    __table_args__ = (Index("ix_posture_compliance_scans_status", "status", "not_before"),
+                      Index("ix_posture_compliance_scans_host", "host_id", "created_at"))
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    host_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)        # manual | schedule
+    # scheduled | queued | awaiting_approval | running | done | failed | cancelled
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    job_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)   # the stored result (BenchmarkRun)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requested_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    requested_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ComplianceSchedule(Base):
+    """When SeyalRun scans by itself. One row, id "default"."""
+
+    __tablename__ = "posture_compliance_schedule"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    group_ids: Mapped[list] = mapped_column(JSON, nullable=False)           # empty = every enabled Linux host
+    every_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    hour: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    updated_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -15,10 +15,10 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, insert, select
 
-from . import audit, clients, compliance_engine, facts
+from . import audit, clients, compliance_engine, facts, scan_engine
 from .config import get_settings
 from .database import SessionLocal
-from .models import BenchmarkRun, PostureFinding, PostureFindingEvent, PostureHost, PostureInstalledPackage, PosturePendingUpdate
+from .models import BenchmarkRun, ComplianceScan, PostureFinding, PostureFindingEvent, PostureHost, PostureInstalledPackage, PosturePendingUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +200,7 @@ async def forget_deleted_hosts() -> list[str]:
         ours = set((await session.execute(select(PostureHost.host_id))).scalars())
         ours |= set((await session.execute(select(PostureFinding.host_id).distinct())).scalars())
         ours |= set((await session.execute(select(BenchmarkRun.host_id).distinct())).scalars())
+        ours |= set((await session.execute(select(ComplianceScan.host_id).distinct())).scalars())
     if not ours:
         return []
     known = {h["id"] for h in await clients.inventory_hosts()}
@@ -217,6 +218,7 @@ async def forget_deleted_hosts() -> list[str]:
             await session.execute(delete(PosturePendingUpdate).where(PosturePendingUpdate.host_id == host_id))
             await session.execute(delete(PostureHost).where(PostureHost.host_id == host_id))
             scans = await compliance_engine.forget_host(session, host_id)
+            await scan_engine.forget_host(session, host_id)
             await session.commit()
         await audit.log_action(user_id=None, username="posture-service", action="posture.host.forget",
                                resource_type="host", resource_id=host_id,

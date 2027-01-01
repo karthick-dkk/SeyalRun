@@ -88,6 +88,7 @@ def test_compliance_end_to_end(tmp_path):
     from sqlalchemy import func, select
     models = _pkg("models")
     inventory = [{"id": h, "name": f"h{i}", "ip": f"10.0.0.{i}", "os_type": "windows" if i == 3 else "linux", "enabled": True} for i, h in enumerate(H)]
+    everything = list(inventory)
     log: list[dict] = []
     fail_audit = [False]
 
@@ -208,6 +209,186 @@ def test_compliance_end_to_end(tmp_path):
         await decide(cis["id"], True)
         assert cis["title"].startswith("Enforce Usage of pam_wheel")
 
+    async def scans(c, get):
+        """Scans that SeyalRun runs itself. inventory: h0..h2 Linux, h3 Windows; group g1 holds h0 and h3."""
+        import base64
+        import gzip
+        import hashlib
+        eng, scan_t = _pkg("scan_engine"), models.ComplianceScan
+        sent, jobs, cleared, on = [], {}, [], [True]
+
+        def output(raw):
+            return ["[host:x] scanner: 1", f"[host:x] SEYALRUN-SCAN-BEGIN v1 gz {hashlib.sha256(raw).hexdigest()} {len(raw)}",
+                    f"[host:x] {base64.b64encode(gzip.compress(raw)).decode()}", "[host:x] SEYALRUN-SCAN-END"]
+
+        async def op_run(**kw):
+            sent.append(kw)
+            if (err := jobs.get("refuse")) is not None:
+                raise clients.UpstreamError(*err)
+            return {"run_id": f"job-{len(sent)}", "status": jobs.get("start", "queued")}
+
+        async def job_run(rid):
+            return jobs.get(rid)
+
+        async def collected(rid):
+            cleared.append(rid)
+
+        async def enabled(key):
+            return on[0] or key != "compliance"
+        for n, f in (("host_op_run", op_run), ("job_run", job_run), ("host_op_collected", collected), ("module_enabled", enabled)):
+            mp.setattr(clients, n, f)
+
+        async def start(code=201, role="admin", **body):
+            r = await c.post("scans", headers=hdr(role), json={"level": 2, **body})
+            assert r.status_code == code, (r.status_code, r.text)
+            return r.json()
+
+        async def change(scan_id, **kw):
+            async with engine_session() as s:
+                row = await s.get(scan_t, scan_id)
+                for k, v in kw.items():
+                    setattr(row, k, v)
+                await s.commit()
+
+        async def last(host=0):
+            return (await get(f"scans?host_id={H[host]}"))["items"][0]
+
+        past = datetime.now(UTC) - timedelta(hours=1)
+        await start(403, role="support", host_ids=[H[0]])
+        for bad in ({}, {"host_ids": [""]}, {"host_ids": [H[3]]}, {"group_ids": ["g9"]}):
+            await start(400, **bad)
+        await start(422, host_ids=[H[0]], level=3)
+        fail_audit[0] = True
+        await start(503, host_ids=[H[0]])
+        fail_audit[0] = False
+        assert await count(scan_t) == 0
+
+        # a group's Linux hosts and a named one; the Windows host is named as not scannable
+        got = await start(group_ids=["g1"], host_ids=[H[1], H[3]])
+        assert [x["host_id"] for x in got["items"]] == [H[0], H[1]] and got["not_scannable"] == [H[3]]
+        assert log[-1]["action"] == "posture.compliance.scan" and log[-1]["critical"] and log[-1]["details"]["hosts"] == 2
+        got = await start(host_ids=[H[0], H[2]])
+        assert [x["host_id"] for x in got["items"]] == [H[2]] and got["already_waiting"] == [H[0]]
+
+        # switched off: nothing starts
+        on[0] = False
+        await eng.tick()
+        assert not sent
+        on[0] = True
+        for h in (1, 2):                                                        # staggered: not due yet, so they can be taken back
+            sid = (await last(h))["id"]
+            assert (await c.delete(f"scans/{sid}", headers=hdr("support"))).status_code == 403
+            assert (await c.delete(f"scans/{sid}", headers=hdr())).status_code == 204
+            assert (await c.delete(f"scans/{sid}", headers=hdr())).status_code == 409
+        assert (await c.delete("scans/nope", headers=hdr())).status_code == 404
+        await eng.tick()
+        assert [(s["action"], s["op"], s["args"], s["host_id"], s["requested_by"]) for s in sent] == [("benchmark_scan", "cis_scan", {"level": 2}, H[0], "u1")]
+        row = await last()
+        assert sent[0]["token"] == f"scan-{row['id']}" and row["status"] == "queued"
+        assert (await c.delete(f"scans/{row['id']}", headers=hdr())).status_code == 409
+
+        # the follower died: started again with the same token, and the result is stored once
+        jobs["job-1"] = {"status": "error", "output_lines": [], "live": False}
+        await eng.tick()
+        assert len(sent) == 2 and sent[1]["token"] == sent[0]["token"]
+        jobs["job-2"] = {"status": "running", "live": True}
+        await eng.tick()
+        assert (await last())["status"] == "running"
+        jobs["job-2"] = {"status": "success", "output_lines": output(scan(when=past))}
+        await eng.tick()
+        row = await last()
+        assert (row["status"], row["error"]) == ("done", "") and cleared == ["job-2"]
+        run = (await get("benchmarks"))["items"][0]
+        assert (run["id"], run["host_id"], run["framework"], run["imported_by_name"]) == (row["run_id"], H[0], L2, "alice")
+        assert [x["details"]["trigger"] for x in log if x["action"] == "posture.compliance.scan_stored"] == ["manual"]
+
+        # no result: the reason is on the scan, and nothing is stored
+        n_runs, all_na = await count(models.BenchmarkRun), scan(when=past).replace(b"<result>pass<", b"<result>notapplicable<").replace(b"<result>fail<", b"<result>notapplicable<")
+        for job, want in (
+            ({"status": "failed", "exit_code": 69, "output_lines": ["[host:x] SEYALRUN-SCAN-ERROR no_scanner oscap is not installed", "[host:x] SEYALRUN-RC 69"]}, "oscap is not installed"),
+            ({"status": "failed", "exit_code": 255, "output_lines": ["[host:x] connection failed: OSError: no route"]}, "connection failed: OSError: no route"),
+            ({"status": "rejected"}, "the run was rejected in automation"),
+            (None, "the job run no longer exists"),
+            ({"status": "success", "output_lines": ["x"]}, "the scan returned no result"),
+            ({"status": "success", "output_lines": output(b"<a/>")}, "no rule results"),
+            ({"status": "success", "output_lines": output(scan("l1", when=past))}, "not one of a CIS Level 2 profile"),
+            ({"status": "success", "output_lines": output(all_na)}, "every rule was reported as not applicable"),
+        ):
+            await start(host_ids=[H[0]])
+            await eng.tick()
+            jobs[f"job-{len(sent)}"] = job
+            await eng.tick()
+            row = await last()
+            assert row["status"] == "failed" and want in row["error"], row
+        assert await count(models.BenchmarkRun) == n_runs and cleared == ["job-2"]
+
+        # automation busy: tried again later; refused for good: failed
+        jobs["refuse"] = (503, "automation-service: busy")
+        await start(host_ids=[H[0]])
+        await eng.tick()
+        row = await last()
+        assert (row["status"], row["error"]) == ("scheduled", "automation-service: busy") and datetime.fromisoformat(row["not_before"]) > datetime.now(UTC)
+        jobs["refuse"] = (403, "automation-service: no")
+        await change(row["id"], not_before=past)
+        await eng.tick()
+        assert ((await last())["status"], (await last())["error"]) == ("failed", "automation-service: no")
+        del jobs["refuse"]
+
+        # waiting for an approval in automation does not use up a place, and can be taken back
+        jobs["start"] = "pending_approval"
+        await start(host_ids=[H[0]])
+        await eng.tick()
+        row = await last()
+        assert row["status"] == "awaiting_approval" and (await c.delete(f"scans/{row['id']}", headers=hdr())).status_code == 204
+        del jobs["start"]
+
+        # never more than MAX_AT_ONCE at a time
+        mp.setattr(eng, "MAX_AT_ONCE", 2)
+        await start(host_ids=H[:3])
+        async with engine_session() as s:
+            for row in (await s.execute(select(scan_t).where(scan_t.status == "scheduled"))).scalars():
+                row.not_before = past
+            await s.commit()
+        before = len(sent)
+        await eng.tick()
+        assert len(sent) == before + 2
+        jobs[f"job-{before + 1}"] = {"status": "running", "live": True}         # one goes on, the other ended: one more starts
+        await eng.tick()
+        await eng.tick()
+        assert len(sent) == before + 3
+        mine = (await get("scans", role="user"))["items"]
+        assert {x["host_id"] for x in mine} == {H[1]}
+        async with engine_session() as s:
+            for row in (await s.execute(select(scan_t).where(scan_t.status.in_(eng.LIVE)))).scalars():
+                row.status = "cancelled"
+            await s.commit()
+
+        # the schedule: off until it is saved; runs in the name of whoever saved it; a host that waits is skipped
+        assert (await get("schedule"))["enabled"] is False
+        await get("schedule", 403, role="support")
+        plan = {"enabled": True, "level": 1, "group_ids": [], "every_days": 7, "hour": 3}
+        for bad in ({"hour": 24}, {"every_days": 0}, {"level": 0}):
+            assert (await c.put("schedule", headers=hdr(), json={**plan, **bad})).status_code == 422
+        r = await c.put("schedule", headers=hdr(user="u2"), json=plan)
+        assert r.status_code == 200 and datetime.fromisoformat(r.json()["next_run_at"]) > datetime.now(UTC), r.text
+        assert await eng.run_schedule() == 0                                    # not due
+        await start(host_ids=[H[1]])
+        due = datetime.now(UTC) + timedelta(days=2)
+        assert await eng.run_schedule(due) == 2 and await eng.run_schedule(due) == 0
+        row = await last()
+        assert (row["trigger"], row["level"], row["requested_by_name"]) == ("schedule", 1, "bob")
+        assert datetime.fromisoformat((await get("schedule"))["next_run_at"]) > due
+        assert (await c.put("schedule", headers=hdr(), json={**plan, "enabled": False})).json()["next_run_at"] is None
+        assert log[-1]["details"]["before"]["enabled"] is True
+
+        # finished rows are bounded, and a deleted host takes its rows along
+        mp.setattr(eng, "KEEP_PER_HOST", 3)
+        await eng._end((await last())["id"], "failed", "x")
+        assert len((await get(f"scans?host_id={H[0]}"))["items"]) == 3
+        inventory[:] = [h for h in inventory if h["id"] != H[0]]
+        assert await collector.forget_deleted_hosts() == [H[0]]
+        assert not (await get(f"scans?host_id={H[0]}"))["items"]
+
     async def body():
         async with httpx.AsyncClient(transport=SignedTransport(app=main.app), base_url="http://t/api/v1/posture/compliance/") as c:
             async def get(path, code=200, **kw):
@@ -326,6 +507,9 @@ def test_compliance_end_to_end(tmp_path):
             await collector.forget_deleted_hosts()
             for m in (models.BenchmarkRun, models.BenchmarkContent):
                 assert await count(m) == 0, m.__tablename__
+
+            inventory[:] = everything
+            await scans(c, get)
 
     async def whole():
         try:

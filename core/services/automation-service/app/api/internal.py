@@ -38,6 +38,7 @@ from app._params import (
 from app import audit
 from app._host_ops import (
     APPROVED_BY_PARAM,
+    BENCHMARK_ACTION,
     HOOK_TEMPLATE_PARAM,
     HOST_OP_PARAM,
     NO_RERUN_ACTIONS,
@@ -376,7 +377,7 @@ async def get_run_internal(run_id: str, session: AsyncSession = Depends(get_sess
 
 
 class HostOpRunCreate(BaseModel):
-    action: Literal["package_ops", "host_reboot", "server_policy"]
+    action: Literal["package_ops", "host_reboot", "server_policy", "benchmark_scan"]
     op: str = Field(min_length=1, max_length=20)
     args: dict = Field(default_factory=dict)
     host_id: str = Field(min_length=1, max_length=36)
@@ -454,6 +455,24 @@ async def create_host_op_run(payload: HostOpRunCreate, request: Request, session
                      params=params, triggered_by=triggered_by)
     _dispatch_host_op(run_id, executor, req, tmpl)
     return {"run_id": run_id, "status": "pending", "reused": False}
+
+
+@router.post("/internal/posture/host-runs/{run_id}/collected", dependencies=_POSTURE)
+async def host_op_run_collected(run_id: str, session: AsyncSession = Depends(get_session)):
+    """posture-service has stored the result of a benchmark scan: the copy in the job output (about 2 MB) goes,
+    the lines that say what ran stay."""
+    run = await session.get(ZAJobRun, run_id)
+    tmpl = await session.get(ZAJobTemplate, run.job_template_id) if run is not None else None
+    if tmpl is None or tmpl.action_type != BENCHMARK_ACTION:
+        raise HTTPException(status_code=404, detail="no such benchmark scan run")
+    if run.status in LIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="the run has not finished")
+    lines = run.output_lines or []
+    first = next((i for i, x in enumerate(lines) if "SEYALRUN-SCAN-BEGIN" in str(x)), None)
+    if first is not None:
+        run.output_lines = [*lines[:first], "[result stored in Compliance]"]
+        await session.commit()
+    return {"removed": first is not None}
 
 
 def _dispatch_host_op(run_id: str, executor, req, tmpl: ZAJobTemplate, timeout_seconds: int | None = None) -> None:

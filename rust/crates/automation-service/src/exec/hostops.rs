@@ -8,7 +8,7 @@ use super::bash::execute_bash;
 use super::ssh::{HostSession, HostSessionError, SessionError, SshError};
 use super::ssh_keys::a2b_base64;
 use super::{ExecError, Executor, Publisher, Registry, RunRequest, RunResult, BASE_SUMMARY};
-use crate::host_ops::{self, HostOpError, HOST_OP_PARAM, OP_TOKEN_PARAM, PACKAGE_ACTION, POLICY_ACTION, REBOOT_ACTION};
+use crate::host_ops::{self, HostOpError, HOST_OP_PARAM, OP_TOKEN_PARAM, PACKAGE_ACTION, POLICY_ACTION, REBOOT_ACTION, BENCHMARK_ACTION};
 use crate::pyval::truthy;
 use crate::serverpolicy;
 use crate::state::S;
@@ -25,6 +25,7 @@ pub const PACKAGE_WORKER: &str = include_str!("../../scripts/package_ops.sh");
 pub const SNAPSHOT_SCRIPT: &str = include_str!("../../scripts/host_snapshot.sh");
 pub const REBOOT_WORKER: &str = include_str!("../../scripts/host_reboot.sh");
 pub const POLICY_WORKER: &str = include_str!("../../scripts/server_policy.sh");
+pub const BENCHMARK_WORKER: &str = include_str!("../../scripts/benchmark_scan.sh");
 pub const FACTS_SCRIPT: &str = include_str!("../../scripts/posture_facts.sh");
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(10);
 pub const MAX_RECONNECTS: usize = 60;
@@ -38,6 +39,7 @@ pub fn register(r: &mut Registry) {
     r.add(Arc::new(PackageOpsExecutor));
     r.add(Arc::new(HostRebootExecutor));
     r.add(Arc::new(ServerPolicyExecutor));
+    r.add(Arc::new(BenchmarkScanExecutor));
     r.add(Arc::new(PostureFactsExecutor));
 }
 
@@ -556,6 +558,44 @@ impl Executor for ServerPolicyExecutor {
 
 /// Caller/template params that would change WHAT runs or WHERE.
 const CODE_KEYS: [&str; 4] = ["script_content", "inline_script", "script_args", "run_local"];
+
+/// A CIS benchmark scan with the host's own OpenSCAP (app/plugins/executors/benchmark_scan.py).
+pub struct BenchmarkScanExecutor;
+
+#[async_trait]
+impl Executor for BenchmarkScanExecutor {
+    fn name(&self) -> &'static str {
+        BENCHMARK_ACTION
+    }
+    fn notify_on_success(&self) -> bool {
+        false
+    }
+    fn notify_on_failure(&self) -> bool {
+        false
+    }
+    fn module(&self) -> &'static str {
+        "app.plugins.executors.benchmark_scan"
+    }
+    fn class(&self) -> &'static str {
+        "BenchmarkScanExecutor"
+    }
+    fn summary(&self) -> &'static str {
+        BASE_SUMMARY
+    }
+    async fn execute(&self, s: &S, req: &RunRequest, publish: &Publisher) -> Result<RunResult, ExecError> {
+        let mut hid = String::new();
+        let r = async {
+            let (op, args, token, host_id) = host_op_of(req)?;
+            hid = host_id.clone();
+            let argv = host_ops::argv_for(BENCHMARK_ACTION, &op, &args)?;
+            let session = HostSession::resolve(s, &host_id, req, publish).await?;
+            let (rc, _) = run_detached(&session, BENCHMARK_WORKER, &token, &argv, &host_id, publish, "").await?;
+            Ok(RunResult::new(rc == 0, "", Some(rc as i64)))
+        }
+        .await;
+        finish_lost(r, &hid)
+    }
+}
 
 pub struct PostureFactsExecutor;
 

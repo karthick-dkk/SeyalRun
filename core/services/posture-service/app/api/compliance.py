@@ -1,4 +1,4 @@
-"""Compliance API (4.3): benchmark imports, framework status, the scope of a framework, what
+"""Compliance API (4.3): benchmark scans and imports, framework status, the scope of a framework, what
 people record on a control, and snapshots.
 
 Reads: any caller the gateway let through for posture GET, narrowed to the hosts the
@@ -21,11 +21,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from .. import audit, benchmarks, clients, compliance_engine as engine, feedbundle, feeds
+from .. import audit, benchmarks, clients, compliance_engine as engine, feedbundle, feeds, scan_engine
 from ..config import get_settings
 from ..database import get_session
 from ..deps import Caller, get_caller, require_fleet_admin
-from ..models import BenchmarkRun, ComplianceRecord, ComplianceScope, ComplianceSnapshot
+from ..models import BenchmarkRun, ComplianceRecord, ComplianceScan, ComplianceSchedule, ComplianceScope, ComplianceSnapshot
 from .findings import _save_upload
 
 router = APIRouter(prefix="/posture/compliance", tags=["posture-compliance"])
@@ -419,7 +419,7 @@ async def list_runs(host_id: str | None = Query(default=None, max_length=36), ca
                     session: AsyncSession = Depends(get_session)):
     allowed = await clients.visible_host_ids(caller)
     current = {r.id for r in await engine.current_runs(session, allowed)}
-    q = select(BenchmarkRun).order_by(BenchmarkRun.evaluated_at.desc(), BenchmarkRun.id)
+    q = select(BenchmarkRun).order_by(BenchmarkRun.evaluated_at.desc(), BenchmarkRun.hostname, BenchmarkRun.profile_id, BenchmarkRun.id)
     if host_id:
         q = q.where(BenchmarkRun.host_id == host_id)
     if allowed is not None:
@@ -482,3 +482,115 @@ async def delete_run(run_id: str, request: Request, caller: Caller = Depends(req
                   "profile": run.profile_id[:200], "evaluated_at": _iso(run.evaluated_at), "counts": run.counts})
     await engine.drop_runs(session, [run.id])
     await session.commit()
+
+
+# ── scans that SeyalRun runs itself ──────────────────────────────────────────
+
+class ScansIn(BaseModel):
+    host_ids: list[str] = Field(default_factory=list, max_length=1000)
+    group_ids: list[str] = Field(default_factory=list, max_length=500)
+    level: int = Field(ge=1, le=2)
+
+
+class ScheduleIn(BaseModel):
+    enabled: bool
+    level: int = Field(ge=1, le=2)
+    group_ids: list[str] = Field(max_length=500)
+    every_days: int = Field(ge=1, le=90)
+    hour: int = Field(ge=0, le=23)
+
+
+def _scan_out(s: ComplianceScan) -> dict:
+    return {"id": s.id, "host_id": s.host_id, "hostname": s.hostname, "level": s.level, "trigger": s.trigger, "status": s.status,
+            "error": s.error, "not_before": _iso(s.not_before), "job_run_id": s.job_run_id, "run_id": s.run_id,
+            "requested_by_name": s.requested_by_name, "created_at": _iso(s.created_at), "started_at": _iso(s.started_at),
+            "finished_at": _iso(s.finished_at)}
+
+
+def _schedule_out(s: ComplianceSchedule | None) -> dict:
+    """Never saved: off, with what the form should suggest."""
+    d = {"enabled": False, "level": 2, "group_ids": [], "every_days": 7, "hour": 3, "next_run_at": None,
+         "updated_by_name": None, "updated_at": None} if s is None else {
+         "enabled": s.enabled, "level": s.level, "group_ids": s.group_ids, "every_days": s.every_days, "hour": s.hour,
+         "next_run_at": _iso(s.next_run_at), "updated_by_name": s.updated_by_name, "updated_at": _iso(s.updated_at)}
+    return {**d, "timezone": get_settings().posture_policy_check_timezone or "UTC"}
+
+
+def _ids(ids: list[str], what: str) -> list[str]:
+    if any(not i or len(i) > 36 for i in ids):
+        raise HTTPException(status_code=400, detail=f"{what}_ids must be host{' group' if what == 'group' else ''} ids")
+    return sorted(set(ids))
+
+
+@router.get("/scans")
+async def list_scans(host_id: str | None = Query(default=None, max_length=36), caller: Caller = Depends(get_caller),
+                     session: AsyncSession = Depends(get_session)):
+    """Newest first: what waits, runs, and how it ended. The results are under /benchmarks."""
+    allowed = await clients.visible_host_ids(caller)
+    q = select(ComplianceScan).order_by(ComplianceScan.created_at.desc(), ComplianceScan.id.desc()).limit(500)
+    if allowed is not None:
+        q = q.where(ComplianceScan.host_id.in_(sorted(allowed) or [""]))
+    if host_id:
+        q = q.where(ComplianceScan.host_id == host_id)
+    return {"items": [_scan_out(s) for s in (await session.execute(q)).scalars().all()]}
+
+
+@router.post("/scans", status_code=status.HTTP_201_CREATED)
+async def start_scans(payload: ScansIn, request: Request, caller: Caller = Depends(require_fleet_admin),
+                      session: AsyncSession = Depends(get_session)):
+    """One scan per host. Hosts that already wait for one, or are no enabled Linux host, are named in the answer."""
+    host_ids, group_ids = _ids(payload.host_ids, "host"), _ids(payload.group_ids, "group")
+    if not host_ids and not group_ids:
+        raise HTTPException(status_code=400, detail="name the hosts or the host groups to scan")
+    hosts, unfit = await scan_engine.targets(host_ids, group_ids)
+    if not hosts:
+        raise HTTPException(status_code=400, detail="none of these is an enabled Linux host")
+    await scan_engine.lock(session)
+    rows, busy = await scan_engine.enqueue(session, hosts, level=payload.level, trigger="manual", by_id=caller.user_id,
+                                           by_name=caller.username, step=scan_engine.MANUAL_STAGGER)
+    await _audit(request, caller, "posture.compliance.scan", "compliance", "", {
+        "level": payload.level, "group_ids": group_ids, "hosts": len(rows), "hostnames": [r.hostname for r in rows][:200],
+        "already_waiting": len(busy), "not_scannable": unfit[:200]})
+    await session.commit()
+    return {"items": [_scan_out(r) for r in rows], "already_waiting": busy, "not_scannable": unfit}
+
+
+@router.delete("/scans/{scan_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_scan(scan_id: str, request: Request, caller: Caller = Depends(require_fleet_admin),
+                      session: AsyncSession = Depends(get_session)):
+    """Takes back a scan that has not started on the host."""
+    scan = (await session.execute(select(ComplianceScan).where(ComplianceScan.id == scan_id).with_for_update())).scalar_one_or_none()
+    if scan is None:
+        raise HTTPException(status_code=404, detail="scan not found")
+    if scan.status not in ("scheduled", "awaiting_approval"):
+        raise HTTPException(status_code=409, detail=f"this scan is already {scan.status}")
+    await _audit(request, caller, "posture.compliance.cancel_scan", "host", scan.host_id,
+                 {"scan_id": scan.id, "hostname": scan.hostname, "level": scan.level, "status": scan.status})
+    scan.status, scan.error, scan.finished_at = "cancelled", f"cancelled by {caller.username}"[:4000], datetime.now(UTC)
+    await session.commit()
+
+
+@router.get("/schedule")
+async def get_schedule(caller: Caller = Depends(require_fleet_admin), session: AsyncSession = Depends(get_session)):
+    return _schedule_out(await session.get(ComplianceSchedule, scan_engine.SCHEDULE_ID))
+
+
+@router.put("/schedule")
+async def set_schedule(payload: ScheduleIn, request: Request, caller: Caller = Depends(require_fleet_admin),
+                       session: AsyncSession = Depends(get_session)):
+    """Scans started by it run in the name of whoever saved it last. No groups: every enabled Linux host."""
+    values = {**payload.model_dump(), "group_ids": _ids(payload.group_ids, "group")}
+    await scan_engine.lock(session)
+    row = await session.get(ComplianceSchedule, scan_engine.SCHEDULE_ID)
+    before = {k: getattr(row, k) for k in values} if row is not None else None
+    await _audit(request, caller, "posture.compliance.schedule", "compliance", "schedule", {"before": before, "after": values})
+    at = datetime.now(UTC)
+    if row is None:
+        row = ComplianceSchedule(id=scan_engine.SCHEDULE_ID)
+        session.add(row)
+    for k, v in values.items():
+        setattr(row, k, v)
+    row.next_run_at = scan_engine.next_run(at, row.hour, scan_engine._zone()) if row.enabled else None
+    row.updated_by, row.updated_by_name, row.updated_at = caller.user_id, caller.username, at
+    await session.commit()
+    return _schedule_out(row)

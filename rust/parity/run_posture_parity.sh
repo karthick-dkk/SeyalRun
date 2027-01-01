@@ -35,11 +35,11 @@ PY
 [ "$(wc -l < "$T/keys")" -eq 4 ] || { echo "key generation failed" >&2; exit 1; }
 PRIV=$(sed -n 1p "$T/keys"); PUB=$(sed -n 2p "$T/keys"); PSIGN=$(sed -n 3p "$T/keys"); PSIGNPUB=$(sed -n 4p "$T/keys")
 
-docker run -d --name sr-pos-p-pg --network stack_seyalrun_net -e POSTGRES_PASSWORD="$PW" postgres:16-alpine >/dev/null
+docker run -d --name sr-pos-p-pg --network stack_seyalrun_net --tmpfs /var/lib/postgresql/data:size=1200m -e POSTGRES_PASSWORD="$PW" postgres:16-alpine >/dev/null
 for i in $(seq 40); do docker exec sr-pos-p-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
 sleep 2
 for s in py rs; do
-  docker run -d --name sr-pos-p-stub-$s --network stack_seyalrun_net -v "$PWD/rust/parity":/parity:ro "$IMG" python -u /parity/posture_stub.py >/dev/null
+  docker run -d --name sr-pos-p-stub-$s --network stack_seyalrun_net -v "$PWD/rust/parity":/parity:ro -v "$PWD/core/tests/fixtures/compliance":/fixtures:ro "$IMG" python -u /parity/posture_stub.py >/dev/null
 done
 BASE=(-e DB_ENGINE=postgres -e DB_HOST=sr-pos-p-pg -e DB_PORT=5432 -e DB_USER=postgres -e DB_PASSWORD="$PW" -e DB_SSLMODE=disable
       -e SERVICE_JWT_SECRET="$SECRET" -e POSTURE_SIGNING_KEY="$PSIGN" -e LOG_PATH=/dev/null -e POSTURE_POLL_INTERVAL_SECONDS=1
