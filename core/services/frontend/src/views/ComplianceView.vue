@@ -22,6 +22,7 @@
         <div class="tabs" role="tablist">
           <button role="tab" :aria-selected="tab === 'frameworks'" :class="['tab', { on: tab === 'frameworks' }]" @click="setTab('frameworks')">Frameworks</button>
           <button role="tab" :aria-selected="tab === 'scans'" :class="['tab', { on: tab === 'scans' }]" @click="setTab('scans')">Scans <span class="cnt">{{ runs.length }}</span></button>
+          <button v-if="auth.isAdmin" role="tab" :aria-selected="tab === 'approvals'" :class="['tab', { on: tab === 'approvals' }]" @click="setTab('approvals')">Waiting for approval <span class="cnt" :class="{ hot: pending.length }">{{ pending.length }}</span></button>
         </div>
         <div v-if="error" class="callout" style="--c:var(--bad)" role="alert">{{ error }}</div>
         <div v-if="notice" class="callout" style="--c:var(--ok)" role="status">{{ notice }}</div>
@@ -46,6 +47,11 @@
           </section>
           <p class="hint">Scans older than {{ maxAge }} days do not count. This is evidence for an audit, not a certification.</p>
         </template>
+
+        <section v-else-if="tab === 'approvals'" class="stack" style="gap:10px">
+          <RecordCard v-for="r in pending" :key="r.id" :record="r" where @changed="load" @error="(m: string) => (error = m)" />
+          <div v-if="!pending.length && !loading" class="card"><div class="empty-state"><b>Nothing is waiting</b>Exceptions and "not applicable" requests appear here until a second admin decides.</div></div>
+        </section>
 
         <section v-else class="card">
           <div class="tw"><table class="t">
@@ -97,13 +103,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
+import RecordCard from '@/components/posture/RecordCard.vue'
 import StatusBar from '@/components/posture/StatusBar.vue'
 import api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { fmtTime } from '@/composables/timezone'
 import { useConfirm } from '@/composables/useConfirm'
 import { ago, detailOf, isDown } from '@/composables/patchingUtil'
-import { STATUS, STATUSES, plural, type Framework, type Run } from '@/components/posture/compliance'
+import { STATUS, STATUSES, plural, type Framework, type Rec, type Run } from '@/components/posture/compliance'
 
 const COMMAND = `sudo oscap xccdf eval --results results.xml \\
   --profile xccdf_org.ssgproject.content_profile_cis_level2_server \\
@@ -114,12 +121,13 @@ const route = useRoute()
 const router = useRouter()
 const { confirm } = useConfirm()
 
-type Tab = 'frameworks' | 'scans'
-const tab = ref<Tab>(route.query.tab === 'scans' ? 'scans' : 'frameworks')
-function setTab(t: Tab) { tab.value = t; router.replace({ query: t === 'scans' ? { tab: t } : {} }) }
+type Tab = 'frameworks' | 'scans' | 'approvals'
+const tab = ref<Tab>(route.query.tab === 'scans' ? 'scans' : route.query.tab === 'approvals' && auth.isAdmin ? 'approvals' : 'frameworks')
+function setTab(t: Tab) { tab.value = t; router.replace({ query: t === 'frameworks' ? {} : { tab: t } }) }
 
 const loading = ref(false); const unavailable = ref(false); const error = ref(''); const notice = ref('')
 const frameworks = ref<Framework[]>([]); const runs = ref<Run[]>([]); const maxAge = ref(90)
+const pending = ref<Rec[]>([])
 const sections = computed(() => [
   { title: 'CIS benchmarks', items: frameworks.value.filter((f) => f.kind === 'benchmark') },
   { title: 'Standards', items: frameworks.value.filter((f) => f.kind === 'standard') },
@@ -131,6 +139,7 @@ async function load() {
   try {
     const [f, r] = await Promise.all([api.get('/posture/compliance/frameworks'), api.get('/posture/compliance/benchmarks')])
     frameworks.value = f.data.items; maxAge.value = f.data.max_age_days; runs.value = r.data.items
+    if (auth.isAdmin) pending.value = (await api.get('/posture/compliance/records', { params: { state: 'pending' } })).data.items.filter((x: Rec) => x.state === 'pending')
   } catch (e: any) {
     if (isDown(e)) unavailable.value = true; else error.value = detailOf(e, 'Could not load the frameworks.')
   } finally { loading.value = false }

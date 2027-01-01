@@ -1,9 +1,10 @@
 # Compliance (SeyalRun 4.3)
 
-Status: 4.3.0-alpha.1. Python and Rust, with pages in the console. Management records come in alpha.2.
+Status: 4.3.0-alpha.1. Python and Rust, with pages in the console.
 
 One page, **Compliance → Frameworks**, shows where the fleet stands against CIS benchmarks
-(Level 1 and Level 2), PCI DSS 4.0.1, ISO/IEC 27001:2022 and SOC 2.
+(Level 1 and Level 2), PCI DSS 4.0.1, ISO/IEC 27001:2022 and SOC 2, and holds the management
+records an auditor asks for: owners, attestations, exceptions, "not applicable" decisions and snapshots.
 
 It collects evidence. It does not certify anything, and a green control here is not an auditor's opinion.
 
@@ -43,8 +44,26 @@ A rule that two current scans of a host both report counts once, from the newer 
 | `passing` | every host in scope passes a control that a scan can prove (CIS rules) |
 | `not_applicable` | the rules apply to none of the hosts. A `partial` control goes to `needs_review` instead: that no rule applied does not say that the control does not |
 
-The score is passing / applicable controls. `not_assessed`, `incomplete` and `needs_review` count against it.
-Until attestations arrive (alpha.2), PCI DSS, ISO 27001 and SOC 2 controls stop at `needs_review`, so their score stays 0.
+| `accepted` | the control is `failing` or `incomplete`, and an approved exception is in force |
+
+The score is passing / applicable controls. Everything else counts against it, `accepted` too.
+Every control also carries `scan_status`: what the scans alone say, before the decisions below.
+
+## Decisions
+| Kind | On | Effect while in force | Second admin |
+|---|---|---|---|
+| `owner` | every control and CIS rule | none: who answers for it | no |
+| `attestation` | standards | `needs_review` and `not_assessed` become `passing`. Needs evidence. Never changes `failing` or `incomplete` | no |
+| `exception` | every control and CIS rule | `failing` and `incomplete` become `accepted` | **yes** |
+| `not_applicable` | standards | the control leaves the score | **yes** |
+
+- Whatever can take a failing control off the list needs a second admin. Nobody can approve their own request, so a
+  site with one admin cannot use these two.
+- All but an owner end on a day at most 366 days ahead (UTC, inclusive). After it they stop counting by themselves.
+- A new decision replaces the one of the same kind; an approved one stays in force until its successor is approved.
+  Nothing is deleted: the control keeps its history.
+- A snapshot stores a framework as it is: controls, decisions, hosts in scope and the scans used with their SHA-256.
+  There is no route to change or delete one. The console exports a framework or a snapshot as CSV, a snapshot also as JSON.
 
 ## Importing a scan
 On the host, with SCAP Security Guide content:
@@ -65,7 +84,10 @@ A result file may be up to 64 MB.
 | Route | Who |
 |---|---|
 | `GET /frameworks`, `GET /frameworks/{key}`, `GET /frameworks/{key}/controls/{id}` | posture GET, narrowed to visible hosts |
-| `GET /benchmarks?host_id=` | same |
+| `POST /frameworks/{key}/controls/{id}/records` (`kind`, `text`, `evidence`, `valid_until`) | fleet admin |
+| `GET /records?state=pending`, `POST /records/{id}/decision` (`approve`, `note`), `DELETE /records/{id}` (ends it) | fleet admin |
+| `GET` and `POST /frameworks/{key}/snapshots` (`note`), `GET /snapshots/{id}` | fleet admin |
+| `GET /benchmarks?host_id=` | same as the first row |
 | `POST /benchmarks/import` (`file`, `host_id`) | fleet admin |
 | `DELETE /benchmarks/{run_id}` | fleet admin |
 | `PUT /frameworks/{key}/scope` (`group_ids`) | fleet admin |
@@ -74,7 +96,5 @@ Every write records a critical audit row first and is refused when the audit log
 
 ## Plan
 - **alpha.1 (this one):** the above.
-- **alpha.2, management:** control owners, applicability with a justification, attestations with evidence and an end
-  date, exceptions that a second admin approves and that expire, snapshots and CSV export.
-- **alpha.3:** SeyalRun runs `oscap` on the hosts itself. 4.3 is not stable without it: one upload per host does not suit a fleet.
+- **alpha.2:** SeyalRun runs `oscap` on the hosts itself. 4.3 is not stable without it: one upload per host does not suit a fleet.
 - Later: SeyalRun's own evidence (server policy, open critical findings, MFA, audit chain), CIS-CAT import, custom benchmarks.

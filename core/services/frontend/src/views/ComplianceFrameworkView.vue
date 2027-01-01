@@ -9,6 +9,8 @@
         </div>
         <div class="acts">
           <button class="btn ib" type="button" aria-label="Refresh" title="Refresh" @click="load">↺</button>
+          <button v-if="fw" class="btn" type="button" @click="saveFile(`${fileName(fw.key)}.csv`, toCsv(controls), 'text/csv')">Export CSV</button>
+          <button v-if="auth.isAdmin && fw" class="btn" type="button" @click="openSnaps">Snapshots</button>
           <button v-if="auth.isAdmin && fw" class="btn" type="button" @click="openScope">Change scope</button>
         </div>
       </div>
@@ -22,7 +24,7 @@
               <span class="l">{{ STATUS[s].label }}</span><span class="v">{{ fw.counts[s] }}</span>
             </button>
           </section>
-          <p v-if="fw.kind === 'standard'" class="hint" style="margin:0">Scans can show that a control fails. They cannot prove on their own that it holds, so a clean control waits for a person's review. The mapping is SeyalRun's and does not replace your auditor's.</p>
+          <p v-if="fw.kind === 'standard'" class="hint" style="margin:0">Scans can show that a control fails. They cannot prove on their own that it holds, so a clean control waits for a person to attest it. The mapping is SeyalRun's and does not replace your auditor's.</p>
           <section class="card">
             <div class="bar">
               <label for="cf-q" class="vh">Search controls</label><input id="cf-q" v-model="q" class="in" style="flex:1 1 220px;max-width:340px" placeholder="Number or title…" />
@@ -31,14 +33,15 @@
               <label v-if="fw.kind === 'standard'" class="row" style="gap:6px;font-size:13px"><input v-model="hideManual" type="checkbox" class="chk" /> Hide controls scans cannot help with</label>
             </div>
             <div class="tw"><table class="t">
-              <thead><tr><th>{{ fw.kind === 'benchmark' ? 'Section' : 'Control' }}</th><th>Title</th><th v-if="fw.kind === 'benchmark'">Severity</th><th v-else>Scans can help</th><th>Status</th><th class="r">Hosts failing</th><th class="r">Hosts with a result</th></tr></thead>
+              <thead><tr><th>{{ fw.kind === 'benchmark' ? 'Section' : 'Control' }}</th><th>Title</th><th v-if="fw.kind === 'benchmark'">Severity</th><th v-else>Scans can help</th><th>Status</th><th>Owner</th><th class="r">Hosts failing</th><th class="r">Hosts with a result</th></tr></thead>
               <tbody>
                 <tr v-for="c in shown.slice(0, limit)" :key="c.id" style="cursor:pointer" tabindex="0" @click="open(c)" @keydown.enter="open(c)">
                   <td class="mono">{{ fw.kind === 'benchmark' ? c.group || '—' : c.id }}</td>
                   <td style="white-space:normal"><span class="nm">{{ c.title }}</span><span v-if="fw.kind === 'standard'" class="s2">{{ c.group }}</span></td>
                   <td v-if="fw.kind === 'benchmark'" class="muted">{{ label(c.severity || '') }}</td>
                   <td v-else class="muted">{{ c.coverage === 'manual' ? 'No' : 'Yes' }}</td>
-                  <td><span class="b" :class="STATUS[c.status].kind" :title="STATUS[c.status].help">{{ STATUS[c.status].label }}</span></td>
+                  <td><span class="b" :class="STATUS[c.status].kind" :title="STATUS[c.status].help">{{ STATUS[c.status].label }}</span><span v-if="c.status !== c.scan_status" class="s2">Scans: {{ STATUS[c.scan_status].label.toLowerCase() }}</span></td>
+                  <td class="muted">{{ recOf(c, 'owner')?.text || '—' }}</td>
                   <td class="r num"><b v-if="c.hosts_failing" style="color:var(--bad)">{{ c.hosts_failing }}</b><span v-else class="muted">0</span></td>
                   <td class="r num">{{ c.hosts_assessed }} / {{ fw.hosts_in_scope }}</td>
                 </tr>
@@ -57,6 +60,8 @@
         <div v-if="dError" class="callout" style="--c:var(--bad)" role="alert">{{ dError }}</div>
         <template v-if="sel"><div><span class="b" :class="STATUS[sel.status].kind">{{ STATUS[sel.status].label }}</span> <span class="muted">{{ STATUS[sel.status].help }}</span></div></template>
         <template v-if="detail">
+          <ControlRecords :framework="key" :control="detail.id" :kinds="detail.kinds" :records="detail.records" @changed="changed" />
+          <b>Scan results</b>
           <div v-if="!detail.rules.length" class="muted">{{ detail.coverage === 'manual' ? 'No scan rule can show this control. It needs a person\'s evidence.' : 'No imported scan holds a rule for this control.' }}</div>
           <details v-for="r in rules" :key="r.rule_id" class="card rule" :open="rules.length === 1">
             <summary><span class="b" :class="r.failing ? 'bad' : r.open ? 'warn' : 'ok'">{{ r.failing ? `${r.failing} failing` : r.open ? `${r.open} open` : 'Clean' }}</span> <span class="nm">{{ r.title }}</span>
@@ -72,6 +77,23 @@
         <div v-else-if="!dError" class="muted">Loading…</div>
       </div>
     </SlidePanel>
+
+    <div v-if="snaps" class="modal-overlay" @click.self="snaps = null">
+      <div class="modal" role="dialog" aria-label="Snapshots" style="width:min(640px,96vw)">
+        <div class="modal-header"><span>Snapshots</span><button class="btn sm ib g" type="button" aria-label="Close" @click="snaps = null">×</button></div>
+        <div class="modal-body stack" style="gap:12px">
+          <p style="margin:0">A snapshot keeps every control, decision, host and scan as they are now. It cannot be changed or deleted.</p>
+          <form class="row" style="gap:8px" @submit.prevent="takeSnap"><label for="sn-note" class="vh">Note</label><input id="sn-note" v-model="snNote" class="in" maxlength="1000" placeholder="Note, such as Q1 audit" style="flex:1" />
+            <button class="btn p" type="submit" :disabled="snBusy">{{ snBusy ? 'Working…' : 'Take snapshot' }}</button></form>
+          <div v-if="snError" class="callout" style="--c:var(--bad)" role="alert">{{ snError }}</div>
+          <div v-if="snaps.length" class="tw"><table class="t"><thead><tr><th>Taken</th><th>Note</th><th class="r">Failing</th><th class="r">Passing</th><th class="r"><span class="vh">Download</span></th></tr></thead>
+            <tbody><tr v-for="s in snaps" :key="s.id"><td>{{ fmtTime(s.created_at) }}<span class="s2">{{ s.created_by_name }}</span></td><td style="white-space:normal">{{ s.note || '—' }}</td>
+              <td class="r num">{{ s.counts.failing }}</td><td class="r num">{{ s.counts.passing }} / {{ s.controls }}</td>
+              <td class="r"><button class="btn sm" type="button" @click="download(s, 'csv')">CSV</button> <button class="btn sm" type="button" @click="download(s, 'json')">JSON</button></td></tr></tbody></table></div>
+          <div v-else class="muted">No snapshot yet.</div>
+        </div>
+      </div>
+    </div>
 
     <div v-if="scope" class="modal-overlay" @click.self="scope = null">
       <div class="modal" role="dialog" aria-label="Change scope" style="width:min(480px,96vw)">
@@ -90,17 +112,20 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
+import ControlRecords from '@/components/posture/ControlRecords.vue'
 import SlidePanel from '@/components/common/SlidePanel.vue'
 import api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { fmtTime } from '@/composables/timezone'
 import { detailOf, label } from '@/composables/patchingUtil'
-import { RESULT, STATUS, STATUSES, plural, shortRule, type Control, type Framework, type Status } from '@/components/posture/compliance'
+import { RESULT, STATUS, STATUSES, plural, recOf, saveFile, shortRule, toCsv, type Control, type Framework, type Status } from '@/components/posture/compliance'
 
 const PAGE = 100
 const auth = useAuthStore()
 const route = useRoute()
+const router = useRouter()
 const key = computed(() => String(route.params.key))
 const base = computed(() => `/posture/compliance/frameworks/${encodeURIComponent(key.value)}`)
 
@@ -123,7 +148,8 @@ async function load() {
   finally { loading.value = false }
 }
 onMounted(async () => {
-  load()
+  // a link from the approvals list opens its control
+  load().then(() => { const c = controls.value.find((x) => x.id === route.query.control); if (c) open(c) })
   try { groups.value = ((await api.get('/host-groups')).data || []).map((g: any) => ({ id: g.id, name: g.name || g.id })) } catch { groups.value = [] }
 })
 watch(key, (k, old) => { if (route.name === 'compliance-framework' && k !== old) load() })
@@ -137,6 +163,34 @@ async function open(c: Control) {
   sel.value = c; detail.value = null; dError.value = ''
   try { const d = (await api.get(`${base.value}/controls/${encodeURIComponent(c.id)}`)).data; if (sel.value === c) detail.value = d }
   catch (e: any) { if (sel.value === c) dError.value = detailOf(e, 'Could not load the control.') }
+}
+
+/** A decision changed: the status of the control and the totals may have too. */
+async function changed() {
+  await load()
+  const c = controls.value.find((x) => x.id === sel.value?.id)
+  if (c) await open(c)
+}
+watch(sel, (c) => { if (!c && route.query.control) router.replace({ query: {} }) })
+
+const snaps = ref<any[] | null>(null); const snNote = ref(''); const snBusy = ref(false); const snError = ref('')
+const fileName = (k: string) => `${k.replace(/[^A-Za-z0-9_.-]+/g, '-')}-${new Date().toISOString().slice(0, 10)}`
+async function openSnaps() {
+  snError.value = ''; snNote.value = ''; snaps.value = []
+  try { snaps.value = (await api.get(`${base.value}/snapshots`)).data.items } catch (e: any) { snError.value = detailOf(e, 'Could not load the snapshots.') }
+}
+async function takeSnap() {
+  snBusy.value = true; snError.value = ''
+  try { const s = (await api.post(`${base.value}/snapshots`, { note: snNote.value })).data; snaps.value = [s, ...(snaps.value || [])]; snNote.value = '' }
+  catch (e: any) { snError.value = detailOf(e, 'Could not take the snapshot.') } finally { snBusy.value = false }
+}
+async function download(s: any, as: 'csv' | 'json') {
+  snError.value = ''
+  try {
+    const d = (await api.get(`/posture/compliance/snapshots/${s.id}`)).data
+    const name = `${s.framework.replace(/[^A-Za-z0-9_.-]+/g, '-')}-${s.created_at.slice(0, 10)}`
+    if (as === 'csv') saveFile(`${name}.csv`, toCsv(d.items), 'text/csv'); else saveFile(`${name}.json`, JSON.stringify(d, null, 2), 'application/json')
+  } catch (e: any) { snError.value = detailOf(e, 'Could not load the snapshot.') }
 }
 
 const scope = ref<string[] | null>(null); const scBusy = ref(false); const scError = ref('')

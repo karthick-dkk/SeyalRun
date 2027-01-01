@@ -18,6 +18,7 @@ const text = computed(() => shown.value.map((s) => `${props.counts[s]} ${STATUS[
 .seg { min-width: 3px; flex-basis: 0; background: var(--border); }
 .failing { background: var(--bad); }
 .incomplete { background: var(--warn); }
+.accepted { background: var(--warn); opacity: .5; }
 .needs_review { background: var(--link); }
 .passing { background: var(--ok); }
 </style>
