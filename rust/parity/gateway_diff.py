@@ -180,7 +180,10 @@ def both_tok(name, method, target, toks, headers=(), body=b"", **kw):
     """Like both(), with one session token per gateway (sessions that the first
     request would consume, expire or rewrite)."""
     tp, tr = toks
+    # wrong MFA codes count per user, and both tokens belong to one user: start each side from zero
+    flush_totp()
     a = req(PY, method, target, [("Authorization", f"Bearer {tp}"), *headers], body)
+    flush_totp()
     b = req(RS, method, target, [("Authorization", f"Bearer {tr}"), *headers], body)
     check(name, a, b, **kw)
     return a, b
@@ -200,6 +203,20 @@ def flush_limits():
         R.delete(k)
     for k in R.scan_iter("mcp:*"):
         R.delete(k)
+
+
+def flush_totp():
+    for k in R.scan_iter("totp_*"):
+        R.delete(k)
+
+
+def shape_diff(a, b, path="$"):
+    """The places where two metrics shapes differ."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [d for k in sorted(set(a) | set(b)) for d in shape_diff(a.get(k, "<absent>"), b.get(k, "<absent>"), f"{path}.{k}")]
+    if isinstance(a, list) and isinstance(b, list) and a and b:
+        return shape_diff(a[0], b[0], path + "[0]")
+    return [] if a == b else [f"{path}: py={json.dumps(a)[:200]} rs={json.dumps(b)[:200]}"]
 
 
 # ---------------------------------------------------------------- setup
@@ -808,7 +825,7 @@ def s_metrics(users, tokens):
                     # one side's collector had no data at that moment ({"available": false}); not a comparison
                     note(f"metrics {n} [{label}] degraded reply is {{timestamp, available}}", True)
                     continue
-                note(f"metrics {n} [{label}] same shape", sa == sb, f"py={json.dumps(sa)[:300]} rs={json.dumps(sb)[:300]}")
+                note(f"metrics {n} [{label}] same shape", sa == sb, "; ".join(shape_diff(sa, sb))[:900])
                 note(f"metrics {n} [{label}] content-type", a.h("content-type") == b.h("content-type"), f"{a.h('content-type')} {b.h('content-type')}")
             else:
                 check(f"metrics {n} [{label}]", a, b)
@@ -864,6 +881,11 @@ def s_ratelimit(users):
         req(PY, "PUT", "/api/v1/settings/mcp", bearer(admin, ("Content-Type", "application/json")),
             json.dumps({"enabled": True, "allow_write_tools": True, "calls_per_minute": 60, "agent_template_ids": None}))
         flush_limits()
+        # the PUT only drops PY's cached policy: let RS's 5 s cache run out and re-read, or the
+        # Redis-outage phase compares a fresh value with the last known one
+        time.sleep(5.6)
+        for base in (PY, RS):
+            req(base, "GET", "/api/v1/mcp/policy", bearer(admin_tok))
 
 
 # ---------------------------------------------------------------- echo pair

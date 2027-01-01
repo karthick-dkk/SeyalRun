@@ -866,7 +866,10 @@ def scenario(p: Phase):
     p.x("UPDATE za_job_runs SET params = (params::jsonb - '_target_host_ids')::json WHERE id = $1", g2.get("run_id", "missing"))
     R("gate: approval refused without recorded targets", "POST", A(g2.get("run_id", "missing")), ADMIN())
     MUST["gate: approval refused without recorded targets"] = (409, ["no recorded target hosts"], ["hosts/tpl-h1", "job.approve", "changed"])
-    R("gate: run without recorded targets still waiting", "GET", f"{J}/{g2.get('run_id', 'missing')}", OPER())
+    R("gate: run without recorded targets hidden from an operator", "GET", f"{J}/{g2.get('run_id', 'missing')}", OPER())
+    # no recorded hosts: only its starter and admins may see it (run_authz.run_targets)
+    MUST["gate: run without recorded targets hidden from an operator"] = (404, [], ["pending_approval"])
+    R("gate: run without recorded targets still waiting", "GET", f"{J}/{g2.get('run_id', 'missing')}", ADMIN())
     MUST["gate: run without recorded targets still waiting"] = (200, ["pending_approval"], [])
     R("gate: reject it", "POST", X(g2.get("run_id", "missing")), ADMIN(), {"reason": "no targets"})
     g3 = R("gate: rerun of a run from before targets were recorded", "POST", RR("seed-gate-old"), OPER()) or {}

@@ -253,7 +253,7 @@ def run(h):
         tok = r.json()["reveal_token"]
         hd, pl, _sig = tok.split(".")
         dec = jwt.decode(tok, os.environ["JWT_SECRET"], algorithms=["HS256"])
-        out.append([r.status, b64json(hd), re.sub(rb"\d{10}", b"T", b64json(pl)).replace(uid.encode(), b"UID"), dec["exp"] - dec["iat"], dec["sub"] == uid])
+        out.append([r.status, b64json(hd), re.sub(rb"\d{10}", b"T", b64json(pl).replace(uid.encode(), b"UID")), dec["exp"] - dec["iat"], dec["sub"] == uid])
         out.append(h.obs(side, side.req("POST", A + "/mfa/verify", json={"totp_code": "000000", "credential_id": "c"}, **H), n))
         # disable
         out.append(h.obs(side, side.req("POST", A + "/mfa/disable", json={"totp_code": "000000"}, **H), n))
@@ -536,7 +536,7 @@ def run(h):
             if r.status == 200:
                 hd, pl, _ = j["token"].split(".")
                 o = {"status": r.status, "keys": list(j), "url": j["url"].replace(j["token"], "TOK"), "exp": j["expires_in"],
-                     "hd": b64json(hd), "pl": re.sub(rb"\d{10}", b"T", b64json(pl)).replace(uid.encode(), b"UID").replace(u.encode(), b"UNAME")}
+                     "hd": b64json(hd), "pl": re.sub(rb"\d{10}", b"T", b64json(pl).replace(uid.encode(), b"UID").replace(u.encode(), b"UNAME"))}
             out.append(o)
         out.append(h.obs(side, side.req("POST", A + "/link-token", json={}), n))
         # the caller is loaded: an unknown id gets no token (404, as on every other signed-in route)
