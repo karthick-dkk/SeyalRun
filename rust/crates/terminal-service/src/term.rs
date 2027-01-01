@@ -247,6 +247,39 @@ struct Abrupt;
 /// them and the 15 s recording upload fit into the 25 s a stopping service allows (main).
 const TEARDOWN_STEP: Duration = Duration::from_secs(2);
 
+/// The most one recording may take on its way to recording-service, which accepts 96 MiB (its
+/// RECORDING_BODY_LIMIT). Past it the oldest output goes: a trimmed recording, never a refused one.
+const RECORDING_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// A session's output for the recording, within a number of frames and of bytes.
+struct Frames {
+    kept: VecDeque<(f64, String)>,
+    bytes: usize,
+    max_frames: usize,
+    max_bytes: usize,
+}
+
+impl Frames {
+    fn new(max_frames: usize, max_bytes: usize) -> Self {
+        Frames { kept: VecDeque::new(), bytes: 0, max_frames, max_bytes }
+    }
+
+    /// What a frame adds to the request: its text as JSON (an escape character is 6 bytes) and
+    /// the rest of the object.
+    fn size(data: &str) -> usize {
+        serde_json::to_string(data).map_or(data.len() * 6, |j| j.len()) + 40
+    }
+
+    fn push(&mut self, t: f64, data: String) {
+        self.bytes += Self::size(&data);
+        self.kept.push_back((t, data));
+        while self.kept.len() > self.max_frames || self.bytes > self.max_bytes {
+            let Some((_, old)) = self.kept.pop_front() else { break };
+            self.bytes -= Self::size(&old);
+        }
+    }
+}
+
 /// The session loop turns at least every 15 s; its longest turn is the 30 s confirm wait and a
 /// few identity requests. A longer one is stuck on a browser or a host that stopped reading, and
 /// a stuck loop checks neither the end of access nor idleness: the session is ended.
@@ -647,7 +680,7 @@ async fn session(
 
     // The shell. Everything from here runs under the teardown below.
     let t0 = Instant::now();
-    let frames: Arc<Mutex<VecDeque<(f64, String)>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let frames = Arc::new(Mutex::new(Frames::new(cfg.recording_max_frames, RECORDING_MAX_BYTES)));
     let mut total_frames_seen: usize;
     let mut registered_control = false;
 
@@ -989,7 +1022,7 @@ async fn session(
         }
     };
     run.await;
-    total_frames_seen = frames.lock().unwrap().len();
+    total_frames_seen = frames.lock().unwrap().kept.len();
     let _ = &mut total_frames_seen;
 
     // ---- teardown (the `finally` of the Python handler)
@@ -1029,7 +1062,7 @@ async fn session(
     if sess.ended_at.is_none() {
         sess.ended_at = Some(now);
     }
-    let recorded: Vec<(f64, String)> = frames.lock().unwrap().iter().cloned().collect();
+    let recorded: Vec<(f64, String)> = frames.lock().unwrap().kept.iter().cloned().collect();
     if !recorded.is_empty() {
         let s2 = s.clone();
         let (sid2, info) = (sid.to_string(), sess.info());
@@ -1255,7 +1288,7 @@ async fn from_ssh(
     mut rd: russh::ChannelReadHalf,
     wr: Arc<ChannelWriteHalf<Msg>>,
     out: Arc<WsOut>,
-    frames: Arc<Mutex<VecDeque<(f64, String)>>>,
+    frames: Arc<Mutex<Frames>>,
     t0: Instant,
     ws_send_failed: Arc<std::sync::atomic::AtomicBool>,
     sid: String,
@@ -1263,7 +1296,6 @@ async fn from_ssh(
     username: String,
     host_id: String,
 ) {
-    let max_frames = s.cfg.recording_max_frames;
     let mut carry: Vec<u8> = vec![];
     // the last characters of the previous chunk, so a ZMODEM header split across reads is still seen
     let mut tail = String::new();
@@ -1302,12 +1334,8 @@ async fn from_ssh(
             }
             tail = window.chars().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
             {
-                let mut f = frames.lock().unwrap();
                 let t = (t0.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
-                f.push_back((t, data.clone()));
-                if f.len() > max_frames {
-                    f.pop_front();
-                }
+                frames.lock().unwrap().push(t, data.clone());
             }
             if !out.out(&data).await {
                 tracing::error!(session = &sid[..sid.len().min(8)], "from_ssh: WS send failed — browser connection likely dropped");
@@ -1384,6 +1412,22 @@ mod tests {
         // a termination does not wait for `stuck`
         ev.set();
         tokio::time::timeout(ms(4000), loop_overdue(&ev, &turned, Duration::from_secs(900))).await.expect("terminated");
+    }
+
+    #[test]
+    fn a_recording_past_its_budget_loses_the_oldest_output_only() {
+        let mut f = Frames::new(1000, 10_000);
+        for i in 0..50 {
+            f.push(i as f64, "\u{1b}".repeat(100)); // 600 bytes each as JSON
+        }
+        let sent: Vec<Value> = f.kept.iter().map(|(t, d)| json!({"t": t, "d": d})).collect();
+        let size = Value::Array(sent).to_string().len();
+        assert!(size <= 10_000 && size > 8_000, "{size}");
+        assert_eq!(f.kept.back().unwrap().0, 49.0);
+        let mut f = Frames::new(3, 10_000);
+        (0..5).for_each(|i| f.push(i as f64, "x".into()));
+        assert_eq!(f.kept.iter().map(|k| k.0).collect::<Vec<_>>(), [2.0, 3.0, 4.0]);
+        assert_eq!(f.bytes, 3 * Frames::size("x"));
     }
 
     fn src() -> &'static str {

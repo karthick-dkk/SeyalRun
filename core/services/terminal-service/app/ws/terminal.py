@@ -149,6 +149,14 @@ _TEARDOWN_STEP_SECONDS = 2
 # identity requests. A longer one is stuck.
 _LOOP_STUCK_SECONDS = 90
 
+# The most one recording may take on its way to recording-service (the Rust one accepts 96 MiB).
+_RECORDING_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _frame_size(data: str) -> int:
+    return len(json.dumps(data, ensure_ascii=False).encode("utf-8", "replace")) + 40
+
+
 # Recordings on their way to recording-service. The loop keeps only weak references to tasks,
 # and a stopping service must wait for them (main.lifespan).
 _recordings: set[asyncio.Task] = set()
@@ -572,6 +580,7 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
         ))
 
         frames: list[dict] = []
+        recorded_bytes = 0
         t0 = time.monotonic()
         cmd_buf = ""
         pending_confirm: asyncio.Future[bool] | None = None
@@ -669,7 +678,7 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
                 return  # finally block still runs for cleanup
 
             async def from_ssh() -> None:
-                nonlocal _ws_send_failed
+                nonlocal _ws_send_failed, recorded_bytes
                 logger.info("from_ssh started", extra={"session": session_id[:8]})
                 try:
                     while True:
@@ -704,8 +713,11 @@ async def _handle_terminal(websocket: WebSocket, session_id: str, terminate_even
                             data = _zmodem.notice()
 
                         frames.append({"t": round(time.monotonic() - t0, 3), "d": data})
-                        if len(frames) > settings.terminal_recording_max_frames:
-                            frames.pop(0)
+                        recorded_bytes += _frame_size(data)
+                        # Past either limit the oldest output goes.
+                        while frames and (len(frames) > settings.terminal_recording_max_frames
+                                          or recorded_bytes > _RECORDING_MAX_BYTES):
+                            recorded_bytes -= _frame_size(frames.pop(0)["d"])
                         try:
                             await websocket.send_text(json.dumps({"type": "output", "data": data}))
                         except Exception as send_exc:

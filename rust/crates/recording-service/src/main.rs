@@ -533,6 +533,9 @@ struct RecordingWrite {
     session: Option<Value>,
 }
 
+/// terminal-service trims a recording to 64 MiB (its RECORDING_MAX_BYTES); the rest is margin.
+const RECORDING_BODY_LIMIT: usize = 96 * 1024 * 1024;
+
 async fn write_recording(
     State(s): State<S>,
     Json(p): Json<RecordingWrite>,
@@ -725,11 +728,10 @@ fn app(state: S) -> Router {
         )
         .route(
             "/api/v1/internal/recordings",
-            // No size limit: axum's own 2 MB refused every longer session, which then had no
-            // recording at all. Only terminal-service gets here (checked before the body is
-            // read), and it caps a recording at TERMINAL_RECORDING_MAX_FRAMES.
+            // axum's own 2 MB refused every longer session, which then had no recording at all.
+            // Only terminal-service gets here (checked before the body is read).
             post(write_recording)
-                .layer(DefaultBodyLimit::disable())
+                .layer(DefaultBodyLimit::max(RECORDING_BODY_LIMIT))
                 .route_layer(signed("terminal-service")),
         )
         .route(
