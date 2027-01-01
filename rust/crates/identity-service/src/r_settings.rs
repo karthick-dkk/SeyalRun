@@ -587,6 +587,7 @@ async fn put_config(s: S, r: Req) -> HResult {
     util::ok(200, &x::redact(&Value::Object(config))[&kind])
 }
 
+/// Redacted like the admin view: every service polls this with the shared service token.
 async fn internal_integration_state(s: S, r: Req) -> HResult {
     authdeps::require_service_token(&s, &r)?;
     let v = store::integration_state(&s).await?;
@@ -596,7 +597,7 @@ async fn internal_integration_state(s: S, r: Req) -> HResult {
         Err(e) => return merr(e),
     };
     off.sort();
-    util::ok(200, &json!({"disabled": v["disabled"], "config": v["config"], "modules_disabled": off}))
+    util::ok(200, &json!({"disabled": v["disabled"], "config": x::redact(&v["config"]), "modules_disabled": off}))
 }
 
 #[allow(dead_code)]

@@ -477,6 +477,11 @@ def run(h):
                 C("galaxy", {"values": {"url": "http://g2"}}), get_row("integrations"), C("galaxy", {"values": {"api_key": "", "x": [1]}}), get_row("integrations"),
                 C("galaxy", {}), C("galaxy", {"values": None}), C("galaxy", {"values": [1]}), C("nope", {"values": {}}), C("nope", {"values": 1}),
                 h.obs(side, side.req("GET", "/api/v1/internal/integration-state"), n), S_()]
+        # equal answers are not enough: both sides used to hand the key to every service
+        C("galaxy", {"values": {"api_key": "sekret", "url": "http://g"}})
+        r = side.req("GET", "/api/v1/internal/integration-state")
+        h.check(f"integration-state carries no secret ({side.tag})",
+                r.status == 200 and "sekret" not in r.text and r.json()["config"]["galaxy"] == {"url": "http://g", "api_key_configured": True}, r.text[:200])
         # stored extras survive a toggle
         set_settings_row("integrations", {"other": 1, "disabled": {"idp": ["b", "a"], "kms": ["z"]}})
         out += [T("idp", "c", {"enabled": False}), get_row("integrations")]

@@ -12,7 +12,7 @@ off the key provider or a credential kind is not a configuration change but an
 outage, so ``disable`` refuses them rather than offering a switch that bricks the
 vault.
 
-Secrets (salt eauth password) follow the same rule as the Zabbix API token in
+Secrets (the Galaxy API key) follow the same rule as the Zabbix API token in
 settings.py: stored, never returned, and a blank value on write means "keep the
 existing one" so a UI round-trip cannot silently erase it.
 """
@@ -182,8 +182,9 @@ async def put_config(
 
 @internal_router.get("/integration-state")
 async def internal_integration_state(session: AsyncSession = Depends(get_session)):
-    """Service-to-service view, secrets included — automation-service needs the salt
-    credentials to run a job, and every service needs the disabled map to honour it.
+    """Service-to-service view: what is switched off, and the integration config with
+    its secrets redacted. Every service polls this with the shared service token, so
+    a secret here would be readable by all of them. Nothing at runtime uses one.
     Never reachable from the browser: api-gateway does not route /internal.
     """
     value = await _load(session)
@@ -193,5 +194,5 @@ async def internal_integration_state(session: AsyncSession = Depends(get_session
 
     from .modules import load_state as _module_state
 
-    return {"disabled": value["disabled"], "config": value["config"],
+    return {"disabled": value["disabled"], "config": _redact(value["config"]),
             "modules_disabled": sorted(_modules.disabled_keys(await _module_state(session)))}

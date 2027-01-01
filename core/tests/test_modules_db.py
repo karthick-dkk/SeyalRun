@@ -74,6 +74,7 @@ def test_module_switches_end_to_end():
         api = I("api.modules")
         app.include_router(api.router, prefix="/api/v1")
         app.include_router(api.internal_router, prefix="/api/v1")
+        app.include_router(I("api.integrations").router, prefix="/api/v1")
         app.include_router(I("api.integrations").internal_router, prefix="/api/v1")
         M, db = I("models"), I("database")
 
@@ -118,6 +119,14 @@ def test_module_switches_end_to_end():
                 assert (await c.get("/api/v1/internal/modules", headers=hdr())).json() == {"disabled": ["mcp", "server_policy"]}
                 state = (await c.get("/api/v1/internal/integration-state", headers=hdr())).json()
                 assert state["modules_disabled"] == ["mcp", "server_policy"]
+
+                # Every service can read this route with the shared token: no secret in it.
+                r = await c.put("/api/v1/integrations/config/galaxy", headers=hdr(),
+                                json={"values": {"server": "https://hub.example", "api_key": "galaxy-secret"}})
+                assert r.status_code == 200, r.text
+                r = await c.get("/api/v1/internal/integration-state", headers=hdr())
+                assert "galaxy-secret" not in r.text
+                assert r.json()["config"] == {"galaxy": {"server": "https://hub.example", "api_key_configured": True}}
 
                 # Back on: the reason is not carried over, the last change is.
                 r = await c.put(f"{url}/server_policy", headers=hdr(),
