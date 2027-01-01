@@ -13,7 +13,7 @@ CIS_PLAN = {("h-0001", 2): ["ok", "again", "damaged", "empty", "not_xml", "ok"],
 
 def _cis_file(level, tag=""):
     x = open(f"/fixtures/ubuntu2404-cis-l{level}.xml", encoding="utf-8").read()
-    when = (_cdt.datetime.now(_cdt.timezone.utc) - _cdt.timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
+    when = (_cdt.datetime.now(_cdt.timezone.utc) - _cdt.timedelta(days=1)).replace(hour=12, minute=len(tag), second=0, microsecond=0)   # two scans of one moment have no order
     i = x.index('end-time="') + 10
     return x[:i] + when.isoformat() + x[x.index('"', i):] + f"<!-- {tag} -->"
 

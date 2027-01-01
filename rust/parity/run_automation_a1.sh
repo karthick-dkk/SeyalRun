@@ -11,6 +11,8 @@
 # JOB_EXEC_TIMEOUT_SECONDS=4 and MAX_OUTPUT_LINES=8 on both, so the timeout ceiling and the output cap are hit.
 # env: A1_ONLY (substring: compare only matching cases), A1_OUT (file for the full transcript).
 set -euo pipefail
+# A case saves an @hourly schedule: a run across the full hour would fire it on one side only.
+m=$((10#$(date +%M))); [ "$m" -lt 46 ] || { echo "waiting for the full hour to pass"; sleep $(( (61 - m) * 60 )); }
 export DOCKER_CONTEXT=${DOCKER_CONTEXT:-colima}
 cd "$(dirname "$0")/../.."
 # The Python side is the image's interpreter and dependencies running the WORKING TREE's service code
