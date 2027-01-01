@@ -154,7 +154,7 @@ _RECORDING_MAX_BYTES = 64 * 1024 * 1024
 
 
 def _frame_size(data: str) -> int:
-    return len(json.dumps(data, ensure_ascii=False).encode("utf-8", "replace")) + 40
+    return len(json.dumps(data)) + 40     # ASCII escapes, the longest form httpx sends
 
 
 # Recordings on their way to recording-service. The loop keeps only weak references to tasks,

@@ -180,3 +180,11 @@ def test_a_browser_that_stops_reading_cannot_keep_the_session(main, monkeypatch,
 
     assert asyncio.run(run()) == status
     assert sent == [("s1", ["hello"])] and shell.closed
+
+
+def test_a_frame_is_never_counted_smaller_than_it_is_sent(main):
+    import httpx
+    terminal = sys.modules["app.ws.terminal"]
+    for data in ("x" * 4096, "\ufffd" * 4096, "\u00e9" * 4096, "\x1b" * 4096, "\U0001f600" * 4096):
+        sent = httpx.Request("POST", "http://x", json=[{"t": 12345.678, "d": data}]).content
+        assert terminal._frame_size(data) >= len(sent)
