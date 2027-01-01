@@ -1,0 +1,1240 @@
+{
+ "_note": "Control numbers are public; the titles are SeyalRun's own short wording, not the text of the standards. coverage partial = a scan can support the control but never prove it alone.",
+ "frameworks": [
+  {
+   "key": "pci_dss",
+   "label": "PCI DSS 4.0.1",
+   "controls": [
+    {
+     "id": "1.1",
+     "title": "Network control processes are defined",
+     "group": "Network security",
+     "coverage": "manual"
+    },
+    {
+     "id": "1.2",
+     "title": "Network security controls are configured and maintained",
+     "group": "Network security",
+     "coverage": "partial"
+    },
+    {
+     "id": "1.3",
+     "title": "Access to and from the card data network is restricted",
+     "group": "Network security",
+     "coverage": "partial"
+    },
+    {
+     "id": "1.4",
+     "title": "Connections between trusted and untrusted networks are controlled",
+     "group": "Network security",
+     "coverage": "partial"
+    },
+    {
+     "id": "1.5",
+     "title": "Devices that reach both the internet and card data are protected",
+     "group": "Network security",
+     "coverage": "partial"
+    },
+    {
+     "id": "2.1",
+     "title": "Secure configuration processes are defined",
+     "group": "Secure configuration",
+     "coverage": "manual"
+    },
+    {
+     "id": "2.2",
+     "title": "System components are configured securely",
+     "group": "Secure configuration",
+     "coverage": "partial"
+    },
+    {
+     "id": "2.3",
+     "title": "Wireless environments are configured securely",
+     "group": "Secure configuration",
+     "coverage": "partial"
+    },
+    {
+     "id": "3.1",
+     "title": "Processes for protecting stored account data are defined",
+     "group": "Stored account data",
+     "coverage": "manual"
+    },
+    {
+     "id": "3.2",
+     "title": "Stored account data is kept to a minimum",
+     "group": "Stored account data",
+     "coverage": "partial"
+    },
+    {
+     "id": "3.3",
+     "title": "Sensitive authentication data is not kept after authorization",
+     "group": "Stored account data",
+     "coverage": "partial"
+    },
+    {
+     "id": "3.4",
+     "title": "Display and copying of full card numbers is restricted",
+     "group": "Stored account data",
+     "coverage": "partial"
+    },
+    {
+     "id": "3.5",
+     "title": "Stored card numbers are unreadable",
+     "group": "Stored account data",
+     "coverage": "partial"
+    },
+    {
+     "id": "3.6",
+     "title": "Keys that protect stored account data are secured",
+     "group": "Stored account data",
+     "coverage": "partial"
+    },
+    {
+     "id": "3.7",
+     "title": "Key management covers the whole key lifecycle",
+     "group": "Stored account data",
+     "coverage": "partial"
+    },
+    {
+     "id": "4.1",
+     "title": "Processes for protecting card data in transit are defined",
+     "group": "Data in transit",
+     "coverage": "manual"
+    },
+    {
+     "id": "4.2",
+     "title": "Card numbers are strongly encrypted in transit",
+     "group": "Data in transit",
+     "coverage": "partial"
+    },
+    {
+     "id": "5.1",
+     "title": "Anti-malware processes are defined",
+     "group": "Malware",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.2",
+     "title": "Malware is prevented or detected and handled",
+     "group": "Malware",
+     "coverage": "partial"
+    },
+    {
+     "id": "5.3",
+     "title": "Anti-malware mechanisms are active, maintained and monitored",
+     "group": "Malware",
+     "coverage": "partial"
+    },
+    {
+     "id": "5.4",
+     "title": "Users are protected against phishing",
+     "group": "Malware",
+     "coverage": "partial"
+    },
+    {
+     "id": "6.1",
+     "title": "Secure development processes are defined",
+     "group": "Secure software",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.2",
+     "title": "Custom software is developed securely",
+     "group": "Secure software",
+     "coverage": "partial"
+    },
+    {
+     "id": "6.3",
+     "title": "Vulnerabilities are identified and patched",
+     "group": "Secure software",
+     "coverage": "partial"
+    },
+    {
+     "id": "6.4",
+     "title": "Public web applications are protected",
+     "group": "Secure software",
+     "coverage": "partial"
+    },
+    {
+     "id": "6.5",
+     "title": "Changes to systems are managed",
+     "group": "Secure software",
+     "coverage": "partial"
+    },
+    {
+     "id": "7.1",
+     "title": "Access restriction processes are defined",
+     "group": "Need to know",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.2",
+     "title": "Access is defined and assigned by need",
+     "group": "Need to know",
+     "coverage": "partial"
+    },
+    {
+     "id": "7.3",
+     "title": "Access is enforced by an access control system",
+     "group": "Need to know",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.1",
+     "title": "Identification and authentication processes are defined",
+     "group": "Identity and authentication",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.2",
+     "title": "User accounts are managed through their lifecycle",
+     "group": "Identity and authentication",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.3",
+     "title": "Strong authentication is used",
+     "group": "Identity and authentication",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.4",
+     "title": "Multi-factor authentication protects access to card data",
+     "group": "Identity and authentication",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.5",
+     "title": "Multi-factor systems resist misuse",
+     "group": "Identity and authentication",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.6",
+     "title": "System and application accounts are strictly managed",
+     "group": "Identity and authentication",
+     "coverage": "partial"
+    },
+    {
+     "id": "9.1",
+     "title": "Physical access processes are defined",
+     "group": "Physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "9.2",
+     "title": "Facility entry is controlled",
+     "group": "Physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "9.3",
+     "title": "Physical access for staff and visitors is authorized",
+     "group": "Physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "9.4",
+     "title": "Media with card data is protected",
+     "group": "Physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "9.5",
+     "title": "Payment terminals are protected from tampering",
+     "group": "Physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "10.1",
+     "title": "Logging and monitoring processes are defined",
+     "group": "Logging and monitoring",
+     "coverage": "manual"
+    },
+    {
+     "id": "10.2",
+     "title": "Audit logs record security-relevant events",
+     "group": "Logging and monitoring",
+     "coverage": "partial"
+    },
+    {
+     "id": "10.3",
+     "title": "Audit logs are protected from change",
+     "group": "Logging and monitoring",
+     "coverage": "partial"
+    },
+    {
+     "id": "10.4",
+     "title": "Audit logs are reviewed",
+     "group": "Logging and monitoring",
+     "coverage": "partial"
+    },
+    {
+     "id": "10.5",
+     "title": "Audit log history is kept",
+     "group": "Logging and monitoring",
+     "coverage": "partial"
+    },
+    {
+     "id": "10.6",
+     "title": "System clocks are synchronised",
+     "group": "Logging and monitoring",
+     "coverage": "partial"
+    },
+    {
+     "id": "10.7",
+     "title": "Failures of critical security controls are detected",
+     "group": "Logging and monitoring",
+     "coverage": "partial"
+    },
+    {
+     "id": "11.1",
+     "title": "Security testing processes are defined",
+     "group": "Security testing",
+     "coverage": "manual"
+    },
+    {
+     "id": "11.2",
+     "title": "Wireless access points are monitored",
+     "group": "Security testing",
+     "coverage": "partial"
+    },
+    {
+     "id": "11.3",
+     "title": "Vulnerabilities are scanned for and resolved",
+     "group": "Security testing",
+     "coverage": "partial"
+    },
+    {
+     "id": "11.4",
+     "title": "Penetration tests are performed",
+     "group": "Security testing",
+     "coverage": "partial"
+    },
+    {
+     "id": "11.5",
+     "title": "Intrusions and unexpected file changes are detected",
+     "group": "Security testing",
+     "coverage": "partial"
+    },
+    {
+     "id": "11.6",
+     "title": "Changes to payment pages are detected",
+     "group": "Security testing",
+     "coverage": "partial"
+    },
+    {
+     "id": "12.1",
+     "title": "An information security policy is in place",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.2",
+     "title": "Acceptable use is defined",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.3",
+     "title": "Risks are formally managed",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.4",
+     "title": "PCI DSS compliance is managed",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.5",
+     "title": "PCI DSS scope is documented",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.6",
+     "title": "Security awareness is taught",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.7",
+     "title": "Personnel are screened",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.8",
+     "title": "Third-party service provider risk is managed",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.9",
+     "title": "Service providers support their customers' compliance",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    },
+    {
+     "id": "12.10",
+     "title": "Security incidents are responded to at once",
+     "group": "Policy and programme",
+     "coverage": "manual"
+    }
+   ]
+  },
+  {
+   "key": "iso27001",
+   "label": "ISO/IEC 27001:2022",
+   "controls": [
+    {
+     "id": "5.1",
+     "title": "Security policies",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.2",
+     "title": "Security roles and responsibilities",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.3",
+     "title": "Separation of duties",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.4",
+     "title": "Management duties",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.5",
+     "title": "Contact with authorities",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.6",
+     "title": "Contact with security communities",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.7",
+     "title": "Threat intelligence",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.8",
+     "title": "Security in projects",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.9",
+     "title": "Asset inventory",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.10",
+     "title": "Acceptable use of assets",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.11",
+     "title": "Return of assets",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.12",
+     "title": "Information classification",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.13",
+     "title": "Information labelling",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.14",
+     "title": "Information transfer",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.15",
+     "title": "Access control rules",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.16",
+     "title": "Identity lifecycle",
+     "group": "Organisational",
+     "coverage": "partial"
+    },
+    {
+     "id": "5.17",
+     "title": "Handling of authentication secrets",
+     "group": "Organisational",
+     "coverage": "partial"
+    },
+    {
+     "id": "5.18",
+     "title": "Granting and review of access rights",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.19",
+     "title": "Supplier security",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.20",
+     "title": "Security in supplier agreements",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.21",
+     "title": "ICT supply chain security",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.22",
+     "title": "Supplier monitoring and change",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.23",
+     "title": "Cloud service security",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.24",
+     "title": "Incident planning",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.25",
+     "title": "Assessment of security events",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.26",
+     "title": "Incident response",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.27",
+     "title": "Learning from incidents",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.28",
+     "title": "Evidence collection",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.29",
+     "title": "Security during disruption",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.30",
+     "title": "ICT readiness for continuity",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.31",
+     "title": "Legal and contractual requirements",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.32",
+     "title": "Intellectual property",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.33",
+     "title": "Protection of records",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.34",
+     "title": "Privacy and personal data",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.35",
+     "title": "Independent security review",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.36",
+     "title": "Conformity with policies and standards",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "5.37",
+     "title": "Documented operating procedures",
+     "group": "Organisational",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.1",
+     "title": "Screening",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.2",
+     "title": "Employment terms",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.3",
+     "title": "Awareness and training",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.4",
+     "title": "Disciplinary process",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.5",
+     "title": "Duties after employment ends",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.6",
+     "title": "Confidentiality agreements",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.7",
+     "title": "Remote working",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "6.8",
+     "title": "Reporting of security events",
+     "group": "People",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.1",
+     "title": "Physical perimeters",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.2",
+     "title": "Physical entry",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.3",
+     "title": "Secured offices and rooms",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.4",
+     "title": "Physical monitoring",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.5",
+     "title": "Environmental threats",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.6",
+     "title": "Work in secure areas",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.7",
+     "title": "Clear desk and screen",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.8",
+     "title": "Equipment placement",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.9",
+     "title": "Assets off site",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.10",
+     "title": "Storage media",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.11",
+     "title": "Supporting utilities",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.12",
+     "title": "Cabling",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.13",
+     "title": "Equipment maintenance",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "7.14",
+     "title": "Disposal and reuse of equipment",
+     "group": "Physical",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.1",
+     "title": "User devices",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.2",
+     "title": "Privileged access",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.3",
+     "title": "Restriction of information access",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.4",
+     "title": "Source code access",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.5",
+     "title": "Secure sign-in",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.6",
+     "title": "Capacity",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.7",
+     "title": "Malware protection",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.8",
+     "title": "Technical vulnerability management",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.9",
+     "title": "Configuration management",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.10",
+     "title": "Information deletion",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.11",
+     "title": "Data masking",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.12",
+     "title": "Data leakage prevention",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.13",
+     "title": "Backups",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.14",
+     "title": "Redundancy",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.15",
+     "title": "Logging",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.16",
+     "title": "Monitoring",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.17",
+     "title": "Clock synchronisation",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.18",
+     "title": "Privileged utility programs",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.19",
+     "title": "Software installation on live systems",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.20",
+     "title": "Network security",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.21",
+     "title": "Network service security",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.22",
+     "title": "Network segregation",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.23",
+     "title": "Web filtering",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.24",
+     "title": "Cryptography",
+     "group": "Technological",
+     "coverage": "partial"
+    },
+    {
+     "id": "8.25",
+     "title": "Secure development lifecycle",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.26",
+     "title": "Application security requirements",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.27",
+     "title": "Secure architecture principles",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.28",
+     "title": "Secure coding",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.29",
+     "title": "Security testing",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.30",
+     "title": "Outsourced development",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.31",
+     "title": "Separate development, test and production",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.32",
+     "title": "Change management",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.33",
+     "title": "Test data",
+     "group": "Technological",
+     "coverage": "manual"
+    },
+    {
+     "id": "8.34",
+     "title": "Protection during audit tests",
+     "group": "Technological",
+     "coverage": "manual"
+    }
+   ]
+  },
+  {
+   "key": "soc2",
+   "label": "SOC 2",
+   "controls": [
+    {
+     "id": "CC1.1",
+     "title": "Integrity and ethical values",
+     "group": "Control environment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC1.2",
+     "title": "Board oversight",
+     "group": "Control environment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC1.3",
+     "title": "Structure, authority and reporting lines",
+     "group": "Control environment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC1.4",
+     "title": "Competent staff",
+     "group": "Control environment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC1.5",
+     "title": "Accountability",
+     "group": "Control environment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC2.1",
+     "title": "Quality information for controls",
+     "group": "Information and communication",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC2.2",
+     "title": "Internal communication",
+     "group": "Information and communication",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC2.3",
+     "title": "External communication",
+     "group": "Information and communication",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC3.1",
+     "title": "Clear objectives",
+     "group": "Risk assessment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC3.2",
+     "title": "Risk identification",
+     "group": "Risk assessment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC3.3",
+     "title": "Fraud risk",
+     "group": "Risk assessment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC3.4",
+     "title": "Significant change",
+     "group": "Risk assessment",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC4.1",
+     "title": "Control monitoring",
+     "group": "Monitoring activities",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC4.2",
+     "title": "Reporting of control deficiencies",
+     "group": "Monitoring activities",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC5.1",
+     "title": "Selection of control activities",
+     "group": "Control activities",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC5.2",
+     "title": "Technology controls",
+     "group": "Control activities",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC5.3",
+     "title": "Policies and procedures",
+     "group": "Control activities",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC6.1",
+     "title": "Logical access security",
+     "group": "Logical and physical access",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC6.2",
+     "title": "Registration and removal of users",
+     "group": "Logical and physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC6.3",
+     "title": "Role-based access and least privilege",
+     "group": "Logical and physical access",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC6.4",
+     "title": "Physical access",
+     "group": "Logical and physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC6.5",
+     "title": "Disposal of assets",
+     "group": "Logical and physical access",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC6.6",
+     "title": "Protection against outside threats",
+     "group": "Logical and physical access",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC6.7",
+     "title": "Protection of data in transit and on media",
+     "group": "Logical and physical access",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC6.8",
+     "title": "Prevention of unauthorized software",
+     "group": "Logical and physical access",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC7.1",
+     "title": "Detection of configuration changes and vulnerabilities",
+     "group": "System operations",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC7.2",
+     "title": "Monitoring for anomalies",
+     "group": "System operations",
+     "coverage": "partial"
+    },
+    {
+     "id": "CC7.3",
+     "title": "Evaluation of security events",
+     "group": "System operations",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC7.4",
+     "title": "Incident response",
+     "group": "System operations",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC7.5",
+     "title": "Incident recovery",
+     "group": "System operations",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC8.1",
+     "title": "Change management",
+     "group": "Change management",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC9.1",
+     "title": "Mitigation of disruption risk",
+     "group": "Risk mitigation",
+     "coverage": "manual"
+    },
+    {
+     "id": "CC9.2",
+     "title": "Vendor risk",
+     "group": "Risk mitigation",
+     "coverage": "manual"
+    },
+    {
+     "id": "A1.1",
+     "title": "Capacity management",
+     "group": "Availability",
+     "coverage": "manual"
+    },
+    {
+     "id": "A1.2",
+     "title": "Backup and recovery infrastructure",
+     "group": "Availability",
+     "coverage": "manual"
+    },
+    {
+     "id": "A1.3",
+     "title": "Recovery testing",
+     "group": "Availability",
+     "coverage": "manual"
+    },
+    {
+     "id": "C1.1",
+     "title": "Protection of confidential information",
+     "group": "Confidentiality",
+     "coverage": "manual"
+    },
+    {
+     "id": "C1.2",
+     "title": "Disposal of confidential information",
+     "group": "Confidentiality",
+     "coverage": "manual"
+    }
+   ]
+  }
+ ],
+ "iso27001_2013_to_2022": {
+  "A.9.2.1": "5.16",
+  "A.9.2.3": "8.2",
+  "A.9.2.4": "5.17",
+  "A.9.3.1": "5.17",
+  "A.9.4.1": "8.3",
+  "A.9.4.2": "8.5",
+  "A.9.4.3": "5.17",
+  "A.9.4.4": "8.18",
+  "A.10.1.1": "8.24",
+  "A.10.1.2": "8.24",
+  "A.12.2.1": "8.7",
+  "A.12.4.1": "8.15",
+  "A.12.4.2": "8.15",
+  "A.12.4.3": "8.15",
+  "A.12.4.4": "8.17",
+  "A.12.5.1": "8.19",
+  "A.12.6.1": "8.8",
+  "A.12.6.2": "8.19",
+  "A.13.1.1": "8.20",
+  "A.13.1.2": "8.21",
+  "A.13.1.3": "8.22"
+ },
+ "soc2_rules": [
+  {
+   "rule": "^(accounts_|account_|no_empty_passwords|set_password_hashing|sshd_|file_(permissions|owner|groupowner)_.*(shadow|passwd|group)|require_(single|emergency))",
+   "control": "CC6.1"
+  },
+  {
+   "rule": "^(sudo_|sudoers_|use_pam_wheel|accounts_no_uid_except_zero|no_direct_root|sshd_disable_root_login|ensure_pam_wheel)",
+   "control": "CC6.3"
+  },
+  {
+   "rule": "^(package_(firewalld|ufw|nftables|iptables).*installed|service_(firewalld|ufw|nftables|iptables)_enabled|firewalld_|ufw_|set_(ufw|nftables|iptables|firewalld)|nftables_|sysctl_net_|service_.*_disabled)",
+   "control": "CC6.6"
+  },
+  {
+   "rule": "^(configure_(ssh_)?crypto_policy|sshd_use_(approved|strong)|package_(telnet|rsh|ftp|tftp).*_removed)",
+   "control": "CC6.7"
+  },
+  {
+   "rule": "^(aide_|package_aide|ensure_gpgcheck|apt_|selinux_|package_(apparmor|libselinux)|all_apparmor|grub2_enable_(selinux|apparmor))",
+   "control": "CC6.8"
+  },
+  {
+   "rule": "^(aide_|package_aide|security_patches|dnf-automatic)",
+   "control": "CC7.1"
+  },
+  {
+   "rule": "^(audit|auditd_|package_audit|service_audit|rsyslog_|journald_|package_(rsyslog|systemd-journal)|service_(rsyslog|systemd-journal)|grub2_audit|chronyd_|service_chronyd|service_timesyncd)",
+   "control": "CC7.2"
+  }
+ ]
+}

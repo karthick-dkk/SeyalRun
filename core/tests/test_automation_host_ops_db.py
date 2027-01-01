@@ -20,6 +20,7 @@ if not os.environ.get("POSTURE_TEST_DB_HOST"):
     pytest.skip("POSTURE_TEST_DB_HOST not set (opt-in DB test)", allow_module_level=True)
 for _mod in ("fastapi", "sqlalchemy", "asyncpg", "httpx", "redis"):
     pytest.importorskip(_mod)
+from gwsign import SignedTransport  # noqa: E402
 
 CORE = Path(__file__).resolve().parent.parent
 SVC = CORE / "services/automation-service"
@@ -94,7 +95,7 @@ def run_case(svc, monkeypatch, body):
                                ("package_ops", "host_reboot", "server_policy", "posture_facts", "bash_script", "chain")}
         for r in (svc.internal.router, svc.runs.router, svc.templates.router, svc.schedules.router):
             app.include_router(r, prefix="/api/v1")
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        async with httpx.AsyncClient(transport=SignedTransport(app=app), base_url="http://t") as c:
             async def call(method, path, *, uid="alice", role="admin", code=None, **body):
                 r = await c.request(method, "/api/v1" + path, json=body or None, headers={
                     "X-Service-Token": mint("posture-service", "automation-service", SECRET), "X-User-Id": uid,

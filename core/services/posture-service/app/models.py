@@ -632,6 +632,93 @@ class PolicyEvent(Base):
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
+# ── 4.3: compliance ──────────────────────────────────────────────────────────
+
+class BenchmarkContent(Base):
+    """The rules of one benchmark + profile as a scan file described them. Shared by
+    every run with the same content, so rule texts are stored once, not per host."""
+
+    __tablename__ = "posture_benchmark_contents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    benchmark_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class BenchmarkRule(Base):
+    __tablename__ = "posture_benchmark_rules"
+    __table_args__ = (UniqueConstraint("content_id", "rule_id", name="uq_posture_benchmark_rule"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    content_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    rule_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
+
+
+class BenchmarkRuleControl(Base):
+    """rule ↔ control (libs/compliance.map_rule). framework "cis" holds the section number."""
+
+    __tablename__ = "posture_benchmark_rule_controls"
+    __table_args__ = (Index("ix_posture_benchmark_rule_controls_rule", "rule_pk"),)
+
+    id: Mapped[int] = mapped_column(_BigId, primary_key=True, autoincrement=True)
+    rule_pk: Mapped[str] = mapped_column(String(36), nullable=False)
+    framework: Mapped[str] = mapped_column(String(32), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    ref: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+
+
+class BenchmarkRun(Base):
+    """One imported scan of one host. The newest evaluated_at per host + benchmark +
+    profile is the current one; importing an older file never replaces it."""
+
+    __tablename__ = "posture_benchmark_runs"
+    __table_args__ = (UniqueConstraint("host_id", "sha256", name="uq_posture_benchmark_run_file"),
+                      Index("ix_posture_benchmark_runs_host", "host_id", "evaluated_at"))
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    host_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    content_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    benchmark_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    benchmark_version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    profile_id: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    profile_title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tool: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    target: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    counts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    imported_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    imported_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class BenchmarkResult(Base):
+    __tablename__ = "posture_benchmark_results"
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    rule_pk: Mapped[str] = mapped_column(String(36), primary_key=True)
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class ComplianceScope(Base):
+    """framework ↔ host group: the hosts a framework applies to. No row = every Linux host."""
+
+    __tablename__ = "posture_compliance_scopes"
+    __table_args__ = (UniqueConstraint("framework", "group_id", name="uq_posture_compliance_scope"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    framework: Mapped[str] = mapped_column(String(300), nullable=False)
+    group_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 # ── 3.0: change requests ─────────────────────────────────────────────────────
 
 class ChangePolicy(Base):

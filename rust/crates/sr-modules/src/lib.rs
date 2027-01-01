@@ -11,11 +11,13 @@ pub struct Module {
     pub kind: &'static str,
 }
 
-pub const MODULES: [Module; 8] = [
+pub const MODULES: [Module; 9] = [
     Module { key: "patching", label: "Patching", kind: "module",
         description: "Patch rollouts in waves, maintenance windows, baselines, package mirrors and proxies, reboots with pre- and post-checks." },
     Module { key: "posture", label: "Security posture", kind: "module",
-        description: "Vulnerability findings from scanners and feeds, CIS benchmark results, risk per host, exceptions." },
+        description: "Vulnerability findings from scanners and feeds, risk per host, exceptions." },
+    Module { key: "compliance", label: "Compliance", kind: "module",
+        description: "CIS benchmark results, and where the hosts stand against PCI DSS, ISO 27001 and SOC 2." },
     Module { key: "changes", label: "Change management", kind: "module",
         description: "Change requests with approval policies, approval by mailed link, and their own audit trail." },
     Module { key: "server_policy", label: "Server policy", kind: "module",
@@ -34,7 +36,7 @@ pub fn by_key(key: &str) -> Option<&'static Module> {
     MODULES.iter().find(|m| m.key == key)
 }
 
-const POSTURE_OWNER: [(&str, &str); 13] = [
+const POSTURE_OWNER: [(&str, &str); 14] = [
     ("patches", "patching"),
     ("patch-baselines", "patching"),
     ("patch-repos", "patching"),
@@ -43,6 +45,7 @@ const POSTURE_OWNER: [(&str, &str); 13] = [
     ("package-ops", "patching"),
     ("policies", "server_policy"),
     ("policy-requests", "server_policy"),
+    ("compliance", "compliance"),
     ("feeds", "posture"),
     ("findings", "posture"),
     ("scanners", "posture"),

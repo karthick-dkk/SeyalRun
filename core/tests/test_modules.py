@@ -13,11 +13,11 @@ from libs.modules import BY_KEY, MODULES, describe, disabled_keys, is_enabled, m
 CORE = Path(__file__).resolve().parent.parent
 
 
-def test_the_eight_switches_and_their_kinds():
-    assert [m.key for m in MODULES] == ["patching", "posture", "changes", "server_policy", "zabbix",
+def test_the_nine_switches_and_their_kinds():
+    assert [m.key for m in MODULES] == ["patching", "posture", "compliance", "changes", "server_policy", "zabbix",
                                          "mcp", "log_shipping", "jumpserver"]
     assert [m.key for m in MODULES if m.kind == "integration"] == ["mcp", "log_shipping", "jumpserver"]
-    assert len(BY_KEY) == 8
+    assert len(BY_KEY) == 9
 
 
 @pytest.mark.parametrize("path,owner", [
@@ -26,7 +26,7 @@ def test_the_eight_switches_and_their_kinds():
     ("posture/patch-baselines", "patching"), ("posture/patch-repos", "patching"), ("posture/patch-proxies/1", "patching"),
     ("posture/package-ops", "patching"), ("posture/hosts/h1/patch-history", "patching"),
     ("posture/hosts/h1/packages", "patching"), ("posture/hosts/h1/reboot", "patching"),
-    ("posture/policies", "server_policy"), ("posture/policy-requests/9", "server_policy"),
+    ("posture/compliance/frameworks/pci_dss", "compliance"), ("posture/policies", "server_policy"), ("posture/policy-requests/9", "server_policy"),
     ("posture/hosts/h1/policies", "server_policy"),
     ("posture/findings", "posture"), ("posture/feeds", "posture"), ("posture/scanners", "posture"),
     ("posture/scans/1", "posture"), ("posture/unmatched", "posture"),

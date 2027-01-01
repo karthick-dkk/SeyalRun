@@ -28,6 +28,7 @@ if not os.environ.get("POSTURE_TEST_DB_HOST"):
     pytest.skip("POSTURE_TEST_DB_HOST not set (opt-in DB test)", allow_module_level=True)
 for _mod in ("fastapi", "sqlalchemy", "asyncpg", "alembic", "httpx", "jwt"):
     pytest.importorskip(_mod)
+from gwsign import SignedTransport  # noqa: E402
 
 CORE = Path(__file__).resolve().parent.parent
 SVCS = CORE / "services"
@@ -112,7 +113,7 @@ class _Router:
     def __init__(self, apps):
         import httpx
 
-        self._t = {host: httpx.ASGITransport(app=app) for host, app in apps.items()}
+        self._t = {host: SignedTransport(app=app) for host, app in apps.items()}
 
     async def handle_async_request(self, request):
         return await self._t[request.url.host].handle_async_request(request)
