@@ -37,9 +37,8 @@ see, not on a proxy for it:
          (400); a posture:read PAT reads rollouts but cannot create one. Optional:
            POSTURE_E2E_PATCH_HOST_ID=<id> POSTURE_E2E_PATCH_PACKAGE=<name>  one host
              that may really be patched: a rollout of that package (reboot policy
-             "never") is refused self-approval (403) and a wrong plan hash (409),
-             approved by the second admin, runs to completed, and its evidence names
-             both people. Without them nothing is changed on any host.
+             "never") is approved at once, runs to completed, and its evidence names the
+             requester. Without them nothing is changed on any host.
 
 Everything it creates (second admin, project, template, PAT) is removed at the
 end, so repeated runs do not pile up on staging. Standard library only.
@@ -129,7 +128,6 @@ def main(A):
     s, d = call("POST", "/api/v1/auth/change-password", B, {"current_password": pw, "new_password": pw + "x!"})
     if s == 200:
         B = (d or {}).get("access_token") or login(uname, pw + "x!")
-    PAT["admin2"] = B  # reused by patching_checks: the second person who approves
 
     s, proj = call("POST", "/api/v1/projects", A, {"name": "e2e-" + secrets.token_hex(3), "source_type": "local"})
     if not check("create project", s in (200, 201), f"{s} {proj}"):
@@ -446,20 +444,15 @@ def patching_checks(A, pat_token=None):
         check("posture:read PAT cannot create a rollout (403)", s == 403, s)
 
     host, pkg = os.environ.get("POSTURE_E2E_PATCH_HOST_ID"), os.environ.get("POSTURE_E2E_PATCH_PACKAGE")
-    if not (host and pkg and PAT.get("admin2")):
+    if not (host and pkg):
         print("NOTE POSTURE_E2E_PATCH_HOST_ID / _PACKAGE not set — skipping the live rollout (no host is changed)")
         return
     s, r = call("POST", f"{base}/patches", A, {"name": "e2e live rollout", "host_ids": [host], "ignore_window": True,
                                               "config": {"scope": "packages", "include": [pkg], "reboot": "never", "soak_minutes": 0}})
-    if not check("live rollout created, waiting for approval (201)", s == 201 and r.get("status") == "pending_approval", f"{s} {r}"):
+    # An admin's own rollout needs no second admin (3.0.0-alpha.10); change requests gate it where a policy asks.
+    if not check("live rollout created and approved at once (201)", s == 201 and r.get("status") == "approved", f"{s} {r}"):
         return
-    rid, B = r["id"], PAT["admin2"]
-    s, _ = call("POST", f"{base}/patches/{rid}/approve", A, {"plan_hash": r["plan_hash"]})
-    check("the requester cannot approve the rollout (403)", s == 403, s)
-    s, _ = call("POST", f"{base}/patches/{rid}/approve", B, {"plan_hash": "0" * 64})
-    check("approval of a plan that was not reviewed is refused (409)", s == 409, s)
-    s, d = call("POST", f"{base}/patches/{rid}/approve", B, {"plan_hash": r["plan_hash"]})
-    check("a second admin approves (200)", s == 200, f"{s} {d}")
+    rid = r["id"]
     for _ in range(180):
         _, d = call("GET", f"{base}/patches/{rid}", A)
         if d.get("status") in ("completed", "halted", "cancelled"):
@@ -470,8 +463,7 @@ def patching_checks(A, pat_token=None):
     row = (d.get("host_rows") or [{}])[0]
     check("the planned package changed on the host", any(c.get("name") == pkg and c.get("new") for c in row.get("changes") or []), row)
     s, ev = call("GET", f"{base}/patches/{rid}/evidence", A)
-    check("evidence names requester and approver", s == 200 and ev.get("requested_by") and ev.get("approved_by")
-          and ev["requested_by"] != ev["approved_by"], ev if s != 200 else "")
+    check("evidence names the requester", s == 200 and bool(ev.get("requested_by")), ev if s != 200 else "")
 
 
 if __name__ == "__main__":

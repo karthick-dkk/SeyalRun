@@ -35,6 +35,7 @@ GROUPS = [
     {"id": "g-all", "name": "All", "parent_id": None},
     {"id": "g-web", "name": "Web", "parent_id": "g-all"},
     {"id": "g-db", "name": "DB", "parent_id": "g-all"},
+    {"id": "g-none", "name": "Empty", "parent_id": "g-all"},
 ]
 
 

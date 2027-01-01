@@ -65,12 +65,12 @@ export const SECTIONS: Section[] = [
   // share one nav, so a repeated glyph would be ambiguous there.
   { slug: 'users',            area: 'admin.users',              label: 'Users & groups',    icon: ICONS.users,       group: 'Access',      shell: 'admin' },
   { slug: 'roles',            area: 'admin.roles',              label: 'Roles',             icon: ICONS.idCard,      group: 'Access',      shell: 'admin' },
-  { slug: 'authorizations',   area: 'admin.authorizations',     label: 'Authorizations',    icon: ICONS.lock,        group: 'Access',      shell: 'admin' },
+  { slug: 'authorizations',   area: 'admin.authorizations',     label: 'Access rules',      icon: ICONS.lock,        group: 'Access',      shell: 'admin' },
   { slug: 'credentials',      area: 'admin.credentials',        label: 'Credentials',       icon: ICONS.key,         group: 'Inventory',   shell: 'admin' },
   // Nested host groups + who may SEE each node. Gated on the authorizations area
   // because viewers are managed on the identity "authorizations" segment.
   { slug: 'host-tree',        area: 'admin.authorizations',     label: 'Host tree',        icon: ICONS.list,        group: 'Inventory',   shell: 'admin' },
-  { slug: 'zones',            area: 'admin.zones',              label: 'Zones',             icon: ICONS.globe,       group: 'Inventory',   shell: 'admin' },
+  { slug: 'zones',            area: 'admin.zones',              label: 'Zones & gateways',  icon: ICONS.globe,       group: 'Inventory',   shell: 'admin' },
   { slug: 'trigger-bindings', area: 'admin.zabbix-integration', label: 'Trigger bindings', icon: ICONS.bolt,        group: 'Automation',  shell: 'admin' },
 
   // ── Settings: how the platform itself is configured and observed ──────────

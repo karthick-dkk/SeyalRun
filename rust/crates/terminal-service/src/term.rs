@@ -1166,16 +1166,23 @@ async fn post_recording(s: &S, sid: &str, frames: &[(f64, String)], duration: f6
         .collect();
     let body = json!({"session_id": sid, "frames": fr,
                       "duration_seconds": (duration * 100.0).round() / 100.0, "session": info});
-    let r = s
+    let mut rb = s
         .http
         .post(format!("{}/api/v1/internal/recordings", s.cfg.recording_url))
         .timeout(Duration::from_secs(10))
         .header("X-Service-Token", up::service_token(s, "recording-service", None))
-        .json(&body)
-        .send()
-        .await;
-    if let Err(e) = r {
-        tracing::warn!(session_id = sid, error = %e, "recording post failed");
+        .json(&body);
+    if let Ok(Some((k, v))) =
+        sr_servicetoken::reader::read_header(crate::SERVICE, "recording-service", &s.cfg.terminal_signing_key, None)
+    {
+        rb = rb.header(k, v);
+    }
+    match rb.send().await {
+        Ok(r) if r.status().as_u16() >= 400 => {
+            tracing::error!(session_id = sid, status = r.status().as_u16(), "recording was refused");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(session_id = sid, error = %e, "recording post failed"),
     }
 }
 

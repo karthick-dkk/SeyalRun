@@ -186,6 +186,10 @@ function safeFit() {
   fitAddon.fit()
 }
 
+// Set when the page is left. Loading goes on after that, and must not build a terminal or open a
+// connection that nothing would ever close.
+let gone = false
+
 onMounted(async () => {
   if (!containerRef.value) return
 
@@ -215,8 +219,9 @@ onMounted(async () => {
   // zero SIGWINCH needed, cursor stays on the prompt line.
   await nextTick()
   await new Promise<void>(r =>
-    requestAnimationFrame(() => requestAnimationFrame(() => { fitAddon!.fit(); r() }))
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!gone) fitAddon!.fit(); r() }))
   )
+  if (gone) return
 
   term.focus()
   _sentCols = term.cols
@@ -347,6 +352,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  gone = true
   if (pingTimer)  clearInterval(pingTimer)
   if (fitTimer)   clearTimeout(fitTimer)
   if (winResizeFn) window.removeEventListener('resize', winResizeFn)

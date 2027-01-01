@@ -146,15 +146,20 @@ async def _post_recording(session_id: str, frames: list[dict], duration: float, 
                           session: dict | None = None) -> None:
     """`session` (owner, host, times) is stored on the recording row so reads can
     authorize without asking terminal-service again."""
+    from libs.servicetoken.reader import read_header
+
     token = mint("terminal-service", "recording-service", settings.service_jwt_secret)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(
+            resp = await client.post(
                 f"{settings.recording_service_url}/api/v1/internal/recordings",
                 json={"session_id": session_id, "frames": frames, "duration_seconds": round(duration, 2),
                       "session": session},
-                headers={"X-Service-Token": token},
+                headers={"X-Service-Token": token,
+                         **read_header("terminal-service", "recording-service", settings.terminal_signing_key)},
             )
+        if resp.status_code >= 400:
+            logger.error("recording was refused", extra={"session_id": session_id, "status": resp.status_code})
     except httpx.HTTPError as exc:
         logger.warning("recording post failed", extra={"session_id": session_id, "error": str(exc)})
 

@@ -26,7 +26,7 @@
 
       <div v-else class="stack">
         <div v-if="fSummary?.feed_stale" class="callout" style="--c:var(--warn)" role="alert">
-          <span>Vulnerability feeds are {{ fSummary.feed_age_days }} days old (limit {{ fSummary.stale_after_days }}). <a class="lk" href="#" @click.prevent="setTab('feeds')">Import a new feed bundle.</a></span>
+          <span><template v-if="fSummary.feed_age_days == null">No vulnerability feed is loaded, so the built-in scan finds nothing.</template><template v-else>Vulnerability feeds are {{ fSummary.feed_age_days }} days old (limit {{ fSummary.stale_after_days }}).</template> <a class="lk" href="#" @click.prevent="setTab('feeds')">Import a feed bundle.</a></span>
         </div>
         <section class="tiles" aria-label="Vulnerabilities">
           <button type="button" class="card stat tile" @click="showFindings({})"><span class="l">Open findings</span><span class="v">{{ fSummary?.open_total ?? '—' }}</span><span class="d">{{ fSummary?.hosts_affected ?? '—' }} hosts affected</span></button>

@@ -453,8 +453,8 @@ sec_sudoers() {
   tmp="$(mktemp /etc/sudoers.d/.seyalrun.XXXXXX)" || { failed sudoers "$SUDOERS" "could not create a temporary file"; return; }   # a name with a dot: sudo never reads it
   if cat -- "$W/sudoers.new" > "$tmp" && chown -h root:root -- "$tmp" && chmod 0440 -- "$tmp" && visudo -cf "$tmp" >/dev/null 2>&1 \
      && [ ! -L "$SUDOERS" ] && mv -f -- "$tmp" "$SUDOERS"; then
-    if visudo -c >/dev/null 2>&1; then changed sudoers "$SUDOERS" "written and validated with visudo"
-    else restore "$SUDOERS"; failed sudoers "$SUDOERS" "the whole sudo configuration did not validate; restored the previous file"; fi
+    if out="$(visudo -c 2>&1)"; then changed sudoers "$SUDOERS" "written and validated with visudo"
+    else restore "$SUDOERS"; failed sudoers "$SUDOERS" "the whole sudo configuration did not validate; restored the previous file. visudo says: $(printf '%s\n' "$out" | grep -v 'parsed OK' | head -n 3 | cut -c1-200 | tr '\n' ' ')"; fi
   else
     rm -f -- "$tmp"; failed sudoers "$SUDOERS" "could not write or validate"
   fi

@@ -113,7 +113,7 @@
 
           <div class="callout note" style="--c:var(--faint);margin:12px 16px 16px">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-            <span><b>Findings</b> counts open CVEs on the host. <b>Security updates</b> counts packages that have a security fix waiting, out of all pending packages. They differ because one package update can close several CVEs (one openssl update fixes 3), and some CVEs have no fixed package yet or were risk-accepted.</span>
+            <span><b>Findings</b> counts open CVEs on the host. <b>Updates</b> counts packages that have a security fix waiting, out of all pending packages. They differ because one package update can close several CVEs (one openssl update fixes 3), and some CVEs have no fixed package yet or were risk-accepted.</span>
           </div>
         </section>
       </div>
@@ -231,7 +231,7 @@ const ALL_COLS: { key: ColKey; label: string; title?: string; sortName: string }
   { key: 'ip', label: 'IP address', sortName: 'IP address' },
   { key: 'os', label: 'OS', sortName: 'OS' },
   { key: 'findings', label: 'Findings (CVEs)', title: 'Open CVEs on the host', sortName: 'risk' },
-  { key: 'sec', label: 'Security updates', title: 'Packages with a security update waiting / all pending packages', sortName: 'security updates' },
+  { key: 'sec', label: 'Updates', title: 'Packages with a security update waiting / all pending packages', sortName: 'security updates' },
   { key: 'reboot', label: 'Reboot', sortName: 'reboot' },
   { key: 'patched', label: 'Last patched', sortName: 'days since patched' },
   { key: 'rollout', label: 'Rollout', sortName: 'rollout' },

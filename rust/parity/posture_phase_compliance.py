@@ -120,7 +120,7 @@ def _management():
     add("attest until today", "soc2", "CC1.2", {**full, "valid_until": today}, expect=201)
     add("attest until the last day", "soc2", "CC1.3", {**full, "valid_until": last}, expect=201)
     _look("attested")
-    for nm, g in (("no host left", ["g-none"]), ("back", ["g-web", "a"])):
+    for nm, g in (("no host left", ["g-none"]), ("back", ["g-web", "g-db"])):
         case(f"scope: {nm}", "PUT", _C + "/frameworks/pci_dss/scope", headers=ADMIN, json_body={"group_ids": g}, expect=200)
         _look(f"attested, {nm}")
     add("exception", _L2, _RULE, {**full, "kind": "exception", "evidence": ""}, expect=201)
@@ -371,7 +371,9 @@ def phase_compliance():
     case("scope: support is 403", "PUT", scope.format("soc2"), headers=SUPPORT, json_body={"group_ids": []})
     case("scope: audit down is 503", "PUT", scope.format("soc2"), headers=ADMIN, json_body={"group_ids": ["g-web"]}, ctl={"audit_fail": True})
     for k in ("soc2", "pci_dss", _L2):
-        case(f"scope: {k}", "PUT", scope.format(k), headers=ADMIN, json_body={"group_ids": ["g-web", "g-web", "a"]}, expect=200)
+        case(f"scope: {k}", "PUT", scope.format(k), headers=ADMIN, json_body={"group_ids": ["g-web", "g-web", "g-db"]}, expect=200)
+    case("scope: unknown group is 400", "PUT", scope.format("soc2"), headers=ADMIN, json_body={"group_ids": ["g-web", "g-gone"]}, expect=400)
+    case("scope: inventory down", "PUT", scope.format("soc2"), headers=ADMIN, json_body={"group_ids": ["g-none"]}, ctl={"routes": {"GET /api/v1/host-groups": {"status": 500, "body": {}}}})
     case("scope: changed", "PUT", scope.format("soc2"), headers=ADMIN, json_body={"group_ids": ["g-none"]}, expect=200)
     _db("scoped")
     _look("scoped")

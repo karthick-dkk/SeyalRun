@@ -15,7 +15,7 @@
     </section>
 
     <section class="card">
-      <div class="ch"><h2 class="ct">Audit logs</h2>
+      <div class="ch"><h2 class="ct">Entries</h2>
         <span class="seg" role="group" aria-label="Filter by action">
           <button v-for="f in FILTERS" :key="f.key" type="button" :class="{ on: actionFilter === f.key }" @click="actionFilter = f.key; applyFilter()">{{ f.label }}</button>
         </span>
@@ -24,21 +24,22 @@
           title="Show only refused or failed operations">Failures only</button>
       </div>
       <div class="tw">
-        <table class="t">
+        <table class="t audit-t">
+          <colgroup><col v-for="(w, i) in [16, 9, 19, 9, 16, 21, 10]" :key="i" :style="{ width: w + '%' }"></colgroup>
           <thead>
             <tr><th>Time</th><th>User</th><th>Action</th><th>Result</th><th>Resource</th><th>Details</th><th>IP address</th></tr>
           </thead>
           <tbody>
             <tr v-for="l in logs" :key="l.id">
               <td class="muted">{{ formatDate(l.created_at) }}</td>
-              <td><span class="nm">{{ l.username }}</span></td>
+              <td><span class="nm">{{ who(l) }}</span></td>
               <td><span class="b nd info">{{ l.action }}</span></td>
               <!-- PCI DSS 10.2.2: success/failure indication. Rows written before it was recorded show a dash. -->
               <td>
                 <span v-if="l.result" class="b" :class="resultClass(l.result)">{{ l.result }}</span>
                 <span class="muted" v-else>—</span>
               </td>
-              <td>
+              <td :title="l.resource_id">
                 <span class="tag">{{ l.resource_type }}</span>
                 <span class="muted mono" style="margin-left:6px">{{ l.resource_id }}</span>
               </td>
@@ -72,7 +73,22 @@ const hasMore = ref(true)
 function formatDate(d: string) { return new Date(d).toLocaleString() }
 function formatDetails(details: Record<string, unknown>) {
   if (!details || !Object.keys(details).length) return '—'
-  return JSON.stringify(details)
+  const parts = Object.entries(details)
+    .filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && !v.length))
+    .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+  return parts.join(' · ') || '—'
+}
+// Jobs are logged with the user's id only, and machine reads of a credential with the
+// service that asked. Show a name for both rather than an empty cell.
+const names = ref<Record<string, string>>({})
+function who(l: any): string {
+  return l.username || names.value[l.user_id] || l.user_id || l.details?.requested_by || '—'
+}
+async function loadNames() {
+  try {
+    const { data } = await api.get('/users')
+    names.value = Object.fromEntries(data.map((u: any) => [u.id, u.username]))
+  } catch { /* a role without the user list still gets the id */ }
 }
 function resultClass(r: string) {
   return /fail|denied|error/i.test(r) ? 'bad' : 'ok'
@@ -180,7 +196,7 @@ const ICON = {
 }
 const verifyIcon = computed(() => ICON[verifyState.value as keyof typeof ICON])
 
-onMounted(() => { loadMore(); runVerify() })
+onMounted(() => { loadMore(); runVerify(); loadNames() })
 </script>
 
 <style scoped>
@@ -196,6 +212,9 @@ onMounted(() => { loadMore(); runVerify() })
 .audit-verify--broken .audit-verify-icon, .audit-verify--broken .audit-verify-headline { color: var(--bad); }
 .audit-verify--unknown .audit-verify-icon, .audit-verify--unknown .audit-verify-headline { color: var(--warn); }
 .audit-verify--checking .audit-verify-icon { color: var(--muted); }
-.audit-details { max-width: 360px; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.audit-t { table-layout: fixed; min-width: 1080px; }
+.audit-t th, .audit-t td { padding-left: 12px; padding-right: 8px; }
+.audit-t td { overflow: hidden; text-overflow: ellipsis; }
+.audit-details { font-size: 12.5px; }
 .foot { display: flex; padding: 12px 16px; border-top: 1px solid var(--border); }
 </style>

@@ -15,6 +15,7 @@ from croniter import croniter
 from sqlalchemy import delete, select, text
 
 from libs.servicetoken import mint
+from libs.servicetoken.reader import read_header
 
 from .config import get_settings
 from .credcaller import caller_headers
@@ -34,7 +35,8 @@ def _svc_headers(audience: str) -> dict:
 
 async def _post(base_url: str, path: str, audience: str) -> dict:
     async with httpx.AsyncClient(base_url=base_url, timeout=30) as client:
-        r = await client.post(path, headers=_svc_headers(audience))
+        r = await client.post(path, headers={
+            **_svc_headers(audience), **read_header("automation-service", audience, get_settings().automation_signing_key)})
         if r.status_code >= 400:
             raise RuntimeError(f"{audience}{path} -> {r.status_code}")
         return r.json() if r.content else {}

@@ -383,6 +383,7 @@ a.btn { color: var(--text); }
 .btn-danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn-danger-outline { border-color: var(--bad); color: var(--bad); }
 .btn-icon { border-color: var(--border2); color: var(--primary); }
+.btn.btn-icon { width: 34px; padding: 0; justify-content: center; }
 
 /* form controls */
 .input, .in { box-sizing: border-box; min-height: 34px; border: 1px solid var(--border2); background: var(--surface); color: var(--text); border-radius: 7px; padding: 7px 10px; font-family: inherit; font-size: 13.5px; width: 100%; min-width: 0; }

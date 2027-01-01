@@ -159,7 +159,11 @@ async fn send(rb: reqwest::RequestBuilder) -> Result<Resp, String> {
 async fn call(s: &S, post: bool, base: &str, path: &str, audience: &str) -> Result<Value, String> {
     let url = join(base, path);
     let rb = if post {
-        s.http.post(url)
+        let signed = sr_servicetoken::reader::read_header(crate::state::SERVICE, audience, &s.cfg.automation_signing_key, None);
+        match signed {
+            Ok(Some((k, v))) => s.http.post(url).header(k, v),
+            _ => s.http.post(url),
+        }
     } else {
         s.http.get(url)
     };
