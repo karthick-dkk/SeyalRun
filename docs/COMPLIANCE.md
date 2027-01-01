@@ -67,6 +67,7 @@ Every control also carries `scan_status`: what the scans alone say, before the d
 ## Scans run by SeyalRun
 **Scans → Scan now** scans the hosts and host groups you pick; **Set a schedule** does it every 1 to 90 days at a given
 hour. The schedule is off until an admin saves one, and it runs in the name of whoever saved it last.
+That name grants nothing: when that person is no longer an admin, the scans go on, but without an admin's approval waiver.
 SeyalRun installs nothing. Each host needs:
 
 - an enabled Linux entry in the inventory with a credential that can become root;
@@ -84,7 +85,7 @@ distribution: on Rocky 9 the RHEL 9 file reports every rule as not applicable an
 - The scan goes on when the connection drops, and SeyalRun picks it up again. At most 5 hosts are scanned at a time, with
   low priority on the host, for at most 90 minutes each; a scan without an answer after 3 hours has failed.
 - The approval rules for an admin's own runs apply. Where they make production hosts wait for approval, each scheduled scan
-  of such a host waits too.
+  of such a host waits too. Reject it under **Approvals** to take it back; **Cancel** is for scans that are not handed over yet.
 - The result is checked (size, SHA-256, level, and that any rule applied at all) and stored like an imported one. Then
   it is removed from the job's output. The host keeps its copy in `/var/lib/seyalrun/ops` (root only) until a later scan clears it.
 - `scan-*` runs appear in the job history as "System · CIS Benchmark Scan". The template cannot be started by hand.

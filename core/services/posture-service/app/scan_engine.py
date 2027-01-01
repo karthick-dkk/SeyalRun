@@ -133,34 +133,32 @@ async def _end(scan_id: str, status: str, error: str = "", run_id: str | None = 
 
 
 async def dispatch(scan_id: str, linux: set[str]) -> None:
-    """Start one due scan in automation-service. linux: the ids of the enabled Linux hosts."""
+    """Start one due scan in automation-service. linux: the ids of the enabled Linux hosts.
+    The row stays locked during the call: a cancel waits, so it never leaves a run behind that goes on."""
+    ended = None
     async with SessionLocal() as session:
-        scan = await session.get(ComplianceScan, scan_id)
-    if scan is None or scan.status != "scheduled":
-        return
-    if scan.host_id not in linux:
-        await _end(scan_id, "cancelled", "the host is no longer an enabled Linux host")
-        return
-    try:
-        out = await clients.host_op_run(action=ACTION, op=OP, args={"level": scan.level}, host_id=scan.host_id,
-                                        token=f"scan-{scan.id}", requested_by=scan.requested_by, approval=None,
-                                        accountable=[scan.requested_by])
-    except clients.UpstreamError as exc:
-        if exc.status not in _BUSY or scan.tries >= MAX_TRIES:
-            await _end(scan_id, "failed", exc.detail)
-            return
-        out, error = None, exc.detail[:300]
-    async with SessionLocal() as session:
-        scan = await session.get(ComplianceScan, scan_id)
+        scan = (await session.execute(select(ComplianceScan).where(ComplianceScan.id == scan_id).with_for_update())).scalar_one_or_none()
         if scan is None or scan.status != "scheduled":
-            return              # taken back in the meantime
-        scan.tries += 1
-        if out is None:
-            scan.not_before, scan.error = now() + BUSY_RETRY, error
+            return
+        if scan.host_id not in linux:
+            ended = ("cancelled", "the host is no longer an enabled Linux host")
         else:
-            scan.job_run_id, scan.started_at, scan.error = out["run_id"], now(), ""
-            scan.status = "awaiting_approval" if out.get("status") == "pending_approval" else "queued"
+            try:
+                out = await clients.host_op_run(action=ACTION, op=OP, args={"level": scan.level}, host_id=scan.host_id,
+                                                token=f"scan-{scan.id}", requested_by=scan.requested_by, approval=None,
+                                                accountable=[scan.requested_by])
+                scan.tries += 1
+                scan.job_run_id, scan.started_at, scan.error = out["run_id"], now(), ""
+                scan.status = "awaiting_approval" if out.get("status") == "pending_approval" else "queued"
+            except clients.UpstreamError as exc:
+                if exc.status not in _BUSY or scan.tries >= MAX_TRIES:
+                    ended = ("failed", exc.detail)
+                else:
+                    scan.tries += 1
+                    scan.not_before, scan.error = now() + BUSY_RETRY, exc.detail[:300]
         await session.commit()
+    if ended:
+        await _end(scan_id, *ended)
 
 
 async def poll(scan_id: str) -> None:

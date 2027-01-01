@@ -26,7 +26,8 @@
           <td class="muted" :title="fmtTime(changed(s))">{{ ago(changed(s)) }}</td>
           <td class="muted">{{ s.trigger === 'schedule' ? 'Schedule' : s.requested_by_name || '—' }}</td>
           <td class="r">
-            <button v-if="auth.isAdmin && (s.status === 'scheduled' || s.status === 'awaiting_approval')" class="btn sm" type="button" :aria-label="`Cancel the scan of ${s.hostname}`" @click="cancel(s)">Cancel</button>
+            <button v-if="auth.isAdmin && s.status === 'scheduled'" class="btn sm" type="button" :aria-label="`Cancel the scan of ${s.hostname}`" @click="cancel(s)">Cancel</button>
+            <router-link v-else-if="auth.isAdmin && s.status === 'awaiting_approval'" class="lk" to="/approvals">Approvals</router-link>
             <button v-else-if="auth.isAdmin && s.status === 'failed'" class="btn sm" type="button" :aria-label="`Scan ${s.hostname} again`" @click="again(s)">Scan again</button>
           </td>
         </tr>

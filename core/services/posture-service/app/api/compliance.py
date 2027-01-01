@@ -558,11 +558,14 @@ async def start_scans(payload: ScansIn, request: Request, caller: Caller = Depen
 @router.delete("/scans/{scan_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_scan(scan_id: str, request: Request, caller: Caller = Depends(require_fleet_admin),
                       session: AsyncSession = Depends(get_session)):
-    """Takes back a scan that has not started on the host."""
+    """Takes back a scan that automation-service does not have yet. One that waits for approval there could still be
+    approved and run, so it ends by being rejected there."""
     scan = (await session.execute(select(ComplianceScan).where(ComplianceScan.id == scan_id).with_for_update())).scalar_one_or_none()
     if scan is None:
         raise HTTPException(status_code=404, detail="scan not found")
-    if scan.status not in ("scheduled", "awaiting_approval"):
+    if scan.status == "awaiting_approval":
+        raise HTTPException(status_code=409, detail="this scan waits for approval: reject its run under Approvals")
+    if scan.status != "scheduled":
         raise HTTPException(status_code=409, detail=f"this scan is already {scan.status}")
     await _audit(request, caller, "posture.compliance.cancel_scan", "host", scan.host_id,
                  {"scan_id": scan.id, "hostname": scan.hostname, "level": scan.level, "status": scan.status})

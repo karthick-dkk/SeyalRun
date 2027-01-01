@@ -100,7 +100,8 @@ pub async fn start_scans(c: &Ctx, raw: &[u8]) -> Res<Response> {
     Ok(json_response(201, &json!({"items": items, "already_waiting": busy, "not_scannable": unfit})))
 }
 
-/// Takes back a scan that has not started on the host.
+/// Takes back a scan that automation-service does not have yet. One that waits for approval there could still be
+/// approved and run, so it ends by being rejected there.
 pub async fn cancel_scan(c: &Ctx, id: &str) -> Res<Response> {
     let caller = deps::fleet_admin(c)?;
     let mut tx = c.s.db.begin().await.db()?;
@@ -108,7 +109,10 @@ pub async fn cancel_scan(c: &Ctx, id: &str) -> Res<Response> {
         return http(404, "scan not found");
     };
     let status = db::s(&scan, "status");
-    if !["scheduled", "awaiting_approval"].contains(&status.as_str()) {
+    if status == "awaiting_approval" {
+        return http(409, "this scan waits for approval: reject its run under Approvals");
+    }
+    if status != "scheduled" {
         return http(409, format!("this scan is already {status}"));
     }
     let details = json!({"scan_id": scan["id"], "hostname": scan["hostname"], "level": scan["level"], "status": status});

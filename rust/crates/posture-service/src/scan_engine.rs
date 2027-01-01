@@ -249,11 +249,14 @@ async fn end(s: &S, scan: &Row, status: &str, error: &str, run_id: Option<&str>)
 }
 
 /// Start one due scan in automation-service.
+/// The row stays locked during the call: a cancel waits, so it never leaves a run behind that goes on.
 async fn dispatch(s: &S, id: &str, linux: &BTreeMap<String, String>) -> Res<()> {
-    let scan = get(&mut *s.db.acquire().await.db()?, id).await?;
+    let mut tx = s.db.begin().await.db()?;
+    let scan = one(&mut tx, "SELECT * FROM posture_compliance_scans WHERE id=$1 FOR UPDATE", &[id]).await?;
     let Some(scan) = scan.filter(|r| db::s(r, "status") == "scheduled") else { return Ok(()) };
     let (host_id, requested_by) = (db::s(&scan, "host_id"), db::s(&scan, "requested_by"));
     if !linux.contains_key(&host_id) {
+        drop(tx);
         return end(s, &scan, "cancelled", "the host is no longer an enabled Linux host", None).await;
     }
     let body = json!({
@@ -261,28 +264,30 @@ async fn dispatch(s: &S, id: &str, linux: &BTreeMap<String, String>) -> Res<()> 
         "requested_by": requested_by, "approval": Value::Null, "accountable_user_ids": [requested_by]});
     let url = &s.cfg.automation_service_url;
     let out = clients::call(s, "POST", url, "automation-service", "/api/v1/internal/posture/host-runs", Some(&requested_by), Some(&body), &[], 30.0).await;
-    // "AND status='scheduled'": it may have been taken back in the meantime
     let q = match &out {
-        Err(e) if !pure::is_busy(e.status as i64) || db::i(&scan, "tries") >= pure::MAX_TRIES => return end(s, &scan, "failed", &e.detail, None).await,
-        Err(e) => sqlx::query("UPDATE posture_compliance_scans SET tries=tries+1, not_before=$1, error=$2 WHERE id=$3 AND status='scheduled'")
+        Err(e) if !pure::is_busy(e.status as i64) || db::i(&scan, "tries") >= pure::MAX_TRIES => {
+            drop(tx);
+            return end(s, &scan, "failed", &e.detail, None).await;
+        }
+        Err(e) => sqlx::query("UPDATE posture_compliance_scans SET tries=tries+1, not_before=$1, error=$2 WHERE id=$3")
             .bind(now() + Duration::seconds(pure::BUSY_RETRY_SECS))
             .bind(clip(&e.detail, 300)),
         Ok(o) => {
             let status = if o.get("status").and_then(Value::as_str) == Some("pending_approval") { "awaiting_approval" } else { "queued" };
             let Some(job) = o.get("run_id") else { return Err(Fail::Unhandled) };
-            sqlx::query("UPDATE posture_compliance_scans SET tries=tries+1, error='', started_at=$1, job_run_id=$2, status=$4 WHERE id=$3 AND status='scheduled'")
+            sqlx::query("UPDATE posture_compliance_scans SET tries=tries+1, error='', started_at=$1, job_run_id=$2, status=$4 WHERE id=$3")
                 .bind(now())
                 .bind(py_str(job))
                 .bind(id)
                 .bind(status)
-                .execute(&s.db)
+                .execute(&mut *tx)
                 .await
                 .db()?;
-            return Ok(());
+            return tx.commit().await.db();
         }
     };
-    q.bind(id).execute(&s.db).await.db()?;
-    Ok(())
+    q.bind(id).execute(&mut *tx).await.db()?;
+    tx.commit().await.db()
 }
 
 async fn poll(s: &S, id: &str) -> Res<()> {

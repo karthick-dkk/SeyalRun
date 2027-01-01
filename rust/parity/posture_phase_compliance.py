@@ -272,6 +272,10 @@ def _own_scans():
     first = {k: v[0]["id"] for k, v in _sql(f"SELECT id FROM {_TS} WHERE status='scheduled' ORDER BY created_at").items()}
     _each("cancel: support", "DELETE", path, first, A("support", "u-support", real="support"), expect=403)
     _each("cancel: audit down", "DELETE", path, first, now_admin(), ctl={"audit_fail": True}, expect=503)
+    wait = lambda a, b: _sql(f"UPDATE {_TS} SET status='{b}' WHERE status='{a}' RETURNING id")      # noqa: E731
+    wait("scheduled", "awaiting_approval")
+    _each("cancel: waits for approval", "DELETE", path, first, now_admin(), expect=409)
+    wait("awaiting_approval", "scheduled")
     _each("cancel", "DELETE", path, first, now_admin(), expect=204)
     _each("cancel again", "DELETE", path, first, now_admin(), expect=409)
     case("cancel an unknown one", "DELETE", _C + "/scans/nope", headers=now_admin(), expect=404)

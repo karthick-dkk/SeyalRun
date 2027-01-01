@@ -334,13 +334,43 @@ def test_compliance_end_to_end(tmp_path):
         assert ((await last())["status"], (await last())["error"]) == ("failed", "automation-service: no")
         del jobs["refuse"]
 
-        # waiting for an approval in automation does not use up a place, and can be taken back
+        # a cancel that comes while the scan is handed over waits, and then is refused
+        await start(host_ids=[H[0]])
+        row, hand_over = await last(), clients.host_op_run
+
+        async def slow(**kw):
+            out = await hand_over(**kw)
+            slow.cancel = asyncio.create_task(c.delete(f"scans/{row['id']}", headers=hdr()))
+            await asyncio.sleep(0.5)
+            assert not slow.cancel.done()
+            return out
+        mp.setattr(clients, "host_op_run", slow)
+        await eng.tick()
+        mp.setattr(clients, "host_op_run", hand_over)
+        assert (await slow.cancel).status_code == 409 and (await last())["status"] == "queued"
+        jobs[f"job-{len(sent)}"] = {"status": "failed", "output_lines": []}
+        await eng.tick()
+        assert (await last())["status"] == "failed"
+
+        # waiting for an approval in automation does not use up a place; the run there could still be approved, so it is rejected there
+        mp.setattr(eng, "MAX_AT_ONCE", 1)
         jobs["start"] = "pending_approval"
         await start(host_ids=[H[0]])
         await eng.tick()
         row = await last()
-        assert row["status"] == "awaiting_approval" and (await c.delete(f"scans/{row['id']}", headers=hdr())).status_code == 204
+        assert row["status"] == "awaiting_approval"
+        r = await c.delete(f"scans/{row['id']}", headers=hdr())
+        assert r.status_code == 409 and "Approvals" in r.json()["detail"]
         del jobs["start"]
+        waits, before = f"job-{len(sent)}", len(sent)
+        jobs[waits] = {"status": "pending_approval"}
+        await start(host_ids=[H[1]])
+        await eng.tick()
+        assert len(sent) == before + 1                                          # the next host starts all the same
+        jobs[waits] = {"status": "rejected"}
+        await eng.tick()
+        row = next(x for x in (await get("scans"))["items"] if x["id"] == row["id"])
+        assert (row["status"], row["error"]) == ("failed", "the run was rejected in automation")
 
         # never more than MAX_AT_ONCE at a time
         mp.setattr(eng, "MAX_AT_ONCE", 2)
