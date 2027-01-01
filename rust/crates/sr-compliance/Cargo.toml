@@ -1,0 +1,9 @@
+[package]
+name = "sr-compliance"
+edition.workspace = true
+version.workspace = true
+description = "Port of core/libs/compliance: the control catalog and how a control's status is worked out"
+
+[dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -27,6 +27,7 @@ from .findings import _save_upload
 
 router = APIRouter(prefix="/posture/compliance", tags=["posture-compliance"])
 _ODD = re.compile(r"[^A-Za-z0-9_.-]")
+_HOST_ID = re.compile(r"[A-Za-z0-9_-]{1,36}\Z")
 _CIS_KEY = re.compile(r"cis:[A-Za-z0-9_.-]{1,140}:[A-Za-z0-9_.-]{1,140}\Z")
 
 
@@ -225,7 +226,7 @@ async def list_runs(host_id: str | None = Query(default=None, max_length=36), ca
 async def import_run(request: Request, file: UploadFile = File(...), host_id: str = Form(..., min_length=1, max_length=36),
                      caller: Caller = Depends(require_fleet_admin), session: AsyncSession = Depends(get_session)):
     """One OpenSCAP result file (XCCDF results or ARF) of one host. The same file again changes nothing."""
-    host = await clients.inventory_host(host_id)
+    host = await clients.inventory_host(host_id) if _HOST_ID.match(host_id) else None
     if host is None:
         raise HTTPException(status_code=400, detail=f"host_id {host_id} is not an inventory host")
     host = {**host, "id": host_id}
@@ -253,6 +254,8 @@ async def import_run(request: Request, file: UploadFile = File(...), host_id: st
             await session.commit()
         except IntegrityError as exc:
             raise HTTPException(status_code=409, detail="the same content is being imported by another request; try again") from exc
+        if await engine.find_run(session, host_id, sha) is None:
+            raise HTTPException(status_code=409, detail="this scan is older than the five newest ones of this host and profile, and was not kept")
         current = any(r.id == run.id for r in await engine.current_runs(session, {host_id}))
         name = (host.get("name") or "").split(".")[0].lower()
         return {**_run_out(run, current), "duplicate": dup is not None,

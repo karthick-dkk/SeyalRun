@@ -137,3 +137,9 @@ def test_refused_files(change, msg):
 
 def test_catalog_file_is_plain_json():
     json.loads((CORE / "libs/compliance/catalog.json").read_text(encoding="utf-8"))
+
+
+def test_rust_copies_are_identical():
+    rust = CORE.parent / "rust/crates"
+    assert (rust / "sr-compliance/src/catalog.json").read_bytes() == (CORE / "libs/compliance/catalog.json").read_bytes()
+    assert (rust / "posture-service/testdata/compliance/ubuntu2404-cis-l2.xml").read_bytes() == (FIX / "ubuntu2404-cis-l2.xml").read_bytes()

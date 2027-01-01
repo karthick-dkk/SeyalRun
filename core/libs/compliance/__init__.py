@@ -18,8 +18,8 @@ MAX_AGE_DAYS = 90
 RESULTS = ("pass", "fail", "error", "unknown", "notapplicable", "notchecked", "informational")
 # worst first
 STATUSES = ("failing", "incomplete", "not_assessed", "needs_review", "passing", "not_applicable")
-_SECTION = re.compile(r"\d{1,3}(?:\.\d{1,3}){1,7}\Z")
-_ISO_ID = re.compile(r"A\.\d{1,2}(?:\.\d{1,2}){1,2}\Z")
+_SECTION = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){1,7}\Z")
+_ISO_ID = re.compile(r"A\.[0-9]{1,2}(?:\.[0-9]{1,2}){1,2}\Z")
 _LEVEL = re.compile(r"\blevel\s*([12])\b", re.I)
 
 

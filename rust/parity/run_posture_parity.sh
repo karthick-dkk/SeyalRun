@@ -55,7 +55,7 @@ start_pair() { # suffix, extra -e args...
   local x=$1; shift
   migrate "posture_py$x"; migrate "posture_rs$x"
   docker run -d --name "sr-pos-p-py$x" --network stack_seyalrun_net "${BASE[@]}" -e POSTURE_DB_NAME="posture_py$x" $(up py) "$@" \
-    -v "$PWD/rust/parity":/parity:ro "$IMG" python -m uvicorn app.main:app --host 0.0.0.0 --port 8108 --workers 1 >/dev/null
+    -v "$PWD/rust/parity":/parity:ro -v "$PWD/core/tests/fixtures/compliance":/fixtures:ro "$IMG" python -m uvicorn app.main:app --host 0.0.0.0 --port 8108 --workers 1 >/dev/null
   docker run -d --name "sr-pos-p-rs$x" --network stack_seyalrun_net "${BASE[@]}" -e POSTURE_DB_NAME="posture_rs$x" $(up rs) "$@" \
     -v "$TARGET_VOL":/cache:ro seyalrun-rust-dev "$RS_BIN" >/dev/null
 }

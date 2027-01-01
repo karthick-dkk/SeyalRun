@@ -68,7 +68,7 @@ async def store(session: AsyncSession, rep: Report, host: dict, sha: str, user_i
     await session.flush()
     old = (await session.execute(select(BenchmarkRun.id).where(
         BenchmarkRun.host_id == run.host_id, BenchmarkRun.benchmark_id == run.benchmark_id, BenchmarkRun.profile_id == run.profile_id)
-        .order_by(BenchmarkRun.evaluated_at.desc(), BenchmarkRun.id).offset(KEEP_RUNS))).scalars().all()
+        .order_by(BenchmarkRun.evaluated_at.desc(), BenchmarkRun.id.desc()).offset(KEEP_RUNS))).scalars().all()
     await drop_runs(session, list(old))
     return run
 
@@ -92,8 +92,10 @@ async def forget_host(session: AsyncSession, host_id: str) -> int:
 
 async def current_runs(session: AsyncSession, allowed: set[str] | None) -> list[BenchmarkRun]:
     """The newest run per host + benchmark + profile, oldest first."""
-    rows = (await session.execute(select(BenchmarkRun).order_by(BenchmarkRun.evaluated_at, BenchmarkRun.id))).scalars().all()
-    newest = {(r.host_id, r.benchmark_id, r.profile_id): r for r in rows if allowed is None or r.host_id in allowed}
+    q = select(BenchmarkRun).order_by(BenchmarkRun.evaluated_at, BenchmarkRun.id)
+    if allowed is not None:
+        q = q.where(BenchmarkRun.host_id.in_(sorted(allowed) or [""]))
+    newest = {(r.host_id, r.benchmark_id, r.profile_id): r for r in (await session.execute(q)).scalars().all()}
     return sorted(newest.values(), key=lambda r: (_aware(r.evaluated_at), r.id))
 
 
@@ -104,8 +106,8 @@ def fresh(run: BenchmarkRun, now: datetime | None = None) -> bool:
 class Scope:
     """The hosts one framework applies to, already narrowed to what the caller sees."""
 
-    def __init__(self, hosts: dict[str, str], group_ids: list[str], total: int):
-        self.hosts, self.group_ids, self.total = hosts, group_ids, total
+    def __init__(self, hosts: dict[str, str], group_ids: list[str]):
+        self.hosts, self.group_ids = hosts, group_ids
 
 
 async def scopes(session: AsyncSession, keys: list[str], allowed: set[str] | None) -> dict[str, Scope]:
@@ -122,7 +124,7 @@ async def scopes(session: AsyncSession, keys: list[str], allowed: set[str] | Non
         if k in groups:
             ids &= set(await clients.hosts_in_groups(set(groups[k])))
         seen = ids if allowed is None else ids & allowed
-        out[k] = Scope({h: linux[h] for h in sorted(seen)}, groups.get(k, []), len(ids))
+        out[k] = Scope({h: linux[h] for h in sorted(seen)}, groups.get(k, []))
     return out
 
 

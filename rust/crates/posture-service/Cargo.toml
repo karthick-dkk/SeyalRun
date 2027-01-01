@@ -7,6 +7,7 @@ description = "Rust port of core/services/posture-service (host facts, feeds, fi
 [dependencies]
 sr-servicetoken = { path = "../sr-servicetoken" }
 sr-pyjson = { path = "../sr-pyjson" }
+sr-compliance = { path = "../sr-compliance" }
 sr-hosttags = { path = "../sr-hosttags" }
 sr-elevation = { path = "../sr-elevation" }
 axum = "0.7"
