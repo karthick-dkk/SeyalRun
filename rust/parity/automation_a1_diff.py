@@ -155,13 +155,16 @@ class Phase:
         time.sleep(0.9 if seen_live else 0.15)
         return seen_live
 
-    def drain(self):
+    def drain(self, keep=True):
+        """keep=False: what came between two cases. Both sides share one Redis, so it may be the other side's
+        (its @hourly schedule at the full hour), and must not take a number in norm."""
         msgs = []
         while True:
             m = self.ps.get_message(timeout=0.15)
             if m is None:
                 break
-            msgs.append({"channel": self.norm(m["channel"]), "data": self.norm(m["data"])})
+            if keep:
+                msgs.append({"channel": self.norm(m["channel"]), "data": self.norm(m["data"])})
         return msgs
 
     def key(self, name):
@@ -174,7 +177,7 @@ class Phase:
         """One request; returns the parsed JSON answer (or None)."""
         print(f"{time.time() - T0:7.1f} [{self.side}] {name}", file=sys.stderr, flush=True)  # progress: shows where a hang is
         self.client.delete(self.stub + "/_log")
-        self.drain()
+        self.drain(keep=False)
         before = self.snap()
         hdrs = dict(headers or {})
         hdrs.setdefault("Connection", "close")
