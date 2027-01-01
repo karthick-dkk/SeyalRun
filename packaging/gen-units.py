@@ -38,13 +38,16 @@ EXTRA = {
     ],
     "mcp-server": ["Environment=GATEWAY_URL=http://127.0.0.1:8000"],
 }
+# Started after, and so stopped before: a stopping terminal-service sends the recordings of
+# its live sessions, which needs recording-service still up (and, on an upgrade, still the old one).
+AFTER = {"terminal-service": ["recording-service"]}
 UVICORN_EXTRA = {"posture-service": " --workers 1"}
 
 UNIT = """\
 [Unit]
 Description=SeyalRun {name}
 Documentation=https://github.com/karthick-dkk/SeyalRun
-After=network-online.target
+After=network-online.target{after}
 Wants=network-online.target
 PartOf=seyalrun.target
 ConditionPathExists=/etc/seyalrun/seyalrun.env
@@ -121,7 +124,8 @@ def render(name: str, port: int, user: str) -> str:
     # so between those this is not a boundary; the settings file itself is root-only.
     unset = f"UnsetEnvironment={' '.join(withheld)}\n" if withheld else ""
     return UNIT.format(name=name, port=port, user=user, extra=extra, rw=rw, unset=unset,
-                       uvicorn_extra=UVICORN_EXTRA.get(name, ""))
+                       uvicorn_extra=UVICORN_EXTRA.get(name, ""),
+                       after="".join(f" {unit_name(n)}" for n in AFTER.get(name, [])))
 
 
 def main(argv: list[str]) -> int:
