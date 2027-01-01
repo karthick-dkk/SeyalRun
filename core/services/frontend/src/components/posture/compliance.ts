@@ -60,7 +60,7 @@ export function toCsv(items: Control[]): string {
   const head = ['Control', 'Group', 'Title', 'Status', 'Status from scans', 'Hosts failing', 'Hosts with a result', 'Owner', 'Decision', 'Reason', 'Evidence', 'Valid until', 'By', 'Approved by']
   const rows = items.map((c) => {
     // the decision that made the status what it is, not every one on the control
-    const kind = c.status !== c.scan_status && ({ not_applicable: 'not_applicable', accepted: 'exception', passing: 'attestation' } as Partial<Record<string, Kind>>)[c.status]
+    const kind = ({ not_applicable: 'not_applicable', accepted: 'exception', passing: c.scan_status === 'passing' ? undefined : 'attestation' } as Partial<Record<string, Kind>>)[c.status]
     const d = kind ? recOf(c, kind) : undefined
     return [c.id, c.group, c.title, STATUS[c.status].label, STATUS[c.scan_status].label, c.hosts_failing, c.hosts_assessed, recOf(c, 'owner')?.text,
       d && KIND[d.kind].label, d?.text, d?.evidence, d?.valid_until, d?.created_by_name, d?.decided_by_name]

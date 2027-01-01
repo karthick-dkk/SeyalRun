@@ -1,7 +1,7 @@
 # Rust services
 
 Since 4.2.0 every SeyalRun backend service is a Rust binary. This file describes the
-state of 4.2.1. The Rust services keep the routes, headers, JSON shapes and database of the
+state of 4.3.0. The Rust services keep the routes, headers, JSON shapes and database of the
 Python ones they replaced, which stay in `core/services` as the reference for the parity suites.
 
 - **Docker:** `docker-compose.yml`, `docker-compose.prod.yml` and the published images run Rust.
@@ -23,38 +23,38 @@ Python ones they replaced, which stay in `core/services` as the reference for th
 | `sr-mcpsettings` | `core/libs/mcpsettings` | gate passes (658 cases) |
 | `sr-apiscopes` | `core/libs/apiscopes` | gate passes (4,313 cases) |
 | `sr-modules` | `core/libs/modules` (pure logic; async client stays Python) | gate passes (2,469 cases) |
+| `sr-compliance` | `core/libs/compliance` | unit tests, and the compliance phase of the posture suite; `catalog.json` is a copy, checked by a test |
 | `sr-secrets` | `core/libs/dbcore/crypto.py` + `libs/secrets` scope map | AES-GCM/scrypt text format; cross-checked with Python both ways (`parity/vault_cross.py`); tool loop not usable here |
 | `sr-vaultkeys` | `core/libs/vaultkeys` (kp1 envelope, HKDF, sealed vault, rewrap rules) | cross-checked both ways; Vault Transit HTTP client and the unseal API live in `inventory-service/src/vault.rs` |
 | `sr-servicetoken` | `core/libs/servicetoken` | HS256, Ed25519 signed callers, gateway identity, `user_or_caller`; 210 cross-checks (`parity/servicetoken_cross.py`) |
 
-Services. "Last parity run" names the release whose binary was compared with the Python service. The five services last run on
-4.2.0 have no source changes in 4.2.1.
+Services. "Last parity run" names the release whose binary was compared with the Python service. A service
+without a run on 4.3.0 has no source changes since the release named.
 
 | Crate | Port | Last parity run | Notes |
 |---|---|---|---|
-| `api-gateway` | 8000 | **4.2.1: 2,039 checks + 16 (Redis outage), 0 failures** | 7 known differences, mostly Rust being stricter; docs/openapi routes and `rediss://` not ported |
+| `api-gateway` | 8000 | 4.2.2-rc.1, 0 failures | 7 known differences, mostly Rust being stricter; docs/openapi routes and `rediss://` not ported |
 | `metrics-service` | 8107 | 4.2.0: 0 failures (`run_metrics_parity.sh`) | |
 | `mcp-server` | 8110 | **4.2.1: 587 checks, 0 failures** | deep-nesting DoS found and fixed |
-| `zabbix-integration-service` | 8106 | 4.2.0: 0 failures (`run_zabbix_parity.sh`) | 5 documented differences; plugin discovery is a static (empty) registry |
+| `zabbix-integration-service` | 8106 | 4.2.2-rc.1: 0 failures (`run_zabbix_parity.sh`) | 5 documented differences; plugin discovery is a static (empty) registry |
 | `recording-service` | 8104 | 4.2.0: 0 failures (`run_recording_parity.sh`) | incl. S3 tiering, retention, owner on the row and the JSONL file log |
-| `identity-service` | 8101 | **4.2.1: 2,015 checks + 30 console-tool checks, 0 failures** | 124 routes; documented differences: Graph mail untested, no SMTP CRAM-MD5, JSON nesting >900 and NaN/Infinity edge cases |
-| `inventory-service` | 8102 | 4.2.0: 0 failures (`run_inventory_parity.sh`) | 69 routes incl. Vault Transit client and unseal API; signed S3 verified |
+| `identity-service` | 8101 | 4.2.2-rc.1, 0 failures | 124 routes; documented differences: Graph mail untested, no SMTP CRAM-MD5, JSON nesting >900 and NaN/Infinity edge cases |
+| `inventory-service` | 8102 | 4.2.2-rc.1: 0 failures (`run_inventory_parity.sh`) | 69 routes incl. Vault Transit client and unseal API; signed S3 verified |
 | `terminal-service` | 8103 | 4.2.0: 0 failures (`run_terminal_parity.sh`) | 18 HTTP + 2 WebSocket routes; 5 documented differences; run it on a quiet machine, some cases are timing-dependent |
-| `posture-service` | 8108 | **4.2.1: 1,452 checks, 0 failures**, all phases in one run | route table identical (102 routes); 1 known difference (rollout `waiting`, masked). The rollout-engine divergence reported during the port no longer occurs |
-| `automation-service` | 8105 | **4.2.1: 0 failures**, see below | the executors (ansible-playbook, salt-ssh, ssh, bash) drive the same toolchain as Python |
+| `posture-service` | 8108 | **4.3.0: 2,311 checks, 0 failures**, all phases in one run | route table identical; 1 known difference (rollout `waiting`, masked). The rollout-engine divergence reported during the port no longer occurs |
+| `automation-service` | 8105 | **4.3.0: 0 failures**, see below | the executors (ansible-playbook, salt-ssh, ssh, bash) drive the same toolchain as Python |
 
-### automation-service on 4.2.1 (2027-01-01)
+### automation-service on 4.3.0 (2027-01-01)
 | Suite | Covers | Result |
 |---|---|---|
-| `run_automation_routes.sh` | route table | 45 of 45 routes |
-| `run_automation_a1.sh` | user-facing routes, runner, chains | 319 cases, 1 known difference |
-| `run_automation_c1.sh` | `/internal/*`, `/test-connection` | 289 cases, 4 known differences |
+| `run_automation_routes.sh` | route table | 46 of 46 routes |
+| `run_automation_a1.sh` | user-facing routes, runner, chains | 319 cases, 0 differences |
+| `run_automation_c1.sh` | `/internal/*`, `/test-connection` | 331 cases, 4 known differences |
 | `run_automation_c2.sh` | notifications, WebSockets, scheduler, housekeeping | 140 passes, 1 known difference |
-| `run_automation_exec_b1.sh` | SSH, bash, account and host executors | 59 of 60 identical, 1 known difference; live SSH replay 48 of 51, 3 timing-dependent |
+| `run_automation_exec_b1.sh` | SSH, bash, account and host executors | 59 of 60 identical, 1 known difference; live SSH replay 49 of 51, 2 timing-dependent |
 | `run_automation_exec_b2.sh` | ansible and salt-ssh executors | 34 of 34 identical |
 
-routes, a1 and c1 ran the binary from the published arm64 image; c2, b1 and b2 need the crate's test
-binary, built from the same source. The known differences are deliberate: Rust percent-encodes ids in
+All ran binaries built from the release source, not the published image. The known differences are deliberate: Rust percent-encodes ids in
 upstream paths where Python resolves `..`, and it sends log keepalives every 15 s.
 
 ## Parity gate (Docker only)

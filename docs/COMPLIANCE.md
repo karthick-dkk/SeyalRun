@@ -59,6 +59,8 @@ Every control also carries `scan_status`: what the scans alone say, before the d
 - A decision that can take a failing control off the list needs a second admin. Nobody can approve their own request, so a
   site with one admin cannot use these two. Changing the hosts a framework applies to and deleting a scan can do it too:
   one admin may do those, both are in the audit log, and a snapshot shows the hosts and scans it was made from.
+- The hosts in scope follow the host groups in the inventory. A host that leaves a group, or a group that is deleted, takes
+  its results out of the framework, failures included. Compare the hosts in scope with the last snapshot.
 - Where a framework is limited to host groups without any host, an attestation counts only on controls that need no scan.
 - Somebody who sees only some of the hosts sees that a decision exists, by whom and until when, but not its words.
 - All but an owner end on a day at most 366 days ahead (UTC, inclusive). After it they stop counting by themselves.

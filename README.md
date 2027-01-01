@@ -41,6 +41,8 @@ inside Zabbix as a frontend module.
 - Server policy for local accounts, sudoers and sshd, with drift reports and
   optional fixing
 - Change requests with approval by mail
+- **New in 4.3:** compliance. CIS Level 1 and 2 scans that SeyalRun runs itself, and what
+  they say about PCI DSS, ISO 27001 and SOC 2, with owners, exceptions and snapshots
 
 **Platform**
 - AI agents and MCP: an MCP server whose tools act with a scoped personal
@@ -48,7 +50,7 @@ inside Zabbix as a frontend module.
 - Modules to switch whole areas off, and a Zabbix frontend module that embeds
   SeyalRun in the Zabbix UI
 - Agentless self-monitoring with ready-made Zabbix 7.0 and 8.0 templates
-- **New in 4.2:** every backend service rewritten in Rust and
+- Every backend service rewritten in Rust (since 4.2) and
   shipped as a small distroless image. Behaviour is checked against the
   previous implementation by parity suites
 
@@ -119,10 +121,10 @@ and password the installer prints.
 follows the newest stable release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.2.1 bash
+curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh | SEYALRUN_VERSION=4.3.0 bash
 ```
 
-Current stable release: **v4.2.1**.
+Current stable release: **v4.3.0**.
 Images are published for `linux/amd64` and `linux/arm64`.
 
 ### Your own database
@@ -139,8 +141,8 @@ The packages run the Python services; the Rust ones are in the Docker images, wh
 need PostgreSQL.
 
 ```sh
-sudo apt install ./seyalrun_4.2.1_amd64.deb      # Debian / Ubuntu
-sudo dnf install ./seyalrun-4.2.1-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
+sudo apt install ./seyalrun_4.3.0_amd64.deb      # Debian / Ubuntu
+sudo dnf install ./seyalrun-4.3.0-1.x86_64.rpm   # RHEL / Rocky / AlmaLinux
 sudo seyalrunctl setup
 ```
 
@@ -155,8 +157,10 @@ re-run the installer in the same directory with the new version:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/karthick-dkk/SeyalRun/main/install.sh |
-  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.2.1 bash
+  SEYALRUN_DIR=/opt/seyalrun SEYALRUN_VERSION=4.3.0 bash
 ```
+
+Upgrading to 4.3 deletes a stored Ansible Galaxy API key for good: nothing used it, and the field is gone.
 
 An existing `.env` means upgrade. The installer:
 - fetches the new release's compose files, keeping each old one as `<file>.prev`;
@@ -391,7 +395,7 @@ and audit boundary as a human operator.
 
 ## Compliance posture
 
-**Your servers (4.3, pre-release).** Compliance → Frameworks shows CIS Level 1 and Level 2 results from OpenSCAP
+**Your servers.** Compliance → Frameworks shows CIS Level 1 and Level 2 results from OpenSCAP
 scans, and what they say about PCI DSS, ISO 27001 and SOC 2. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 
 **SeyalRun itself.** `docs/compliance/` ships with the code, because evidence is only credible
