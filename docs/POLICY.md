@@ -15,9 +15,30 @@ A policy can manage six sections. A section that is left out of a policy is not 
 | `password` | `login.defs` ageing, `pwquality.conf`, `faillock.conf` values | those files |
 | `files` | Owner, group and mode of single paths under `/etc`, `/opt`, `/srv`, `/var/lib/<app>` | `chown`/`chgrp`/`chmod`, never `-R` |
 
-Page: **Access → Server policy** (`/server-policy`). The API is under `/api/v1/posture/policies`,
+Page: **Compliance → Server policy** (`/server-policy`). The API is under `/api/v1/posture/policies`,
 served by posture-service. The host work is done by the `server_policy` executor in
 automation-service.
+
+## Controls and new policies (4.3.2)
+
+**Controls** lists the CIS rules of each supported distribution (Level 1 or 2) and every PCI DSS, ISO 27001 and
+SOC 2 control, before anything was scanned. Each row says whether a policy setting supports it, whether only a scan can
+check it, or whether it needs a person. Where a scan exists, its status is shown. Select rows to make a policy from
+their settings.
+
+- A policy can keep about 30 CIS rules in place: sshd options, password and lockout values, and the owner and mode of a
+  few files. The values are the CIS values for that distribution. Ciphers, MACs and key exchange are left out on
+  purpose: a wrong list locks clients out. Set them by hand in the editor.
+- A setting supports a PCI DSS, ISO or SOC 2 control. It does not prove it. Status and evidence stay under
+  **Compliance → Frameworks**.
+- The list is `frontend/src/data/controls.json`, built by `ops/gen-control-list.py` from SCAP Security Guide 0.1.83. Titles
+  are the guide's, not the text of the standards. Its Debian 13 profile has no CIS section numbers.
+
+**New policy** takes any mix of sections: CIS values for SSH, passwords and files, sudo commands typed in the form, and
+local accounts. A new policy reports drift and touches no host before it is assigned and applied.
+
+A policy never runs a command of your own on a host. The commands in `sudoers` are what a user *may* run. Scripts belong
+in Automation, with its approvals and job history.
 
 ## Policy format
 

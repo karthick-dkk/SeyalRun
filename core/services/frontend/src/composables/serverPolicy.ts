@@ -28,10 +28,7 @@ export const SECTION_HELP: Record<Section, string> = {
   files: 'Owner, group and mode of single files or directories under /etc, /opt, /srv or /var/lib/<app>. Never recursive; setuid, setgid and sticky bits are refused, as are sudoers, sshd, PAM and account files.',
 }
 
-export const STARTERS: Record<'sudoers' | 'sshd' | 'password' | 'accounts', Record<string, unknown>> = {
-  sudoers: { sudoers: SECTION_EXAMPLE.sudoers },
-  sshd: { sshd: SECTION_EXAMPLE.sshd },
-  password: { password: SECTION_EXAMPLE.password },
+export const STARTERS: Record<'accounts', Record<string, unknown>> = {
   accounts: { groups: [{ name: 'ops', members: [] }], users: [{ name: 'deploy', shell: '/bin/bash', groups: ['ops'], locked: false }] },
 }
 
