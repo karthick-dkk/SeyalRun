@@ -96,20 +96,17 @@
                 <span v-else class="hv-none">—</span>
               </td>
               <td class="col-actions">
-                <!-- Fixed columns (Terminal, Request, Test), so the buttons line up from row to row. -->
+                <!-- Fixed columns (Terminal, Test, Request), so the buttons line up from row to row. -->
                 <div class="hv-actions" :class="{ 'hv-actions--req': anyRequestable }">
                   <button class="hv-btn hv-btn-terminal" title="Open SSH Terminal" :aria-label="`Open a terminal on ${host.name}`" @click="openTerminal(host)"><svg class="icon-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></button>
-                  <template v-if="anyRequestable">
-                    <button v-if="canRequest(host)" class="hv-btn hv-btn-request" title="You can see this host but cannot log in — ask for access"
-                      :aria-label="`Request access to ${host.name}`" @click="requestHost = { id: host.id, name: host.name }">Request</button>
-                    <span v-else></span>
-                  </template>
                   <button
                     class="hv-btn hv-btn-test"
                     :class="{ 'is-ok': pingResults[host.id] === true, 'is-fail': pingResults[host.id] === false, 'is-spin': pingPending.has(host.id) }"
                     :title="pingHint(host)" :aria-label="`Test the connection to ${host.name}`"
                     @click="testHost(host)"
                   >Test</button>
+                  <button v-if="canRequest(host)" class="hv-btn hv-btn-request" title="You can see this host but cannot log in — ask for access"
+                    :aria-label="`Request access to ${host.name}`" @click="requestHost = { id: host.id, name: host.name }">Request</button>
                 </div>
               </td>
             </tr>
@@ -746,7 +743,7 @@ onUnmounted(() => document.removeEventListener('click', closeColsOnOutside))
 
 /* ── Action buttons ─────────────────────────────────────────────────────── */
 .hv-actions { display: inline-grid; grid-template-columns: 36px 56px; gap: 6px; }
-.hv-actions--req { grid-template-columns: 36px 74px 56px; }
+.hv-actions--req { grid-template-columns: 36px 56px 74px; }
 .hv-actions .hv-btn { height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .hv-btn {
   padding: 4px 8px;
