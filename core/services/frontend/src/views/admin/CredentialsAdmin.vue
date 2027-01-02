@@ -1,20 +1,23 @@
 <template>
   <div class="stack">
-    <!-- Credentials card -->
-    <section class="card">
+    <!-- Credentials card, beside the host groups its accounts are used in -->
+    <div :class="{ 'with-groups': hostGroups.length && navShown }">
+    <HostGroupNav v-if="hostGroups.length && navShown" v-model="group" :groups="hostGroups" :items="credItems"
+      all-label="All credentials" none-label="No host group" @hide="setNav(false)" />
+    <section class="card cr-list">
       <div class="ch">
-        <h2 class="ct">Credentials <span class="cnt">{{ credentials.length }}</span></h2>
+        <h2 class="ct">Credentials <span class="cnt">{{ shownCreds.length }}</span></h2>
+        <button v-if="hostGroups.length && !navShown" class="btn sm" type="button" @click="setNav(true)">Host groups</button>
         <button class="btn p sm" type="button" @click="openCreateCred">+ Credential</button>
       </div>
       <div class="tw">
         <table class="t">
           <thead>
-            <tr><th>Name</th><th>Username</th><th>Type</th><th>Strength</th><th>Scope</th><th>Flags</th><th>Hosts</th><th class="r"><span class="vh">Actions</span></th></tr>
+            <tr><th>Name / username</th><th>Type</th><th>Strength</th><th>Scope</th><th>Flags</th><th>Hosts</th><th class="r"><span class="vh">Actions</span></th></tr>
           </thead>
           <tbody>
-            <tr v-for="c in credentials" :key="c.id" :class="{ sel: activeCredId === c.id }">
-              <td><span class="nm">{{ c.name || '—' }}</span></td>
-              <td>{{ c.username }}</td>
+            <tr v-for="c in shownCreds" :key="c.id" :class="{ sel: activeCredId === c.id }">
+              <td><span class="nm">{{ c.name || '—' }}</span><div class="muted cr-user">{{ c.username }}</div></td>
               <td><span class="tag">{{ c.secret_type }}</span></td>
               <td>
                 <span v-if="c.strength_score != null" class="badge" :class="strengthClass(c.strength_score)">{{ strengthLabel(c.strength_score) }}</span>
@@ -46,8 +49,10 @@
         </table>
       </div>
       <div class="empty-state" v-if="!credentials.length && !loading"><b>No credentials yet</b>Add a credential to broker access to hosts.</div>
+      <div class="empty-state" v-else-if="!shownCreds.length && !loading"><b>No credentials in this group</b>None of its hosts has an account yet.</div>
       <div class="empty-state" v-if="loading">Loading…</div>
     </section>
+    </div>
 
     <!-- Templates card -->
     <section class="card">
@@ -355,8 +360,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import AsyncPicker, { type PickerItem } from '@/components/common/AsyncPicker.vue'
+import HostGroupNav from '@/components/common/HostGroupNav.vue'
 import SlidePanel from '@/components/common/SlidePanel.vue'
 import api from '@/api/client'
+import { groupMatcher, readNavShown, saveNavShown, type HostGroup } from '@/composables/hostGroups'
 import { useConfirm } from '@/composables/useConfirm'
 
 const { confirm } = useConfirm()
@@ -365,6 +372,22 @@ const credentials = ref<any[]>([])
 const templates = ref<any[]>([])
 const hosts = ref<any[]>([])
 const loading = ref(false)
+
+// Host group panel: a credential is in the groups of the hosts it is linked to.
+const hostGroups = ref<HostGroup[]>([])
+const group = ref('')
+const navShown = ref(readNavShown())
+function setNav(on: boolean) { navShown.value = on; saveNavShown(on); if (!on) group.value = '' }
+const credGroups = computed(() => {
+  const byHost = new Map<string, string[]>(hosts.value.map(h => [h.id, h.group_ids || []]))
+  return new Map<string, string[]>(credentials.value.map(c => [c.id, (c.host_ids || []).flatMap((id: string) => byHost.get(id) || [])]))
+})
+const credItems = computed(() => [...credGroups.value.values()])
+const shownCreds = computed(() => {
+  if (!group.value) return credentials.value
+  const inGroup = groupMatcher(hostGroups.value, group.value)
+  return credentials.value.filter(c => inGroup(credGroups.value.get(c.id) || []))
+})
 const loadingTemplates = ref(false)
 
 const templateById = computed(() => new Map(templates.value.map(t => [t.id, t])))
@@ -385,6 +408,7 @@ async function loadTemplates() {
 }
 async function loadHosts() {
   try { const { data } = await api.get('/hosts'); hosts.value = data } catch {}
+  try { const { data } = await api.get('/host-groups'); hostGroups.value = data || [] } catch { /* no groups to show */ }
 }
 
 // ── Credential panel ───────────────────────────────────────────────────────
@@ -717,6 +741,10 @@ onMounted(() => { loadCredentials(); loadTemplates(); loadHosts() })
 </script>
 
 <style scoped>
+.cr-list .t :is(th, td) { padding-left: 8px; padding-right: 8px; }
+.cr-list .t :is(th, td):first-child { padding-left: 16px; }
+.cr-list .t :is(th, td):last-child { padding-right: 16px; }
+.cr-user { font-size: 12.5px; }
 .row-active td { background: rgba(88, 166, 255, 0.04); }
 
 .fp-form { display: flex; flex-direction: column; gap: 10px; }

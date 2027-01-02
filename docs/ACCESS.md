@@ -18,6 +18,13 @@ What a user can see is the same everywhere: the host list, one host's details
 cannot see answers 404, the same as a host that does not exist. Admins and support see every host;
 a kiosk login sees only its own host.
 
+## Browsing by host group
+
+Hosts and Credentials show the host group tree beside the list. Click a group to see its hosts, or
+the credentials linked to them; the groups below it are included. The arrow hides the panel and
+**Host groups** brings it back (remembered in the browser). A role that cannot read host groups
+sees the plain list.
+
 ## Requesting access
 
 On Hosts, a user who can see a host but not log in to it clicks **Request**, picks the

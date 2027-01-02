@@ -6,6 +6,7 @@
         <h1 class="hv-title">Hosts <span class="hv-count">{{ filteredHosts.length }}</span></h1>
         <div class="hv-subtitle">Machines SeyalRun can broker an SSH session to. Manage them under Assets.</div>
       </div>
+      <button v-if="hostGroups.length && !navShown" class="hv-refresh hv-cols-btn" type="button" @click="setNav(true)">Host groups</button>
       <div class="hv-search">
         <input v-model="filter" type="text" placeholder="Filter by name or IP…" class="hv-input" />
       </div>
@@ -33,7 +34,10 @@
 
     <div v-if="loading && !hosts.length" class="hv-loading">Loading hosts…</div>
     <div v-else-if="error" class="hv-error">{{ error }}</div>
-    <div v-else class="hv-table-wrap">
+    <div v-else :class="{ 'with-groups': hostGroups.length && navShown }">
+    <HostGroupNav v-if="hostGroups.length && navShown" v-model="group" :groups="hostGroups" :items="hostItems"
+      all-label="All hosts" none-label="Not in a group" @hide="setNav(false)" />
+    <div class="hv-table-wrap">
       <table class="hv-table">
         <thead>
           <tr>
@@ -111,10 +115,11 @@
             </tr>
           </template>
           <tr v-if="!loading && !filteredHosts.length">
-            <td :colspan="visibleColCount" class="hv-empty">{{ filter || tagFilter ? 'No hosts match the filter' : 'No hosts available for your account' }}</td>
+            <td :colspan="visibleColCount" class="hv-empty">{{ filter || tagFilter || group ? 'No hosts match the filter' : 'No hosts available for your account' }}</td>
           </tr>
         </tbody>
       </table>
+    </div>
     </div>
 
     <!-- Self-service access requests: what the caller asked for, with Cancel. -->
@@ -160,6 +165,8 @@ import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import MyAccessRequests from '@/components/access/MyAccessRequests.vue'
 import RequestAccessDialog from '@/components/access/RequestAccessDialog.vue'
+import HostGroupNav from '@/components/common/HostGroupNav.vue'
+import { groupMatcher, readNavShown, saveNavShown } from '@/composables/hostGroups'
 import TagChips from '@/components/common/TagChips.vue'
 import TagEditor from '@/components/common/TagEditor.vue'
 import { matchesSelector, parseSelector, type Tags } from '@/components/common/tags'
@@ -223,7 +230,7 @@ const hostNameMap = computed<Record<string, string>>(() => Object.fromEntries(ho
 function canRequest(host: any): boolean {
   return !auth.isKiosk && connectable.value !== null && !connectable.value.has(host.id)
 }
-const anyRequestable = computed(() => filteredHosts.value.some(canRequest))
+const anyRequestable = computed(() => hosts.value.some(canRequest))
 function onRequested() {
   requestHost.value = null
   myRequests.value?.load()
@@ -260,9 +267,16 @@ const tagFilter = ref(typeof route.query.tag === 'string' ? route.query.tag : ''
 const tagFilterError = computed(() => (tagFilter.value.trim() ? parseSelector(tagFilter.value).error : ''))
 const groupNameMap = computed(() => Object.fromEntries(hostGroups.value.map((g: any) => [g.id, g.name])))
 
+// Host group panel: a group shows its hosts and those of the groups below it.
+const group = ref('')
+const navShown = ref(readNavShown())
+function setNav(on: boolean) { navShown.value = on; saveNavShown(on); if (!on) group.value = '' }
+const hostItems = computed<string[][]>(() => hosts.value.map(h => h.group_ids || []))
+
 const filteredHosts = computed(() => {
   const q = filter.value.toLowerCase()
   let rows = !q ? hosts.value : hosts.value.filter(h => h.name?.toLowerCase().includes(q) || h.ip?.includes(q))
+  if (group.value) { const inGroup = groupMatcher(hostGroups.value, group.value); rows = rows.filter(h => inGroup(h.group_ids || [])) }
   if (tagFilter.value.trim() && !tagFilterError.value) {
     rows = rows.filter(h => matchesSelector(tagFilter.value, h.effective_tags || {}))
   }

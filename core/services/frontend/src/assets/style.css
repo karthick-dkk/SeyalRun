@@ -499,3 +499,7 @@ a.tab { color: var(--muted); }
 .jobs-summary { gap: 14px; }
 
 @media (max-width: 720px) { .kv { grid-template-columns: minmax(0, 1fr); } .grid2 { grid-template-columns: minmax(0, 1fr); } .page { padding: 16px; } }
+
+/* a list beside components/common/HostGroupNav.vue */
+.with-groups { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .with-groups { grid-template-columns: minmax(0, 1fr); } }
