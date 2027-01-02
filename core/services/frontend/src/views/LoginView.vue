@@ -432,5 +432,5 @@ async function doFinishWizard() {
 }
 .fp-toggle-group { display: flex; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .fp-toggle { flex: 1; padding: 7px 0; font-size: 12px; font-weight: 500; background: transparent; border: none; color: var(--text2); cursor: pointer; }
-.fp-toggle.active { background: var(--bg2); color: var(--text); }
+.fp-toggle.active { background: var(--primary); color: #fff; }
 </style>

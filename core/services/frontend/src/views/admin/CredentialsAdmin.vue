@@ -744,7 +744,7 @@ onMounted(() => { loadCredentials(); loadTemplates(); loadHosts() })
   background: transparent; border: none; color: var(--text2); cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.fp-toggle.active { background: var(--bg2); color: var(--text); }
+.fp-toggle.active { background: var(--primary); color: #fff; }
 .fp-toggle:hover:not(.active) { color: var(--text); }
 
 .fp-checkbox { display: flex; align-items: center; gap: 6px; cursor: pointer; }

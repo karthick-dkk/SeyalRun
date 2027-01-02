@@ -149,7 +149,7 @@ onMounted(load)
 .fp-error { font-size: 12px; color: var(--danger); padding: 8px 0; }
 .fp-toggle-group { display: flex; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .fp-toggle { flex: 1; padding: 7px 0; font-size: 12px; font-weight: 500; background: transparent; border: none; color: var(--text2); cursor: pointer; }
-.fp-toggle.active { background: var(--bg2); color: var(--text); }
+.fp-toggle.active { background: var(--primary); color: #fff; }
 .lb-test { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
 .lb-test-row { display: flex; align-items: center; gap: 10px; }
 .lb-test-name { font-size: 12px; color: var(--text2); text-transform: capitalize; min-width: 110px; }
