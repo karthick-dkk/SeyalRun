@@ -53,7 +53,7 @@ _SEE_ALL_HOSTS = frozenset({"superadmin", "admin", "support"})
 class AccessRequestCreate(BaseModel):
     host_id: str = Field(min_length=1, max_length=36)
     credential_id: str = Field(min_length=1, max_length=36)
-    duration: Literal["1h", "8h", "1d", "7d"]
+    duration: Literal["1h", "8h", "1d", "7d", "30d", "30y"]
     reason: str
 
     @field_validator("reason")

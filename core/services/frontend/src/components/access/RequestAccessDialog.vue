@@ -29,6 +29,7 @@
               <select id="ra-duration" v-model="form.duration" class="input" required>
                 <option v-for="d in opts.durations" :key="d.value" :value="d.value">{{ d.label }}</option>
               </select>
+              <div v-if="endsOn" class="text-muted-sm ra-ends">If approved today, access ends on {{ endsOn }}.</div>
             </div>
             <div class="form-group">
               <label class="form-label" for="ra-reason">Reason <span class="text-muted-sm">({{ form.reason.trim().length }}/1000)</span></label>
@@ -64,9 +65,15 @@ const opts = ref<Options | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const form = reactive({ credential_id: '', duration: '8h', reason: '' })
+// Same default as a new host's expiry.
+const DEFAULT_DURATION = '30y'
+const form = reactive({ credential_id: '', duration: DEFAULT_DURATION, reason: '' })
 
 const canSubmit = computed(() => !!opts.value && !opts.value.has_access && opts.value.accounts.length > 0)
+const endsOn = computed(() => {
+  const m = opts.value?.durations.find(d => d.value === form.duration)?.minutes
+  return m ? new Date(Date.now() + m * 60_000).toLocaleString(undefined, { dateStyle: 'medium', ...(m < 1440 ? { timeStyle: 'short' } : {}) }) : ''
+})
 const valid = computed(() => {
   const n = form.reason.trim().length
   return !!form.credential_id && !!form.duration && n >= 3 && n <= 1000
@@ -76,7 +83,7 @@ watch(() => props.host?.id, async (id) => {
   opts.value = null
   error.value = ''
   form.credential_id = ''
-  form.duration = '8h'
+  form.duration = DEFAULT_DURATION
   form.reason = ''
   if (!id) return
   loading.value = true
@@ -117,6 +124,7 @@ async function submit() {
 
 <style scoped>
 .ra-intro { margin: 0 0 14px; line-height: 1.5; }
+.ra-ends { margin-top: 5px; }
 .ra-note { margin: 0 0 12px; color: var(--text2); font-size: 13px; }
 .ra-error { color: var(--danger); font-size: 12.5px; margin-top: 6px; }
 .ra-footer { padding: 12px 0 0; border-top: none; }

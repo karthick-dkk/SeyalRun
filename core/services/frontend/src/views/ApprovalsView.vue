@@ -117,6 +117,7 @@ const hostName = (id?: string | null) => (id && hostNames.value[id]) || id || '�
 const credName = (id?: string | null) => (id && credNames.value[id]) || id || '—'
 function fmtDuration(m?: number | null) {
   if (!m) return '—'
+  if (m >= 525600) { const y = Math.round(m / 525960); return `${y} year${y === 1 ? '' : 's'}` }
   if (m % 1440 === 0) return `${m / 1440} day${m === 1440 ? '' : 's'}`
   if (m % 60 === 0) return `${m / 60} hour${m === 60 ? '' : 's'}`
   return `${m} min`

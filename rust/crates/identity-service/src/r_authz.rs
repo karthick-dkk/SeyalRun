@@ -1669,10 +1669,10 @@ async fn ar_create(s: S, r: Req) -> HResult {
                 let e = VErr::new(
                     "literal_error",
                     fapi::body_loc("duration"),
-                    "Input should be '1h', '8h', '1d' or '7d'",
+                    "Input should be '1h', '8h', '1d', '7d', '30d' or '30y'",
                     v.clone(),
                 )
-                .with_ctx(json!({"expected": "'1h', '8h', '1d' or '7d'"}));
+                .with_ctx(json!({"expected": "'1h', '8h', '1d', '7d', '30d' or '30y'"}));
                 f.errs.push(e);
             }
         },

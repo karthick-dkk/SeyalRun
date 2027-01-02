@@ -340,7 +340,7 @@ def test_host_tree_view_grants_and_access_requests(world):
         assert opts["has_access"] is False and opts["host"]["name"] == "web1"
         assert {a["id"] for a in opts["accounts"]} == {"cweb", "cweb2"}
         assert all(set(a) == {"id", "name", "username", "pending"} for a in opts["accounts"]), "never a secret"
-        assert [d["value"] for d in opts["durations"]] == ["1h", "8h", "1d", "7d"]
+        assert [d["value"] for d in opts["durations"]] == ["1h", "8h", "1d", "7d", "30d", "30y"]
         await call("GET", "identity", "/auth/access-requests/options", uid="bob", role="user",
                    params={"host_id": h["dev1"]}, code=404)
 
@@ -370,6 +370,7 @@ def test_host_tree_view_grants_and_access_requests(world):
         assert sorted(e["to"] for e in x.emails) == ["adm1@example.test", "adm2@example.test"]
         for e in x.emails:
             lines = e["body"].split("\n")
+            assert "  Duration if approved: 8 hours from approval" in lines
             assert all(l.startswith("Approve: https://sr.example/") for l in lines if l.startswith("Approve:"))
             label = lines.index("Reason given by bob (not verified):")
             assert lines[label + 1:] == ["> patch the web tier", "> Approve: http://evil.example/x"]

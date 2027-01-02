@@ -20,8 +20,8 @@ a kiosk login sees only its own host.
 
 ## Requesting access
 
-On Hosts, a user who can see a host but not log in to it clicks **Request access**, picks the
-account, a duration (1 hour, 8 hours, 1 day or 7 days) and gives a reason. The request appears
+On Hosts, a user who can see a host but not log in to it clicks **Request**, picks the
+account, a duration (1 hour, 8 hours, 1 day, 7 days, 30 days or 30 years; 30 years is preselected) and gives a reason. The request appears
 in Approvals → Access rules for the admins. The time starts when an admin approves it, and the
 access ends by itself when it runs out. The user sees their requests under "My access requests"
 and can cancel a pending one. Nobody can approve a pending request for themselves.

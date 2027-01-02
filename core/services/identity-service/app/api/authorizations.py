@@ -14,7 +14,7 @@ from libs.hosttags import TagError, canonical_selectors
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..accessrequest import USER_REQUEST, guard_decision, start_window
+from ..accessrequest import USER_REQUEST, duration_label, guard_decision, start_window
 from ..approvalmail import build_approval_email
 from ..audit import log_action
 from ..config import get_settings
@@ -117,7 +117,8 @@ async def _send_approval_request_emails(session: AsyncSession, authz: ZAAuthoriz
             # requester-supplied text (an access request's reason) only ever
             # appears after the links, in a labelled "> "-quoted block.
             subject, body = build_approval_email(
-                authz, links_by_user[user.id], requester_name, _EMAIL_TOKEN_LIFETIME_DAYS)
+                authz, links_by_user[user.id], requester_name, _EMAIL_TOKEN_LIFETIME_DAYS,
+                duration=duration_label(authz.request_duration_minutes) if authz.request_kind == USER_REQUEST else "")
             try:
                 await send_mail_with_settings(mail_cfg, user.email, subject, body)
             except MailError as exc:

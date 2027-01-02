@@ -45,8 +45,9 @@ def quote_untrusted(text: str | None, max_lines: int = MAX_QUOTED_LINES) -> list
     return ["> " + line if line else ">" for line in lines]
 
 
-def build_approval_email(authz, links: dict[str, str], requester_name: str, lifetime_days: int) -> tuple[str, str]:
-    """(subject, body) for one approver."""
+def build_approval_email(authz, links: dict[str, str], requester_name: str, lifetime_days: int,
+                         duration: str = "") -> tuple[str, str]:
+    """(subject, body) for one approver. duration: a request's length in words."""
     lines = [
         "A new access authorization is pending your approval:",
         "",
@@ -57,7 +58,7 @@ def build_approval_email(authz, links: dict[str, str], requester_name: str, life
     is_request = getattr(authz, "request_kind", None) == USER_REQUEST
     if is_request:
         # A request's window starts at approval; the stored end date would mislead.
-        lines.append(f"  Duration if approved: {int(authz.request_duration_minutes or 0)} minutes from approval")
+        lines.append(f"  Duration if approved: {duration or f'{int(authz.request_duration_minutes or 0)} minutes'} from approval")
     else:
         lines.append(f"  Expires if approved: {authz.date_expired.isoformat() if authz.date_expired else 'n/a'}")
     lines.append("")

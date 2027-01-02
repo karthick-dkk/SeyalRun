@@ -6,7 +6,7 @@
     </div>
     <div v-if="error" class="mar-error" role="alert">{{ error }}</div>
     <div v-if="!items.length" class="empty-cell-sm">
-      {{ loading ? 'Loading…' : 'No requests yet. Use “Request access” on a host you can see but cannot log in to.' }}
+      {{ loading ? 'Loading…' : 'No requests yet. Use “Request” on a host you can see but cannot log in to.' }}
     </div>
     <table v-else class="table">
       <thead>
@@ -66,6 +66,7 @@ function label(r: AccessRequest): string {
 function fmt(iso: string | null): string { return iso ? new Date(iso).toLocaleString() : '—' }
 function fmtDuration(m: number | null): string {
   if (!m) return '—'
+  if (m >= 525600) { const y = Math.round(m / 525960); return `${y} year${y === 1 ? '' : 's'}` }
   if (m % 1440 === 0) return `${m / 1440} day${m === 1440 ? '' : 's'}`
   if (m % 60 === 0) return `${m / 60} hour${m === 60 ? '' : 's'}`
   return `${m} min`

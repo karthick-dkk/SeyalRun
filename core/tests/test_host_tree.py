@@ -217,7 +217,9 @@ def test_request_without_duration_is_not_open_ended(ar):
 
 
 def test_only_the_documented_durations(ar):
-    assert {k: m for k, (m, _) in ar.DURATIONS.items()} == {"1h": 60, "8h": 480, "1d": 1440, "7d": 10080}
+    assert {k: m for k, (m, _) in ar.DURATIONS.items()} == {"1h": 60, "8h": 480, "1d": 1440, "7d": 10080,
+                                                               "30d": 43200, "30y": 15778080}
+    assert ar.duration_label(15778080) == "30 years" and ar.duration_label(61) == "61 minutes"
     assert ar.REQUEST_ACTIONS == ["ssh"], "a request grants a login, not sftp/reveal"
 
 

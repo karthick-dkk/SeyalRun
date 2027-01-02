@@ -15,12 +15,23 @@ use std::collections::{BTreeSet, HashSet};
 
 pub const USER_REQUEST: &str = "user_request";
 pub const EMAIL_TOKEN_LIFETIME_DAYS: i64 = 7;
-pub const DURATIONS: [(&str, i64, &str); 4] = [
+pub const DURATIONS: [(&str, i64, &str); 6] = [
     ("1h", 60, "1 hour"),
     ("8h", 480, "8 hours"),
     ("1d", 1440, "1 day"),
     ("7d", 10080, "7 days"),
+    ("30d", 43200, "30 days"),
+    ("30y", 15_778_080, "30 years"), // 30 x 365.25 days, rounded down
 ];
+
+/// "30 years", not "15778080 minutes": what an approver is shown.
+pub fn duration_label(minutes: i64) -> String {
+    DURATIONS
+        .iter()
+        .find(|(_, m, _)| *m == minutes)
+        .map(|(_, _, l)| l.to_string())
+        .unwrap_or_else(|| format!("{minutes} minutes"))
+}
 
 // ------------------------------------------------------------------ unicode categories
 // unicodedata 15.0.0
@@ -375,8 +386,8 @@ pub fn build_approval_email(
     let is_request = a.request_kind.as_deref() == Some(USER_REQUEST);
     if is_request {
         lines.push(format!(
-            "  Duration if approved: {} minutes from approval",
-            a.request_duration_minutes.unwrap_or(0)
+            "  Duration if approved: {} from approval",
+            duration_label(a.request_duration_minutes.unwrap_or(0) as i64)
         ));
     } else {
         lines.push(format!(
@@ -1346,4 +1357,16 @@ pub async fn has_login(s: &S, user_id: &str, host_id: &str) -> Res<bool> {
     let (actions, creds) = authz_resolve(s, user_id, host_id).await?;
     Ok((actions.is_empty() || actions.iter().any(|a| a == "ssh"))
         && (!creds.is_empty() || actions.iter().any(|a| a == "manual_account")))
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+
+    #[test]
+    fn labels_are_readable_and_every_length_fits_the_column() {
+        assert_eq!(duration_label(15_778_080), "30 years");
+        assert_eq!(duration_label(61), "61 minutes");
+        assert!(DURATIONS.iter().all(|(_, m, _)| i32::try_from(*m).is_ok()));
+    }
 }

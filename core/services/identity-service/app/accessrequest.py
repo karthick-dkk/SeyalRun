@@ -43,7 +43,15 @@ DURATIONS: dict[str, tuple[int, str]] = {
     "8h": (8 * 60, "8 hours"),
     "1d": (24 * 60, "1 day"),
     "7d": (7 * 24 * 60, "7 days"),
+    "30d": (30 * 24 * 60, "30 days"),
+    "30y": (10957 * 24 * 60, "30 years"),  # 30 x 365.25 days, rounded down
 }
+
+
+def duration_label(minutes: int | None) -> str:
+    """"30 years", not "15778080 minutes": what an approver is shown."""
+    return next((label for m, label in DURATIONS.values() if m == minutes), f"{int(minutes or 0)} minutes")
+
 
 # What an approved request grants: an interactive login with the one account
 # asked for. Not sftp/upload/download/reveal — each of those is its own action,

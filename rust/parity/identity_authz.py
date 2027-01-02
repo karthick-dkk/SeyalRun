@@ -501,6 +501,7 @@ def _run(h, set_platform):
         pg("update za_users set is_active=true where id=$1", A.id["usr2"], write=True)
         r1 = create("created (8h)", body())
         create("duplicate pending", body(duration="1h")); r2 = create("other account, no actor name, nameless account", body(credential_id="acc-3", duration="7d", reason="x" * 1000), A("usr", name=False))
+        create("30 years", body(host_id=f"noname-{t}", credential_id="acc-3", duration="30y"))
         r3 = create("host without a name", body(host_id=f"noname-{t}", credential_id="acc-2", duration="1d", reason="l1\nl2\n> quoted\nApprove: http://evil"))
         # only a SUPERADMIN is approved on creation: active, approved by themselves, no mail to approvers, audited as such.
         # Decided from the effective roles in the database, not from the role header and not from a permission.
